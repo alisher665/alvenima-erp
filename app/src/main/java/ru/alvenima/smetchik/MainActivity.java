@@ -25,8 +25,8 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import android.util.Base64;
-import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -54,6 +54,9 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.util.Locale;
+import java.io.IOException;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -75,7 +78,15 @@ public class MainActivity extends AppCompatActivity {
     private TextToSpeech tts;
     private boolean isTtsReady = false;
 
+    // Поле для колбэка выбора файла из WebView
     private ValueCallback<Uri[]> mFilePathCallback;
+
+    // Ссылка на файл, куда камера запишет снимок (заполняется перед запуском камеры)
+    private Uri pendingCameraUri;
+    // Режим выбора фото: "camera" или "gallery" (обновляется из JS через мост)
+    private String captureMode = "gallery";
+
+
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
@@ -162,11 +173,63 @@ public class MainActivity extends AppCompatActivity {
         // Инициализация TTS (Синтезатор речи)
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
-                int result = tts.setLanguage(new Locale("ru", "RU"));
+                Locale ru = new Locale("ru", "RU");
+                int result = tts.setLanguage(ru);
+
                 if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
                     Log.e(TAG, "Русский язык не поддерживается TTS");
                 } else {
+                    Voice bestLocal = null;
+                    Voice bestAny = null;
+
+                    try {
+                        if (tts.getVoices() != null) {
+                            for (Voice v : tts.getVoices()) {
+                                if (v.getLocale() == null ||
+                                        !"ru".equals(v.getLocale().getLanguage())) {
+                                    continue;
+                                }
+
+                                // Пропускаем голоса, для которых не скачаны данные
+                                if (v.getFeatures() != null &&
+                                        v.getFeatures().contains("notInstalled")) {
+                                    continue;
+                                }
+
+                                if (bestAny == null || v.getQuality() > bestAny.getQuality()) {
+                                    bestAny = v;
+                                }
+
+                                if (!v.isNetworkConnectionRequired()) {
+                                    if (bestLocal == null || v.getQuality() > bestLocal.getQuality()) {
+                                        bestLocal = v;
+                                    }
+                                }
+                            }
+                        }
+                    } catch (Exception e) {
+                        Log.e(TAG, "Не удалось получить голоса TTS", e);
+                    }
+
+                    // Сначала локальный голос — работает без интернета.
+                    // Если локальных нет — берём любой, даже сетевой.
+                    Voice chosen = bestLocal != null ? bestLocal : bestAny;
+
+                    if (chosen != null) {
+                        int voiceResult = tts.setVoice(chosen);
+                        Log.d(TAG, "TTS голос: " + chosen.getName()
+                                + ", quality=" + chosen.getQuality()
+                                + ", network=" + chosen.isNetworkConnectionRequired()
+                                + ", setVoice=" + voiceResult);
+                    } else {
+                        Log.w(TAG, "Русские голоса TTS не найдены, остаётся голос по умолчанию");
+                    }
+
+                    tts.setSpeechRate(0.95f);
+                    tts.setPitch(1.0f);
+
                     isTtsReady = true;
+
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override
                         public void onStart(String utteranceId) {}
@@ -193,16 +256,46 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        StorageService.unpack(this, "vosk-model-small-ru-0.22", "model",
-                (model) -> {
-                    this.model = model;
+        File installedModel = ComponentManager.get(this, null).voskModelDir();
+
+        if (installedModel != null) {
+            new Thread(() -> {
+                try {
+                    org.vosk.Model m = new org.vosk.Model(installedModel.getAbsolutePath());
+                    this.model = m;
                     runOnUiThread(() -> {
                         if (webView != null) webView.evaluateJavascript("onModelLoaded()", null);
                     });
-                },
-                (exception) -> {
-                    runOnUiThread(() -> Toast.makeText(this, "Ошибка загрузки модели: " + exception.getMessage(), Toast.LENGTH_LONG).show());
-                });
+                } catch (Exception e) {
+                    Log.e(TAG, "Не удалось загрузить скачанную модель", e);
+                    runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                            "Скачанная модель повреждена, используется встроенная",
+                            Toast.LENGTH_LONG).show());
+
+                    StorageService.unpack(MainActivity.this, "vosk-model-small-ru-0.22off", "model",
+                            (model) -> {
+                                this.model = model;
+                                runOnUiThread(() -> {
+                                    if (webView != null) webView.evaluateJavascript("onModelLoaded()", null);
+                                });
+                            },
+                            (exception) -> runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                                    "Ошибка загрузки модели: " + exception.getMessage(),
+                                    Toast.LENGTH_LONG).show()));
+                }
+            }).start();
+        } else {
+            StorageService.unpack(this, "vosk-model-small-ru-0.22off", "model",
+                    (model) -> {
+                        this.model = model;
+                        runOnUiThread(() -> {
+                            if (webView != null) webView.evaluateJavascript("onModelLoaded()", null);
+                        });
+                    },
+                    (exception) -> {
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this, "Ошибка загрузки модели: " + exception.getMessage(), Toast.LENGTH_LONG).show());
+                    });
+        }
 
         webView = new WebView(this);
         WebView.setWebContentsDebuggingEnabled(true);
@@ -210,9 +303,22 @@ public class MainActivity extends AppCompatActivity {
         webSettings.setJavaScriptEnabled(true);
         webSettings.setDomStorageEnabled(true);
         webSettings.setAllowFileAccess(true);
-        webSettings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        webSettings.setCacheMode(WebSettings.LOAD_DEFAULT);
         webSettings.setDatabaseEnabled(true);
-        webView.clearCache(true);
+
+        long lastUpdateTime = 0;
+        try {
+            lastUpdateTime = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).lastUpdateTime;
+        } catch (Exception ignored) {}
+
+        SharedPreferences cachePrefs = getSharedPreferences("app_cache", MODE_PRIVATE);
+        long clearedFor = cachePrefs.getLong("cache_cleared_for", 0);
+
+        if (clearedFor != lastUpdateTime) {
+            webView.clearCache(true);
+            cachePrefs.edit().putLong("cache_cleared_for", lastUpdateTime).apply();
+        }
 
         webView.addJavascriptInterface(new WebAppInterface(), "AndroidApp");
 
@@ -233,13 +339,49 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
+                // Если предыдущий запрос ещё активен — отменяем его
                 if (mFilePathCallback != null) {
                     mFilePathCallback.onReceiveValue(null);
                 }
                 mFilePathCallback = filePathCallback;
 
-                Intent intent = fileChooserParams.createIntent();
-                intent.setType("image/*");
+                // Смотрим, какие типы файлов запросила страница (accept="image/*" или "video/*")
+                String[] acceptTypes = fileChooserParams.getAcceptTypes();
+                boolean wantsImage = false;
+                boolean wantsVideo = false;
+                if (acceptTypes != null) {
+                    for (String t : acceptTypes) {
+                        if (t != null && t.contains("image")) wantsImage = true;
+                        if (t != null && t.contains("video")) wantsVideo = true;
+                    }
+                }
+
+                Intent intent;
+                if (wantsVideo) {
+                    // Страница просит видео — камера в режиме видеосъёмки
+                    intent = new Intent(MediaStore.ACTION_VIDEO_CAPTURE);
+                } else if ("camera".equals(captureMode)) {
+                    // Пользователь выбрал камеру — снимок в наш временный файл
+                    try {
+                        File photoFile = createCameraFile();
+                        pendingCameraUri = FileProvider.getUriForFile(MainActivity.this,
+                                getPackageName() + ".fileprovider", photoFile);
+                        intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        intent.putExtra(MediaStore.EXTRA_OUTPUT, pendingCameraUri);
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    } catch (Exception e) {
+                        // Если файл создать не удалось — отдаём стандартный выбор
+                        Log.e(TAG, "Не удалось создать файл для снимка", e);
+                        mFilePathCallback = null;
+                        return false;
+                    }
+                } else {
+                    // Пользователь выбрал галерею — системный выбор файла
+                    intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("image/*");
+                }
+
 
                 try {
                     startActivityForResult(intent, FILECHOOSER_RESULTCODE);
@@ -256,6 +398,15 @@ public class MainActivity extends AppCompatActivity {
         webView.loadUrl("file:///android_asset/index.html");
     }
 
+    // Создаёт временный файл в кэше приложения: cache/camera/JPEG_дата_время.jpg
+    private File createCameraFile() throws IOException {
+        String timeStamp = new SimpleDateFormat("yyyyMMdd_HHmmss").format(new Date());
+        String fileName = "JPEG_" + timeStamp + "_";
+        File cameraDir = new File(getCacheDir(), "camera");
+        if (!cameraDir.exists()) cameraDir.mkdirs();
+        return File.createTempFile(fileName, ".jpg", cameraDir);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == FILECHOOSER_RESULTCODE) {
@@ -265,18 +416,42 @@ public class MainActivity extends AppCompatActivity {
             }
 
             Uri[] results = null;
-            if (resultCode == RESULT_OK && data != null) {
-                String dataString = data.getDataString();
-                if (dataString != null) {
-                    results = new Uri[]{Uri.parse(dataString)};
+            if (resultCode == RESULT_OK) {
+                if (pendingCameraUri != null) {
+                    // Основной сценарий: камера сохранила файл в EXTRA_OUTPUT
+                    results = new Uri[]{pendingCameraUri};
+                } else if (data != null && data.getData() != null) {
+                    // Запасной сценарий: видео или миниатюра вернулись через data
+                    results = new Uri[]{data.getData()};
                 }
             }
 
             mFilePathCallback.onReceiveValue(results);
             mFilePathCallback = null;
+            pendingCameraUri = null;
         } else {
             super.onActivityResult(requestCode, resultCode, data);
         }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView == null) {
+            super.onBackPressed();
+            return;
+        }
+
+        webView.evaluateJavascript(
+                "(function(){ return window.handleAndroidBack ? window.handleAndroidBack() : false; })();",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String value) {
+                        if (!"true".equals(value)) {
+                            MainActivity.super.onBackPressed();
+                        }
+                    }
+                }
+        );
     }
 
     public class WebAppInterface {
@@ -300,6 +475,213 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, "Ярлык создан", Toast.LENGTH_SHORT).show());
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, "Ошибка: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }
+
+        @JavascriptInterface
+        public void setCaptureMode(String mode) {
+            captureMode = mode;
+
+            // WebView не открывает выбор файла без касания,
+            // поэтому камеру и галерею запускаем напрямую из Java.
+            if (!"camera".equals(mode) && !"gallery".equals(mode)) return;
+
+            if (mFilePathCallback != null) {
+                try { mFilePathCallback.onReceiveValue(null); } catch (Exception ignored) {}
+                mFilePathCallback = null;
+            }
+
+            mFilePathCallback = uris -> {
+                mFilePathCallback = null;
+                if (uris == null || uris.length == 0 || uris[0] == null) return;
+
+                final Uri uri = uris[0];
+                final String photoMode = mode;
+
+                new Thread(() -> {
+                    try {
+                        File src = createCameraFile();
+                        java.io.InputStream in = getContentResolver().openInputStream(uri);
+                        if (in == null) return;
+                        java.io.FileOutputStream out = new java.io.FileOutputStream(src);
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        in.close();
+                        out.close();
+
+                        android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+                        bounds.inJustDecodeBounds = true;
+                        android.graphics.BitmapFactory.decodeFile(src.getAbsolutePath(), bounds);
+
+                        int sample = 1;
+                        int maxSide = Math.max(bounds.outWidth, bounds.outHeight);
+                        while (maxSide / sample > 1400) sample *= 2;
+
+                        android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+                        opts.inSampleSize = sample;
+                        android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(src.getAbsolutePath(), opts);
+                        if (bmp == null) return;
+
+                        int orientation = android.media.ExifInterface.ORIENTATION_NORMAL;
+                        try {
+                            android.media.ExifInterface exif = new android.media.ExifInterface(src.getAbsolutePath());
+                            orientation = exif.getAttributeInt(
+                                    android.media.ExifInterface.TAG_ORIENTATION,
+                                    android.media.ExifInterface.ORIENTATION_NORMAL);
+                        } catch (Exception ignored) {}
+
+                        android.graphics.Matrix matrix = new android.graphics.Matrix();
+                        if (orientation == android.media.ExifInterface.ORIENTATION_ROTATE_90) matrix.postRotate(90);
+                        else if (orientation == android.media.ExifInterface.ORIENTATION_ROTATE_180) matrix.postRotate(180);
+                        else if (orientation == android.media.ExifInterface.ORIENTATION_ROTATE_270) matrix.postRotate(270);
+                        else if (orientation == android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL) matrix.postScale(-1, 1);
+                        else if (orientation == android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL) matrix.postScale(1, -1);
+
+                        if (!matrix.isIdentity()) {
+                            android.graphics.Bitmap rotated = android.graphics.Bitmap.createBitmap(
+                                    bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), matrix, true);
+                            if (rotated != bmp) bmp.recycle();
+                            bmp = rotated;
+                        }
+
+                        float k = Math.min(1f, 1024f / Math.max(bmp.getWidth(), bmp.getHeight()));
+                        if (k < 1f) {
+                            android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(
+                                    bmp, Math.round(bmp.getWidth() * k), Math.round(bmp.getHeight() * k), true);
+                            if (scaled != bmp) bmp.recycle();
+                            bmp = scaled;
+                        }
+
+                        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, bos);
+                        bmp.recycle();
+
+                        String b64 = Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
+
+                        // Временные файлы камеры больше не нужны — чистим папку
+                        try {
+                            File camDir = new File(getCacheDir(), "camera");
+                            File[] olds = camDir.listFiles();
+                            if (olds != null) {
+                                for (File f : olds) f.delete();
+                            }
+                        } catch (Exception ignored) {}
+
+                        String js = "(function(){var c=(document.getElementById('rep-caption')||{}).value||'';"
+                                + "if(window.showReportPreview){showReportPreview('data:image/jpeg;base64," + b64 + "',c,'" + photoMode + "');}"
+                                + "})();";
+
+                        runOnUiThread(() -> {
+                            if (webView != null) webView.evaluateJavascript(js, null);
+                        });
+                    } catch (Exception e) {
+                        Log.e(TAG, "native photo", e);
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this, "Не удалось получить фото", Toast.LENGTH_SHORT).show());
+                    }
+                }).start();
+            };
+
+            try {
+                Intent intent;
+                if ("camera".equals(mode)) {
+                    File photoFile = createCameraFile();
+                    pendingCameraUri = FileProvider.getUriForFile(
+                            MainActivity.this, getPackageName() + ".fileprovider", photoFile);
+                    intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    intent.putExtra(MediaStore.EXTRA_OUTPUT, pendingCameraUri);
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } else {
+                    pendingCameraUri = null;
+                    intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.setType("image/*");
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                }
+                startActivityForResult(intent, FILECHOOSER_RESULTCODE);
+            } catch (Exception e) {
+                Log.e(TAG, "setCaptureMode launch", e);
+                mFilePathCallback = null;
+                pendingCameraUri = null;
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Не удалось открыть камеру или галерею", Toast.LENGTH_SHORT).show());
+            }
+        }
+
+        @JavascriptInterface
+        public void setPocketMode(boolean on) {
+            pocketModeActive = on;
+        }
+
+        @JavascriptInterface
+        public String getComponents() {
+            try {
+                return ComponentManager.get(MainActivity.this, webView).getComponentsJson();
+            } catch (Exception e) {
+                Log.e(TAG, "getComponents", e);
+                return "[]";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isModelReady() {
+            return model != null;
+        }
+
+        @JavascriptInterface
+        public void preloadModel() {
+            if (model == null && !modelLoading) loadVoskModel();
+        }
+
+        @JavascriptInterface
+        public void restartApp() {
+            try {
+                Intent intent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                }
+                finish();
+            } catch (Exception e) {
+                Log.e(TAG, "restartApp", e);
+            }
+        }
+
+        @JavascriptInterface
+        public void setComponentsWifiOnly(boolean on) {
+            try {
+                ComponentManager.get(MainActivity.this, webView).setWifiOnly(on);
+            } catch (Exception e) {
+                Log.e(TAG, "setComponentsWifiOnly", e);
+            }
+        }
+
+        @JavascriptInterface
+        public void setScreenBrightness(float value) {
+            runOnUiThread(() -> {
+                try {
+                    android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    lp.screenBrightness = value;
+                    getWindow().setAttributes(lp);
+                } catch (Exception e) {
+                    Log.e(TAG, "screen brightness", e);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void downloadComponent(String id) {
+            try {
+                ComponentManager.get(MainActivity.this, webView).download(id);
+            } catch (Exception e) {
+                Log.e(TAG, "downloadComponent", e);
+            }
+        }
+
+        @JavascriptInterface
+        public void removeComponent(String id) {
+            try {
+                ComponentManager.get(MainActivity.this, webView).remove(id);
+            } catch (Exception e) {
+                Log.e(TAG, "removeComponent", e);
             }
         }
 
@@ -399,11 +781,35 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public void vibrate(int ms) {
+            try {
+                android.os.Vibrator v =
+                        (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (v == null || !v.hasVibrator()) return;
+
+                int duration = Math.max(10, ms);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v.vibrate(android.os.VibrationEffect.createOneShot(
+                            duration, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+                } else {
+                    v.vibrate(duration);
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "vibrate", e);
+            }
+        }
+
+        @JavascriptInterface
         public void startVosk() {
             if (model == null) {
-                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Подождите, модель грузится...", Toast.LENGTH_SHORT).show());
+                if (!modelLoading) loadVoskModel();
+                runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                        "Загружаю модель, повторите через пару секунд",
+                        Toast.LENGTH_SHORT).show());
                 return;
             }
+
             if (isRecording) return;
 
             if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -422,16 +828,20 @@ public class MainActivity extends AppCompatActivity {
                 audioRecord.startRecording();
                 isRecording = true;
 
+                final AudioRecord localRecord = audioRecord;
+
                 recordingThread = new Thread(() -> {
                     byte[] buffer = new byte[bufferSize];
                     while (isRecording) {
-                        int bytesRead = audioRecord.read(buffer, 0, buffer.length);
-                        if (bytesRead > 0) {
-                                String partial = extractTextFromJson(recognizer.getPartialResult());
-                                if (!partial.isEmpty() && !partial.equals(lastPartial)) {
-                                    lastPartial = partial;
-                                    Log.d("VOICE", "partial: " + partial);
-                                    String js = "window.onVoicePartial(" + JSONObject.quote(partial) + ");";
+                        if (localRecord == null) break;
+
+                        int bytesRead = localRecord.read(buffer, 0, buffer.length);
+                        if (bytesRead > 0 && recognizer != null) {
+                            String partial = extractTextFromJson(recognizer.getPartialResult());
+                            if (!partial.isEmpty() && !partial.equals(lastPartial)) {
+                                lastPartial = partial;
+                                Log.d("VOICE", "partial: " + partial);
+                                String js = "window.onVoicePartial(" + JSONObject.quote(partial) + ");";
 
                                 runOnUiThread(() -> {
                                     if (webView != null) webView.evaluateJavascript(js, null);
@@ -445,7 +855,6 @@ public class MainActivity extends AppCompatActivity {
                                 }
                             }
                         }
-
                     }
                 });
                 recordingThread.start();
@@ -461,29 +870,36 @@ public class MainActivity extends AppCompatActivity {
             isRecording = false;
             lastPartial = "";
 
-
             try {
-                if (recordingThread != null) recordingThread.join();
+                if (recordingThread != null) {
+                    recordingThread.join(400);
+                    recordingThread = null;
+                }
+
                 if (audioRecord != null) {
-                    audioRecord.stop();
-                    audioRecord.release();
+                    try { audioRecord.stop(); } catch (Exception ignored) {}
+                    try { audioRecord.release(); } catch (Exception ignored) {}
                     audioRecord = null;
                 }
+
                 if (recognizer != null) {
-                    String finalResult = recognizer.getFinalResult();
-                    String cleanText = extractTextFromJson(finalResult);
-                    if (!cleanText.isEmpty()) {
-                        sendTextToJS(cleanText);
-                    }
-                    recognizer.close();
+                    try {
+                        String finalResult = recognizer.getFinalResult();
+                        String cleanText = extractTextFromJson(finalResult);
+                        if (!cleanText.isEmpty()) {
+                            sendTextToJS(cleanText);
+                        }
+                    } catch (Exception ignored) {}
+
+                    try { recognizer.close(); } catch (Exception ignored) {}
                     recognizer = null;
                 }
-
             } catch (Exception e) {
                 e.printStackTrace();
             }
         }
 
+        @NonNull
         private String extractTextFromJson(String json) {
             try {
                 JSONObject obj = new JSONObject(json);
@@ -564,6 +980,47 @@ public class MainActivity extends AppCompatActivity {
                 showToast("Ошибка при отправке PDF: " + e.getMessage());
             }
         }
+
+    @JavascriptInterface
+    public void shareVideo(String base64Data, String fileName) {
+        try {
+            if (base64Data == null || base64Data.isEmpty()) {
+                showToast("Видео пустое, нечего отправлять");
+                return;
+            }
+
+            // Отрезаем префикс data:video/mp4;base64, если он есть
+            String base64 = base64Data;
+            int commaIndex = base64.indexOf(",");
+            if (base64.startsWith("data:") && commaIndex != -1) {
+                base64 = base64.substring(commaIndex + 1);
+            }
+
+            byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+
+            // Пишем во временный файл в кэше (он покрыт file_paths.xml)
+            String safeName = (fileName != null && !fileName.isEmpty())
+                    ? fileName
+                    : "video_" + System.currentTimeMillis() + ".mp4";
+            if (!safeName.endsWith(".mp4")) safeName = safeName + ".mp4";
+            File videoFile = new File(getCacheDir(), safeName);
+            try (FileOutputStream fos = new FileOutputStream(videoFile)) {
+                fos.write(bytes);
+            }
+
+            Uri contentUri = FileProvider.getUriForFile(MainActivity.this,
+                    getPackageName() + ".fileprovider", videoFile);
+
+            Intent shareIntent = new Intent(Intent.ACTION_SEND);
+            shareIntent.setType("video/mp4");
+            shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+            startActivity(Intent.createChooser(shareIntent, "Отправить видео"));
+        } catch (Exception e) {
+            showToast("Ошибка при отправке видео: " + e.getMessage());
+           }
+        }
     }
 
     private void showToast(final String message) {
@@ -579,6 +1036,130 @@ public class MainActivity extends AppCompatActivity {
                 if (webView != null) webView.evaluateJavascript("if (window.AndroidApp && window.AndroidApp.startVosk) window.AndroidApp.startVosk();", null);
             }
         }
+    }
+
+    private final android.os.Handler modelUnloadHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+
+    private final Runnable modelUnloadTask = new Runnable() {
+        @Override
+        public void run() {
+            unloadVoskModel();
+        }
+    };
+
+    private boolean modelLoading = false;
+    private boolean appIsVisible = true;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        appIsVisible = true;
+        modelUnloadHandler.removeCallbacks(modelUnloadTask);
+        if (model == null) loadVoskModel();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        appIsVisible = false;
+        modelUnloadHandler.removeCallbacks(modelUnloadTask);
+        modelUnloadHandler.postDelayed(modelUnloadTask, 3 * 60 * 1000);
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (!appIsVisible &&
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            modelUnloadHandler.removeCallbacks(modelUnloadTask);
+            unloadVoskModel();
+        }
+    }
+
+    private void loadVoskModel() {
+        if (model != null || modelLoading) return;
+        modelLoading = true;
+
+        if (webView != null) {
+            webView.evaluateJavascript(
+                    "var s=document.getElementById('status');if(s)s.innerText='Загружаю модель...';",
+                    null);
+        }
+
+        File installedModel = ComponentManager.get(this, null).voskModelDir();
+
+        if (installedModel != null) {
+            new Thread(() -> {
+                try {
+                    org.vosk.Model m = new org.vosk.Model(installedModel.getAbsolutePath());
+                    this.model = m;
+                    modelLoading = false;
+                    runOnUiThread(() -> {
+                        if (webView != null) webView.evaluateJavascript("onModelLoaded()", null);
+                    });
+                } catch (Exception e) {
+                    Log.e(TAG, "Не удалось загрузить скачанную модель", e);
+                    loadVoskFromAssets();
+                }
+            }).start();
+        } else {
+            loadVoskFromAssets();
+        }
+    }
+
+    private void loadVoskFromAssets() {
+        StorageService.unpack(this, "vosk-model-small-ru-0.22off", "model",
+                (m) -> {
+                    this.model = m;
+                    modelLoading = false;
+                    runOnUiThread(() -> {
+                        if (webView != null) webView.evaluateJavascript("onModelLoaded()", null);
+                    });
+                },
+                (exception) -> {
+                    modelLoading = false;
+                    runOnUiThread(() -> Toast.makeText(
+                            MainActivity.this,
+                            "Ошибка загрузки модели: " + exception.getMessage(),
+                            Toast.LENGTH_LONG).show());
+                });
+    }
+
+    private void unloadVoskModel() {
+        if (isRecording || modelLoading) return;
+
+        try {
+            if (recognizer != null) {
+                recognizer.close();
+                recognizer = null;
+            }
+            if (model != null) {
+                model.close();
+                model = null;
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    private boolean pocketModeActive = false;
+
+    @Override
+    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        if (pocketModeActive &&
+                (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN ||
+                        keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP)) {
+
+            pocketModeActive = false;
+
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "if(window.onPocketKeyUnlock)window.onPocketKeyUnlock();", null);
+            }
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     @Override

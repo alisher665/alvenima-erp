@@ -118,6 +118,23 @@ body {
     transform: translateY(-2px);
 }
 
+.object-btn input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    color: #fff;
+    font-size: 18px;
+    font-weight: bold;
+    outline: none;
+    padding: 0;
+    min-width: 0;
+}
+
+.object-btn input:focus {
+    border-bottom: 2px solid #00c2ff;
+}
+
+
 /* ==========================================
    КНОПКИ НА СТАРТОВОМ ЭКРАНЕ (ОБЪЕКТ / ЛИЧНОЕ)
    ========================================== */
@@ -179,7 +196,7 @@ body {
 .back-link:hover { opacity: 1; }
 
 .object-title { font-size: 12px; color: #888; text-transform: uppercase; letter-spacing: 2px; }
-.object-name { font-size: 24px; color: #fff; font-weight: bold; margin-top: 5px; text-shadow: 0 0 10px rgba(255,255,255,0.2); }
+.object-name { font-size: 18px; color: #fff; font-weight: bold; margin-top: 5px; text-shadow: 0 0 10px rgba(255,255,255,0.2); }
 
 .radial-menu {
     display: grid;
@@ -249,6 +266,56 @@ body {
     height: 34px;
     stroke-width: 1.5;
     transition: all 0.3s ease;
+}
+
+.stats-row {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  max-width: 500px;
+  margin: 0 auto 16px;
+  padding: 0 16px;
+  box-sizing: border-box;
+}
+
+.stat-card {
+  flex: 1;
+  background: #1e1e1e;
+  border: 1px solid #333;
+  border-radius: 14px;
+  padding: 12px 8px;
+  text-align: center;
+}
+
+.stat-label {
+  font-size: 11px;
+  color: #888;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 4px;
+}
+
+.stat-value {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.stat-plan    { color: #00e5a0; }
+.stat-expense { color: #ff5252; }
+.stat-profit  { color: #00e5a0; }
+.stat-profit.loss { color: #ff5252; }
+
+.stat-card {
+  cursor: pointer;
+  transition: transform 0.1s, border-color 0.2s;
+}
+
+.stat-card:active {
+  transform: scale(0.96);
+}
+
+.stat-card:hover {
+  border-color: #555;
 }
 
 /* Индивидуальные цвета для каждой иконки */
@@ -611,18 +678,9 @@ input:focus, select:focus, textarea:focus {
 
 /* Кнопка Назад (Сернисто-синяя) */
 .back-btn {
-    background: #152030;
-    color: #00c2ff;
-    border: 1px solid #00c2ff;
-    padding: 8px 16px;
-    border-radius: 20px;
-    font-size: 14px;
-    font-weight: bold;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    box-shadow: 0 0 10px rgba(0, 194, 255, 0.2);
+background: transparent;
+border: none;
+box-shadow: none;
     transition: all 0.2s;
     margin-bottom: 15px;
     margin-left: 15px;
@@ -763,7 +821,7 @@ input:focus, select:focus, textarea:focus {
     color: #00c2ff;
     padding: 6px 12px;
     border-radius: 20px;
-    font-size: 12px;
+    font-size: 16px;
     font-weight: bold;
     max-width: 60%;
     white-space: nowrap;
@@ -841,4 +899,300 @@ input:focus, select:focus, textarea:focus {
 
 .btn-pdf-small:active {
     transform: scale(0.95);
+}
+
+/* Тёмная тема для выпадающих списков */
+select {
+    background-color: #151515 !important;
+    color: #fff !important;
+}
+
+select option,
+select optgroup {
+    background-color: #151515;
+    color: #fff;
+}
+
+select option:checked,
+select option:hover {
+    background-color: #00c2ff;
+    color: #000;
+}
+
+/* Единая высота полей и селектов формы склада */
+.form-card .input-wrapper input,
+.form-card .input-wrapper select {
+    height: 48px;
+    box-sizing: border-box;
+}
+
+/* ===== Форма склада: единая геометрия ===== */
+
+.form-card .input-wrapper {
+    position: relative;
+}
+
+/* Фикс обрезки текста в селектах («Без категории») */
+.form-card .input-wrapper select {
+    padding-top: 10px;
+    padding-bottom: 10px;
+    line-height: normal;
+}
+
+/* ===== ФОРМА СКЛАДА: плавающие лейблы ===== */
+
+.form-card .input-wrapper {
+    position: relative;
+}
+
+.form-card .input-wrapper label {
+    position: absolute !important;
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    margin: 0;
+    font-size: 14px;
+    color: #9a9a9a;
+    pointer-events: none;
+    transition: top .2s, font-size .2s, color .2s, transform .2s;
+}
+
+/* Поля — одна высота, шрифт селекта уменьшен, чтобы «Выберите единицу» влезала */
+.form-card .input-wrapper input,
+.form-card .input-wrapper select {
+    height: 48px !important;
+    padding: 0 12px !important;
+    box-sizing: border-box;
+    line-height: normal;
+    font-size: 13px;
+}
+
+/* Лейбл селекта — всегда сверху (селект не умеет «плавать») */
+.form-card .input-wrapper select + label {
+    top: -20px;
+    transform: none;
+    font-size: 12px;
+    color: #00c2ff;
+}
+
+/* Лейбл инпута поднимается при фокусе или заполненном поле */
+.form-card .input-wrapper input:focus + label,
+.form-card .input-wrapper input:not(:placeholder-shown) + label {
+    top: -7px;
+    transform: none;
+    font-size: 11px;
+    color: #00c2ff;
+}
+
+/* Стили для лейбла над селектом (единицы измерения) */
+.form-card .input-wrapper label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 12px;
+    color: #00c2ff;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+/* Сам селект — оставляем высоту и padding, чтобы было удобно нажимать */
+.form-card .input-wrapper select {
+    height: 48px !important;
+    padding: 0 12px !important;
+    box-sizing: border-box;
+    font-size: 14px; /* Чуть крупнее, чтобы варианты было видно */
+    color: #fff;
+    background-color: #1e1e1e;
+    border: 1px solid #333;
+    border-radius: 8px;
+    appearance: none; /* Убираем стандартную стрелочку браузера для чистоты */
+    cursor: pointer;
+}
+
+/* Добавляем свою стрелочку (опционально, но красиво) */
+.form-card .input-wrapper select::after {
+    content: '▼';
+    font-size: 10px;
+    color: #666;
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+}
+
+/* Пункты выпадающего списка: тёмный фон, светлый текст */
+.form-card .input-wrapper select {
+    color-scheme: dark;
+}
+
+.form-card .input-wrapper select option {
+    background-color: #1e1e1e;
+    color: #ffffff;
+}
+
+/* Селекты: лейбл — обычная надпись сверху, не перекрывает выбранное значение */
+.form-card .with-static-label label {
+    position: static !important;
+    transform: none !important;
+    margin: 0 0 4px 0;
+    font-size: 12px;
+    color: #00c2ff;
+}
+
+/* ===== FIX ГЛАВНОГО МЕНЮ: порядок кнопок из HTML ===== */
+.radial-menu {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    justify-items: center;
+    align-items: center;
+    width: 100%;
+    max-width: 520px;
+    margin: 20px auto;
+    padding: 0 12px;
+    box-sizing: border-box;
+}
+.radial-menu .radial-btn {
+    grid-area: auto !important;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: min(26vw, 120px);
+    height: min(26vw, 120px);
+    background: #1c1c22;
+    border: 1px solid #2e2e35;
+    border-radius: 16px;
+    cursor: pointer;
+    color: #e8e8e8;
+}
+.radial-menu .radial-btn .icon svg {
+    width: 30px;
+    height: 30px;
+}
+.radial-menu .radial-btn .text {
+    font-size: 12px;
+    letter-spacing: 0.5px;
+}
+.radial-menu .radial-btn:active {
+    transform: scale(0.96);
+}
+
+/* ===== УБИРАЕМ ФОН И ОБВОДКУ У КНОПКИ НАЗАД И АДРЕСНОЙ ПЛАШКИ ===== */
+.back-btn, .back-link {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    color: #00c2ff; /* цвет текста — под твой дизайн */
+}
+.radial-btn {
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.radial-btn.menu-dragging {
+    opacity: 0.9;
+    z-index: 100;
+    pointer-events: none;   /* палец «видит» плитки под нашей */
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+}
+
+/* Запрет выделения всего содержимого плиток меню */
+.radial-menu,
+.radial-menu * {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 480px) {
+    .wh-card {
+        flex-direction: column !important;
+        align-items: stretch !important;
+    }
+
+    .wh-card-main {
+        width: 100% !important;
+        flex: none !important;
+    }
+
+    .wh-card-actions {
+        width: 100% !important;
+        margin-left: 0 !important;
+        margin-top: 8px !important;
+        justify-content: flex-end !important;
+        flex-wrap: wrap !important;
+    }
+
+    .wh-card-title,
+    .wh-card-qty,
+    .wh-card-buy,
+    .wh-card-price {
+        white-space: normal !important;
+        overflow-wrap: break-word !important;
+        word-break: normal !important;
+    }
+}
+
+/* Фотоотчёт — та же ширина, что у остальных экранов */
+#view-reports {
+    max-width: 566px;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 16px;
+    padding-right: 16px;
+    box-sizing: border-box;
+}
+
+/* ---------- Переключатели (switch) ---------- */
+.switch {
+    position: relative;
+    display: inline-block;
+    width: 46px;
+    height: 26px;
+    flex-shrink: 0;
+}
+
+.switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.slider {
+    position: absolute;
+    cursor: pointer;
+    inset: 0;
+    background: #333;
+    border: 1px solid #444;
+    border-radius: 26px;
+    transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.slider:before {
+    content: "";
+    position: absolute;
+    height: 18px;
+    width: 18px;
+    left: 3px;
+    bottom: 3px;
+    background: #9aa;
+    border-radius: 50%;
+    transition: transform 0.2s ease, background 0.2s ease;
+}
+
+.switch input:checked + .slider {
+    background: #0d2a33;
+    border-color: #00c2ff;
+}
+
+.switch input:checked + .slider:before {
+    transform: translateX(20px);
+    background: #00c2ff;
 }

@@ -5,14 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>ALVENIMA ERP</title>
 
-    <!-- Подключение библиотек для PDF -->
     <script src="jspdf.umd.min.js"></script>
     <script src="html2canvas.min.js"></script>
-
-    <!-- Библиотека иконок Lucide -->
     <script src="https://unpkg.com/lucide@latest"></script>
 
-    <!-- Подключение стилей -->
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -41,15 +37,12 @@
     <h2 style="color: #00c2ff; margin-top: 40px; margin-bottom: 10px; font-size: 28px;">Ваши объекты</h2>
     <p style="color: #888; margin-bottom: 30px;">Выберите объект для работы</p>
 
-    <div class="object-list" id="objects-list-container">
-        <!-- Сюда будут загружаться объекты -->
-    </div>
+    <div class="object-list" id="objects-list-container"></div>
 
     <div style="display: flex; gap: 10px; width: 100%; max-width: 400px; margin-top: 20px;">
         <button class="add-object-btn btn-primary" onclick="addNewObjectPrompt()">
             <span style="font-size: 20px;">+</span> Объект
         </button>
-
         <button class="add-object-btn btn-secondary" onclick="selectPersonalMode()">
             <span style="font-size: 20px;">📝</span> Личное
         </button>
@@ -64,123 +57,238 @@
         <div class="object-name" id="current-object-name">...</div>
     </div>
 
-    <div class="radial-menu">
-        <button class="radial-btn btn-smeta" onclick="switchView('smeta')">
-            <span class="icon">
-                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>
-            </span>
-            <span class="text">Смета</span>
-        </button>
-        <button class="radial-btn btn-reminders" onclick="switchView('reminders')">
-            <span class="icon">
-                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="M15 13a3 3 0 0 0-3-3"/></svg>
-            </span>
-            <span class="text">Напоминания</span>
-        </button>
-        <button class="radial-btn btn-finance" onclick="switchView('finance')">
-            <span class="icon">
-                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
-            </span>
-            <span class="text">Финансы</span>
-        </button>
+    <div class="stats-row" id="home-stats-1">
+        <div class="stat-card">
+            <div class="stat-label">ПРИХОД (СМЕТА)</div>
+            <div class="stat-value stat-income" id="stat-plan">—</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">РАСХОД (СМЕТА)</div>
+            <div class="stat-value stat-expense" id="stat-work-out">—</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">ПРИБЫЛЬ (СМЕТА)</div>
+            <div class="stat-value stat-profit" id="stat-work-profit">—</div>
+        </div>
+    </div>
 
-        <button class="radial-btn btn-settings" onclick="switchView('settings')">
+    <div class="stats-row" id="home-stats-2">
+        <div class="stat-card">
+            <div class="stat-label">ЗАКУПЛЕНО МАТЕРИАЛОВ</div>
+            <div class="stat-value stat-income" id="stat-mat-in">—</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">ИЗРАСХОДОВАНО (СЕБЕСТОИМОСТЬ)</div>
+            <div class="stat-value stat-expense" id="stat-mat-out">—</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">ОСТАТОК НА СКЛАДЕ</div>
+            <div class="stat-value stat-profit" id="stat-mat-profit">—</div>
+        </div>
+    </div>
+
+    <div class="radial-menu">
+        <button class="radial-btn btn-settings" data-id="settings" onclick="switchView('settings')">
             <span class="icon">
-                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#9aa0a6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                </svg>
             </span>
             <span class="text">Настройки</span>
         </button>
 
-        <div style="grid-area: 2 / 2 / 3 / 3;"></div>
-
-        <button class="radial-btn btn-diary" onclick="switchView('diary')">
+        <button class="radial-btn btn-smeta" data-id="smeta" onclick="switchView('smeta')">
             <span class="icon">
-                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="5" y="2" width="14" height="20" rx="2"></rect>
+                    <line x1="9" y1="7" x2="15" y2="7"></line>
+                    <line x1="9" y1="11" x2="15" y2="11"></line>
+                    <line x1="9" y1="15" x2="13" y2="15"></line>
+                </svg>
+            </span>
+            <span class="text">Смета</span>
+        </button>
+
+        <button class="radial-btn btn-finance" data-id="finance" onclick="switchView('finance')">
+            <span class="icon">
+                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path>
+                    <path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path>
+                    <path d="M18 12a2 2 0 0 0 0 4h4v-4Z"></path>
+                </svg>
+            </span>
+            <span class="text">Финансы</span>
+        </button>
+
+        <button class="radial-btn btn-reminders" data-id="reminders" onclick="switchView('reminders')">
+            <span class="icon">
+                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                </svg>
+            </span>
+            <span class="text">Напоминания</span>
+        </button>
+
+        <button class="radial-btn btn-diary" data-id="diary" onclick="switchView('diary')">
+            <span class="icon">
+                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+                    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+                </svg>
             </span>
             <span class="text">Дневник</span>
         </button>
-        <button class="radial-btn btn-warehouse" onclick="switchView('warehouse')">
+
+        <button class="radial-btn btn-warehouse" data-id="warehouse" onclick="switchView('warehouse')">
             <span class="icon">
-                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#f472b6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                    <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                    <line x1="12" y1="22.08" x2="12" y2="12"></line>
+                </svg>
             </span>
             <span class="text">Склад</span>
         </button>
+
+        <button class="radial-btn btn-reports" data-id="reports" onclick="switchView('reports')">
+            <span class="icon">
+                <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#e879f9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                    <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+            </span>
+            <span class="text">Отчёты</span>
+        </button>
+
+        <!-- ЕДИНСТВЕННЫЙ ПЛАВАЮЩИЙ МИКРОФОН -->
+        <button id="floating-mic" class="big-mic-btn hidden" type="button" onclick="toggleMic()">🎙</button>
     </div>
-</div>
 
-<!-- ЕДИНСТВЕННЫЙ ПЛАВАЮЩИЙ МИКРОФОН -->
-<button id="floating-mic" class="big-mic-btn hidden">🎤</button>
+    <!-- ================= РАЗДЕЛ: НАСТРОЙКИ ================= -->
+    <div id="view-settings" class="hidden" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
+        <div style="width: 100%; max-width: 500px; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
+            <button class="back-btn" onclick="switchView('home')">← Назад</button>
+            <div class="global-object-badge" id="badge-settings">Загрузка...</div>
+        </div>
+        <div class="container">
+            <h2>Настройки</h2>
 
-<!-- ================= РАЗДЕЛ: НАСТРОЙКИ ================= -->
-<div id="view-settings" class="hidden" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
-    <div style="width: 100%; max-width: 500px; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
-        <button class="back-btn" onclick="switchView('home')">← Назад</button>
-        <div class="global-object-badge" id="badge-settings">Загрузка...</div>
-    </div>
-    <div class="container">
-        <h2>Настройки</h2>
-
-        <div class="divider">РЕКВИЗИТЫ ДЛЯ PDF</div>
-        <div class="form-card" style="margin-bottom: 20px;">
-            <div class="input-wrapper">
-                <input type="text" id="set-company" placeholder=" ">
-                <label>Название компании / ФИО</label>
+            <div class="divider">РЕКВИЗИТЫ ДЛЯ PDF</div>
+            <div class="form-card" style="margin-bottom: 20px;">
+                <div class="input-wrapper">
+                    <input type="text" id="set-company" placeholder=" ">
+                    <label>Название компании / ФИО</label>
+                </div>
+                <div class="input-wrapper">
+                    <input type="text" id="set-phone" placeholder=" ">
+                    <label>Телефон</label>
+                </div>
             </div>
-            <div class="input-wrapper">
-                <input type="text" id="set-phone" placeholder=" ">
-                <label>Телефон</label>
+
+            <div class="divider">ИНТЕРФЕЙС</div>
+            <div class="form-card" style="margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; padding: 15px 20px;">
+                <span style="font-size: 16px; font-weight: bold; color: #fff;">Автосохранение при паузе</span>
+                <label class="switch">
+                    <input type="checkbox" id="setting-autosave">
+                    <span class="slider round"></span>
+                </label>
+            </div>
+            <div class="form-card" style="margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; padding: 15px 20px; gap: 10px;">
+                <div style="display: flex; flex-direction: column; min-width: 0;">
+                    <span style="font-size: 16px; font-weight: bold; color: #fff;">Голосовой шлюз</span>
+                    <span style="font-size: 12px; color: #888; margin-top: 3px;">На шумной стройке: слушать только команды, фон игнорировать</span>
+                </div>
+                <label class="switch">
+                    <input type="checkbox" id="setting-voice-gate">
+                    <span class="slider round"></span>
+                </label>
+            </div>
+
+            <div class="form-card" style="margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; padding: 15px 20px; gap: 10px;">
+                <div style="display: flex; flex-direction: column; min-width: 0;">
+                    <span style="font-size: 16px; font-weight: bold; color: #fff;">Карманный режим</span>
+                    <span style="font-size: 12px; color: #888; margin-top: 3px;">Блокировать касания экрана, пока телефон в кармане</span>
+                </div>
+                <label class="switch">
+                    <input type="checkbox" id="setting-pocket-mode">
+                    <span class="slider round"></span>
+                </label>
+            </div>
+
+            <div class="form-card" style="margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; padding: 15px 20px; gap: 10px;">
+                <div style="display: flex; flex-direction: column; min-width: 0;">
+                    <span style="font-size: 16px; font-weight: bold; color: #fff;">Озвучивать ответы</span>
+                    <span id="tts-hint" style="font-size: 12px; color: #888; margin-top: 3px;">Приложение называет записанное вслух</span>
+                </div>
+                <label class="switch">
+                    <input type="checkbox" id="setting-tts">
+                    <span class="slider round"></span>
+                </label>
+            </div>
+
+            <div class="form-card" style="margin-bottom: 20px; padding: 12px 15px; display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+                <span style="font-size: 15px; font-weight: bold; color: #fff; white-space: nowrap;">Валюта</span>
+                <select id="set-currency">
+                    <option value="RUB">Рубль (₽)</option>
+                    <option value="KZT">Тенге (₸)</option>
+                    <option value="UZS">Сум (UZS)</option>
+                    <option value="UAH">Гривна (₴)</option>
+                    <option value="USD">Доллар ($)</option>
+                    <option value="EUR">Евро (€)</option>
+                </select>
+            </div>
+
+            <div class="divider" style="margin-top: 25px;">БРЕНДИНГ (ЛОГОТИП ДЛЯ PDF)</div>
+            <div class="form-card" style="margin-bottom: 20px; padding: 12px 15px; display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+                <span style="font-size: 15px; font-weight: bold; color: #fff; white-space: nowrap;">Логотип</span>
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <div id="logo-preview" style="display: flex; justify-content: center; align-items: center; gap: 6px;"></div>
+                    <input type="file" id="logo-upload" accept="image/*" style="display: none;" onchange="handleLogoUpload(event)">
+                    <button onclick="document.getElementById('logo-upload').click()" style="padding: 8px 14px; background: #222; border: 1px solid #444; color: #00c2ff; border-radius: 8px; cursor: pointer; font-size: 13px; white-space: nowrap;">Загрузить</button>
+                </div>
+            </div>
+        </div>
+        <div class="divider" style="margin-top: 25px;">КОМПОНЕНТЫ</div>
+
+        <div class="form-card" style="margin-bottom: 12px; padding: 14px 16px;">
+            <div id="components-list" style="display: flex; flex-direction: column; gap: 10px;">
+                <div style="color: #666; font-size: 13px; text-align: center; padding: 8px 0;">Загрузка списка…</div>
             </div>
         </div>
 
-        <div class="divider">ИНТЕРФЕЙС</div>
-        <div class="form-card" style="margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; padding: 15px 20px;">
-            <span style="font-size: 16px; font-weight: bold; color: #fff;">Автосохранение при паузе</span>
+        <div class="form-card" style="margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; padding: 15px 20px; gap: 10px;">
+            <div style="display: flex; flex-direction: column; min-width: 0;">
+                <span style="font-size: 16px; font-weight: bold; color: #fff;">Скачивать только по Wi-Fi</span>
+                <span style="font-size: 12px; color: #888; margin-top: 3px;">Экономит мобильный трафик</span>
+            </div>
             <label class="switch">
-                <input type="checkbox" id="setting-autosave">
+                <input type="checkbox" id="components-wifi-only">
                 <span class="slider round"></span>
             </label>
         </div>
-        <div class="form-card" style="margin-bottom: 20px; padding: 12px 15px; display: flex; align-items: center; justify-content: space-between; gap: 10px;">
-            <span style="font-size: 15px; font-weight: bold; color: #fff; white-space: nowrap;">Валюта</span>
-            <select id="set-currency" style="width: auto; min-width: 120px; padding: 8px 30px 8px 12px; background: #151515; border: 1px solid #333; border-radius: 8px; color: #fff; font-size: 14px; outline: none; appearance: none; background-image: url('data:image/svg+xml;charset=UTF-8,%3csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2300c2ff%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3e%3cpolyline points=%226 9 12 15 18 9%22%3e%3c/polyline%3e%3c/svg%3e'); background-repeat: no-repeat; background-position: right 8px center; background-size: 12px;">
-                <option value="₽">Рубль (₽)</option>
-                <option value="₸">Тенге (₸)</option>
-                <option value="₴">Гривна (₴)</option>
-                <option value="$">Доллар ($)</option>
-                <option value="€">Евро (€)</option>
-            </select>
+
+        <div id="components-space" style="text-align: center; font-size: 12px; color: #666; margin-bottom: 20px;"></div>
+
+        <div class="divider" style="margin-top: 30px;">БАЗЫ ЦЕН</div>
+        <div style="padding: 0 20px;">
+            <button class="btn-add" onclick="switchView('price-works')" style="background: #1a1c23; color: #00c2ff; box-shadow: none; margin-bottom: 10px;">📚 Справочник работ</button>
+            <button class="btn-add" onclick="switchView('price-materials')" style="background: #1a1c23; color: #00c2ff; box-shadow: none; margin-bottom: 20px;">📦 Справочник материалов</button>
         </div>
 
-        <div class="divider" style="margin-top: 25px;">БРЕНДИНГ (ЛОГОТИП ДЛЯ PDF)</div>
-        <div class="form-card" style="margin-bottom: 20px; padding: 12px 15px; display: flex; align-items: center; justify-content: space-between; gap: 10px;">
-            <span style="font-size: 15px; font-weight: bold; color: #fff; white-space: nowrap;">Логотип</span>
-            <div style="display: flex; align-items: center; gap: 10px;">
-                <div id="logo-preview" style="display: flex; justify-content: center; align-items: center; gap: 6px;"></div>
-                <input type="file" id="logo-upload" accept="image/*" style="display: none;" onchange="handleLogoUpload(event)">
-                <button onclick="document.getElementById('logo-upload').click()" style="padding: 8px 14px; background: #222; border: 1px solid #444; color: #00c2ff; border-radius: 8px; cursor: pointer; font-size: 13px; white-space: nowrap;"> Загрузить</button>
-            </div>
-        </div>
-    </div> <!-- Закрывает form-card с брендингом -->
-
-    <!-- НОВЫЙ БЛОК: Базы цен -->
-    <div class="divider" style="margin-top: 30px;">БАЗЫ ЦЕН</div>
-    <div style="padding: 0 20px;"> <!-- Контейнер для отступов -->
-        <button class="btn-add" onclick="switchView('price-works')" style="background: #1a1c23; border: 1px solid #00c2ff; color: #00c2ff; box-shadow: none; margin-bottom: 10px;">📚 Справочник работ</button>
-        <button class="btn-add" onclick="switchView('price-materials')" style="background: #1a1c23; border: 1px solid #00c2ff; color: #00c2ff; box-shadow: none; margin-bottom: 20px;">📦 Справочник материалов</button>
-    </div>
-
-    <button class="btn-add" onclick="saveSettings()">Сохранить настройки</button>
+        <button class="btn-add" onclick="saveSettings()">Сохранить настройки</button>
 
         <div class="divider" style="margin-top: 30px;">ДАННЫЕ СОХРАНЯЮТСЯ В ПАМЯТИ ТЕЛЕФОНА</div>
         <button class="btn-add" onclick="exportData()" style="background: #333; border: 1px solid #555; box-shadow: none; margin-bottom: 10px;">📤 Создать бэкап</button>
     </div>
 </div>
 
-<!-- ================= ОСТАЛЬНЫЕ РАЗДЕЛЫ ================= -->
+<!-- ================= НАПОМИНАНИЯ ================= -->
 <div id="view-reminders" class="hidden" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
     <div style="width: 100%; max-width: 500px; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
         <button class="back-btn" onclick="switchView('home')">← Назад</button>
-        <div class="global-object-badge" id="badge-reminders">📁 Загрузка...</div>
+        <div class="global-object-badge" id="badge-reminders">Загрузка...</div>
     </div>
     <div class="container">
         <h2>Напоминания</h2><div class="divider">ДИКТУЙТЕ ВРЕМЯ И ЗАДАЧУ</div>
@@ -190,7 +298,6 @@
                 <input type="text" id="rem-text" placeholder=" ">
                 <label>О чём напомнить?</label>
             </div>
-
             <div style="display: flex; gap: 10px;">
                 <div class="input-wrapper" style="flex: 1;">
                     <input type="date" id="rem-date" placeholder=" ">
@@ -201,7 +308,6 @@
                     <label style="top: -10px; left: 10px; font-size: 12px; color: #888;">Время</label>
                 </div>
             </div>
-
             <button onclick="addReminderManual()" class="btn-add" style="margin-top: 10px;">Добавить</button>
         </div>
 
@@ -212,21 +318,25 @@
     </div>
 </div>
 
+<!-- ================= СКЛАД ================= -->
 <div id="view-warehouse" class="hidden" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
     <div style="width: 100%; max-width: 500px; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
         <button class="back-btn" onclick="switchView('home')">← Назад</button>
-        <div class="global-object-badge" id="badge-warehouse">📁 Загрузка...</div>
+        <div class="global-object-badge" id="badge-warehouse">Загрузка...</div>
     </div>
     <div class="container">
         <h2>Склад материалов</h2>
 
-        <!-- БЛОК ПРЕДУПРЕЖДЕНИЙ -->
         <div id="wh-warning-block" style="display: none; background: rgba(255,68,68,0.1); border: 1px solid #ff4444; border-radius: 12px; padding: 15px; margin-bottom: 15px; color: #ff4444; font-size: 14px;">
             <b>⚠️ Внимание! Заканчивается:</b>
             <div id="wh-warning-list" style="margin-top: 5px; color: #ffcccc;"></div>
         </div>
 
-        <!-- ПОИСК И ФИЛЬТРЫ -->
+        <div id="wh-out-block" style="display: none; background: rgba(255,68,68,0.1); border: 1px solid #ff4444; border-radius: 12px; padding: 12px; margin-bottom: 15px;">
+            <b>⛔ Нет в наличии:</b>
+            <div id="wh-out-list" style="margin-top: 5px; color: #ffcccc;"></div>
+        </div>
+
         <div class="form-card" style="padding: 15px; margin-bottom: 15px;">
             <div class="input-wrapper" style="margin-bottom: 10px;">
                 <input type="text" id="wh-search" placeholder=" " oninput="renderWarehouse()">
@@ -239,10 +349,9 @@
             </div>
         </div>
 
-        <!-- ФОРМА ДОБАВЛЕНИЯ/ПРИХОДА -->
         <div class="divider" style="display: flex; justify-content: space-between; align-items: center;">
             <span>ДОБАВИТЬ МАТЕРИАЛ</span>
-            <button onclick="openCategoryManager()" style="background: #222; border: 1px solid #00c2ff; color: #00c2ff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; white-space: nowrap;">добавить Категорию</button>
+            <button onclick="openCategoryManager()" style="background: #222; color: #00c2ff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; white-space: nowrap;">добавить Категорию</button>
         </div>
 
         <div class="form-card" id="wh-form-card">
@@ -254,71 +363,80 @@
             <div class="input-wrapper">
                 <select id="wh-category" placeholder=" ">
                     <option value="Без категории">Без категории</option>
-                    <option value="Расходники">Расходники</option>
-                    <option value="Инструмент">Инструмент</option>
-                    <option value="Строй-материалы">Строй-материалы</option>
-                    <option value="Электрика">Электрика</option>
-                    <option value="Сантехника">Сантехника</option>
                 </select>
                 <label class="label-always-up">Категория</label>
-            </div>
-
-            <div style="display: flex; gap: 10px;">
+                <div style="display: flex; gap: 10px; align-items: flex-end;">
                 <div class="input-wrapper" style="flex: 2;">
                     <input type="number" id="wh-qty" placeholder=" ">
                     <label>Кол-во</label>
                 </div>
                 <div class="input-wrapper" style="flex: 1;">
-                    <select id="wh-unit" placeholder=" ">
-                        <option value="шт.">шт.</option>
-                        <option value="меш.">меш.</option>
+                    <select id="wh-unit">
+                        <option value="шт." selected>шт.</option>
                         <option value="кг">кг</option>
                         <option value="м.">м.</option>
-                        <option value="м²">м²</option>
+                        <option value="м2">м2</option>
+                        <option value="меш.">меш.</option>
+                        <option value="пг.м">пг.м</option>
                     </select>
-                    <label>Ед.</label>
+                </div>
                 </div>
             </div>
 
             <div class="input-wrapper">
                 <input type="text" inputmode="decimal" id="wh-buy-price" placeholder="">
-                <label>Цена закупки (₽)</label>
+                <label>Цена закупки 0 (<span class="cur-symbol">₽</span>)</label>
             </div>
-            <div class="input-wrapper">
-                <input type="text" inputmode="decimal" id="wh-price" placeholder="">
-                <label>Цена продажи (₽)</label>
-            </div>
-
-
             <div style="display: flex; gap: 10px; margin-top: 10px;">
                 <button id="add-wh-btn" class="btn-add" style="flex: 1;" onclick="addWarehouseManual()">Добавить (Приход)</button>
                 <button id="cancel-edit-wh-btn" class="btn-danger hidden" style="flex: 1;" onclick="cancelEditWarehouse()">Отмена</button>
             </div>
         </div>
 
-        <!-- СПИСОК МАТЕРИАЛОВ -->
-        <div class="list-container" style="...">
+        <div class="list-container">
             <div class="list-header-row">
                 <h3 class="list-header" style="margin: 0;">Остатки на складе</h3>
-                <button class="btn-pdf-small" onclick="exportWarehousePDF()">📄 PDF</button>
+                <div style="display:flex; gap:8px;">
+                    <button class="btn-pdf-small" onclick="exportWarehousePDF()">📄 PDF</button>
+                    <button class="btn-pdf-small" onclick="clearMovementsTmp()" style="background:#555;">Очистить объект</button>
+                </div>
             </div>
 
-            <!-- Блок для вывода общей стоимости -->
             <div id="wh-total-row" style="display: none; margin-top: 15px; padding: 15px; background: #1a1a1a; border: 1px solid #333; border-radius: 10px; justify-content: space-between; align-items: center; font-weight: bold; font-size: 16px;">
                 <span style="color: #aaa;">Общая стоимость:</span>
-                <span id="wh-total-sum" style="color: #00ff88;">0 ₽</span>
+                <span id="wh-total-sum" style="color: #00ff88;">0 <span class="cur-symbol">₽</span></span>
             </div>
 
-            <!-- Сюда выводится список материалов из JS -->
+            <div id="warehouse-economy" style="border:1px solid #2a4a5a; border-radius:12px; padding:12px; margin-bottom:16px; background:#0d1b24;">
+                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                    <div style="flex:1; min-width:100px; background:#132530; border:1px solid #1e3a4a; border-radius:8px; padding:12px; text-align:center;">
+                        <div style="font-size:11px; color:#7fa8b8; letter-spacing:1px; margin-bottom:6px; text-transform:uppercase;">Поступило</div>
+                        <div style="color:#4caf50; font-weight:bold; font-size:16px; line-height:1.2;"><span id="eco-in-qty">0</span></div>
+                        <div id="eco-avg-price" style="margin-top:8px; font-size:11px; color:#55aaff;"></div>
+                    </div>
+                    <div style="flex:1; min-width:100px; background:#132530; border:1px solid #1e3a4a; border-radius:8px; padding:12px; text-align:center;">
+                        <div style="font-size:11px; color:#7fa8b8; letter-spacing:1px; margin-bottom:6px; text-transform:uppercase;">Списано</div>
+                        <div style="color:#f44336; font-weight:bold; font-size:16px; line-height:1.2;"><span id="eco-out-qty">0</span></div>
+                        <div id="eco-coverage" style="margin-top:8px; font-size:11px; color:#ff9800;"></div>
+                    </div>
+                    <div style="flex:1; min-width:100px; background:#132530; border:1px solid #1e3a4a; border-radius:8px; padding:12px; text-align:center;">
+                        <div style="font-size:11px; color:#7fa8b8; letter-spacing:1px; margin-bottom:6px; text-transform:uppercase;">Остаток</div>
+                        <div style="color:#e0e0e0; font-weight:bold; font-size:16px; line-height:1.2;"><span id="eco-stock-qty">0</span></div>
+                        <div id="eco-stock-share" style="margin-top:8px; font-size:11px; color:#9e9e9e;"></div>
+                    </div>
+                </div>
+            </div>
+
             <div id="warehouse-list"></div>
         </div>
     </div>
 </div>
 
+<!-- ================= СМЕТА ================= -->
 <div id="view-smeta" class="hidden" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
     <div style="width: 100%; max-width: 500px; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
         <button class="back-btn" onclick="switchView('home')">← Назад</button>
-        <div class="global-object-badge" id="badge-smeta">📁 Загрузка...</div>
+        <div class="global-object-badge" id="badge-smeta">Загрузка...</div>
     </div>
     <div class="container" id="form-container">
         <h2>Добавить работу</h2><div class="divider">ИЛИ ВВЕДИТЕ ВРУЧНУЮ</div>
@@ -348,7 +466,7 @@
 
             <div class="input-wrapper">
                 <input type="number" id="work-price" placeholder=" ">
-                <label>Цена за единицу (₽)</label>
+                <label>Цена за единицу 0 (<span class="cur-symbol">₽</span>)</label>
             </div>
 
             <button id="add-btn" class="btn-add" style="margin-top: 10px;">Добавить в смету</button>
@@ -357,15 +475,19 @@
 
     <div class="list-container">
         <h3 class="list-header">Текущая смета</h3><div id="estimate-list"></div>
-        <div class="total-row" id="total-row" style="display: none;"><span>Итого:</span><span id="total-sum">0 ₽</span></div>
-        <div class="export-buttons" id="export-buttons" style="display: none;"><button class="btn-export btn-pdf" onclick="downloadPDF()">📄 PDF</button><button class="btn-export btn-share" onclick="shareEstimate()">📤 Отправить</button></div>
+        <div class="total-row" id="total-row" style="display: none;"><span>Итого:</span><span id="total-sum">0 <span class="cur-symbol">₽</span></span></div>
+        <div class="export-buttons" id="export-buttons" style="display: none;">
+            <button class="btn-export btn-pdf" onclick="downloadPDF()">📄 PDF</button>
+            <button class="btn-export btn-share" onclick="shareEstimate()">📤 Отправить</button>
+        </div>
     </div>
 </div>
 
+<!-- ================= ФИНАНСЫ ================= -->
 <div id="view-finance" class="hidden" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
     <div style="width: 100%; max-width: 500px; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
         <button class="back-btn" onclick="switchView('home')">← Назад</button>
-        <div class="global-object-badge" id="badge-finance">📁 Загрузка...</div>
+        <div class="global-object-badge" id="badge-finance">Загрузка...</div>
     </div>
     <div class="container">
         <h2>Финансы</h2><div class="divider">ИЛИ ВВЕДИТЕ ВРУЧНУЮ</div>
@@ -376,37 +498,64 @@
                     <option value="income">💰 Приход</option>
                     <option value="expense">💸 Расход</option>
                 </select>
-                <label style="top: -10px; left: 10px; font-size: 12px; color: #888;">Тип операции</label>
+                <label>Тип операции</label>
             </div>
 
             <div class="input-wrapper">
-                <input type="text" id="fin-category" placeholder=" ">
-                <label>На что? (Категория)</label>
+                <select id="fin-bucket">
+                    <option value="work">Работы</option>
+                    <option value="materials">Материалы</option>
+                </select>
+                <label>Раздел</label>
+            </div>
+
+            <div class="input-wrapper">
+                <input type="text" id="fin-category" list="fin-subcats" placeholder=" " autocomplete="off">
+                <datalist id="fin-subcats"></datalist>
+                <label>Подкатегория</label>
+            </div>
+
+            <div style="display: flex; gap: 8px; margin-top: 10px; margin-bottom: 12px;">
+                <button type="button" onclick="addFinanceSubcat()"
+                        style="flex: 1; padding: 10px; background: #151515; border: 1px solid #444; color: #00c2ff; border-radius: 10px; font-size: 13px; font-weight: bold; cursor: pointer;">
+                    ＋ Новая подкатегория
+                </button>
+                <button type="button" onclick="deleteFinanceSubcat()"
+                        style="padding: 10px 14px; background: #151515; border: 1px solid #444; color: #ff6b6b; border-radius: 10px; font-size: 13px; font-weight: bold; cursor: pointer;">
+                    ✕
+                </button>
+            </div>
+
+            <div class="input-wrapper">
+                <input type="text" id="fin-comment" placeholder=" ">
+                <label>Комментарий (необязательно)</label>
             </div>
 
             <div class="input-wrapper">
                 <input type="number" id="fin-amount" placeholder=" ">
-                <label>Сумма (₽)</label>
+                <label>Сумма 0 (<span class="cur-symbol">₽</span>)</label>
             </div>
-
             <button onclick="addFinanceManual()" class="btn-add" style="margin-top: 10px;">Добавить</button>
         </div>
+
+        <div id="finance-windows"></div>
 
         <div class="list-container" style="background: #111; padding: 15px; margin: 0;">
             <div id="finance-list"></div>
             <div class="finance-balance" style="display: flex; justify-content: space-between; align-items: center; margin-top: 15px; padding-top: 15px; border-top: 1px solid #333;">
                 <span style="font-size: 16px; font-weight: bold; color: #fff;">Баланс:</span>
-                <span id="finance-balance-sum" style="color: #00c2ff; font-size: 20px; font-weight: bold;">0 ₽</span>
+                <span id="finance-balance-sum" style="color: #00c2ff; font-size: 20px; font-weight: bold;">0 <span class="cur-symbol">₽</span></span>
             </div>
             <button onclick="clearAllFinance()" style="width: 100%; margin-top: 15px; padding: 10px; background: #ff4444; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer;">🗑 Очистить все</button>
         </div>
     </div>
 </div>
 
+<!-- ================= ДНЕВНИК ================= -->
 <div id="view-diary" class="hidden" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
     <div style="width: 100%; max-width: 500px; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
         <button class="back-btn" onclick="switchView('home')">← Назад</button>
-        <div class="global-object-badge" id="badge-diary">📁 Загрузка...</div>
+        <div class="global-object-badge" id="badge-diary">Загрузка...</div>
     </div>
     <div class="container">
         <h2>Дневник работ</h2><div class="divider">ЗАПИСИ О ХОДЕ РАБОТ</div>
@@ -419,11 +568,16 @@
             <button id="add-diary-btn" class="btn-add">Добавить запись</button>
         </div>
 
-        <div class="list-container" style="background: #111; padding: 15px; margin-top: 20px;"><div id="diary-list"></div><button onclick="clearAllDiary()" style="width: 100%; margin-top: 15px; padding: 10px; background: #ff4444; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer;">🗑 Очистить дневник</button></div>
+        <div class="list-container" style="background: #111; padding: 15px; margin-top: 20px;">
+            <div id="diary-list"></div>
+            <button onclick="clearAllDiary()" style="width: 100%; margin-top: 15px; padding: 10px; background: #ff4444; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer;">🗑 Очистить дневник</button>
+        </div>
     </div>
 </div>
+
+<!-- ================= МОДАЛКА КАТЕГОРИЙ ================= -->
 <div id="category-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 9999; justify-content: center; align-items: center;">
-    <div style="background: #1a1a1a; border: 1px solid #00c2ff; border-radius: 12px; width: 92%; max-width: 420px; max-height: 80vh; overflow-y: auto; padding: 20px;">
+    <div style="background: #1a1a1a; border-radius: 12px; width: 92%; max-width: 420px; max-height: 80vh; overflow-y: auto; padding: 20px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
             <h3 style="margin: 0; color: #00c2ff; font-size: 18px;">Категории склада</h3>
             <button onclick="closeCategoryManager()" style="background: none; border: none; color: #ff4444; font-size: 20px; cursor: pointer;">✕</button>
@@ -442,7 +596,6 @@
     <div style="width: 100%; max-width: 500px; margin-bottom: 10px;">
         <button class="back-btn" onclick="switchView('settings')">← Назад</button>
     </div>
-
     <div class="container">
         <h2>Справочник материалов</h2>
         <div class="divider">БАЗА ЗАКУПОЧНЫХ ЦЕН</div>
@@ -452,7 +605,6 @@
                 <input type="text" id="pm-name" placeholder=" ">
                 <label>Название материала</label>
             </div>
-
             <div style="display: flex; gap: 10px;">
                 <div class="input-wrapper" style="flex: 2;">
                     <input type="number" id="pm-price" placeholder=" ">
@@ -470,7 +622,6 @@
                     <label class="label-always-up">Ед. изм.</label>
                 </div>
             </div>
-
             <button class="btn-add" onclick="addPriceMaterial()" style="margin-top: 10px;">Добавить в базу</button>
         </div>
 
@@ -481,16 +632,11 @@
     </div>
 </div>
 
-<!-- ================= ПОДКЛЮЧЕНИЕ ЛОГИКИ ================= -->
-<script src="app.js"></script>
-
-<!-- ================= ПОДКЛЮЧЕНИЕ ЛОГИКИ ================= -->
 <!-- ================= СПРАВОЧНИК РАБОТ ================= -->
 <div id="view-price-works" class="hidden" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
     <div style="width: 100%; max-width: 500px; margin-bottom: 10px;">
         <button class="back-btn" onclick="switchView('settings')">← Назад</button>
     </div>
-
     <div class="container">
         <h2>Справочник работ</h2>
         <div class="divider">БАЗА ЦЕН НА РАБОТЫ</div>
@@ -500,7 +646,6 @@
                 <input type="text" id="pw-name" placeholder=" ">
                 <label>Название работы</label>
             </div>
-
             <div style="display: flex; gap: 10px;">
                 <div class="input-wrapper" style="flex: 2;">
                     <input type="number" id="pw-price" placeholder=" ">
@@ -516,7 +661,6 @@
                     <label class="label-always-up">Ед. изм.</label>
                 </div>
             </div>
-
             <button class="btn-add" onclick="addPriceWork()" style="margin-top: 10px;">Добавить в базу</button>
         </div>
 
@@ -527,7 +671,59 @@
     </div>
 </div>
 
-<!-- ================= ПОДКЛЮЧЕНИЕ ЛОГИКИ ================= -->
+<!-- ===== VIEW: ФОТО ОТЧЁТЫ ===== -->
+<div id="view-reports" class="hidden">
+    <div style="padding: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+            <button onclick="switchView('home')" style="background: #222; border: 1px solid #444; color: #00c2ff; border-radius: 10px; padding: 6px 12px; font-size: 16px; cursor: pointer; font-weight: bold;">← Назад</button>
+            <h2 style="color: #fff; font-size: 22px; margin: 0;">Фотоотчёт</h2>
+            <span id="badge-reports" style="background: #222; color: #888; padding: 4px 10px; border-radius: 12px; font-size: 12px;">—</span>
+        </div>
+
+        <div style="display: flex; gap: 12px; margin-bottom: 16px;">
+            <div style="flex: 1; text-align: center; padding: 12px; background: #222; border-radius: 10px;">
+                <div style="font-size: 12px; color: #888; letter-spacing: 1px;">ФОТО</div>
+                <div id="rep-count-photo" style="font-size: 22px; font-weight: bold; color: #fff; margin-top: 4px;">0</div>
+            </div>
+            <div style="flex: 1; text-align: center; padding: 12px; background: #222; border-radius: 10px;">
+                <div style="font-size: 12px; color: #888; letter-spacing: 1px;">ЗА СЕГОДНЯ</div>
+                <div id="rep-count-today" style="font-size: 22px; font-weight: bold; color: #00ff88; margin-top: 4px;">0</div>
+            </div>
+        </div>
+
+        <div style="display: flex; gap: 10px; margin-bottom: 16px;">
+            <button onclick="captureMedia('camera')" style="flex: 1; padding: 13px; background: #2b6cb0; border: none; border-radius: 12px; color: #ffffff; font-size: 15px; font-weight: bold; cursor: pointer;">Снять фото</button>
+            <button onclick="captureMedia('gallery')" style="flex: 1; padding: 13px; background: #1a2530; border: 1px solid #2b6cb0; border-radius: 12px; color: #7fc4ff; font-size: 15px; font-weight: bold; cursor: pointer;">Добавить из галереи</button>
+        </div>
+
+        <input type="text" id="rep-caption" placeholder="Подпись (необязательно): что сделано на кадре" style="width: 100%; padding: 12px; margin-bottom: 16px; background: #151515; color: #fff; border: 1px solid #333; border-radius: 10px; font-size: 14px; box-sizing: border-box;">
+
+        <div id="rep-date-filter" style="margin-bottom: 16px;"></div>
+
+        <div style="display: flex; gap: 10px; margin-bottom: 16px;">
+            <button onclick="sendPhotosReport()" style="flex: 1; padding: 13px; background: #1a1c23; border: 1px solid #00c2ff; color: #00c2ff; border-radius: 12px; font-size: 15px; font-weight: bold; cursor: pointer;">Отправить фотоотчёт в PDF</button>
+            <button onclick="exportReportsPDF()" style="flex: 1; padding: 13px; background: #1a1c23; border: 1px solid #ffc400; color: #ffc400; border-radius: 12px; font-size: 15px; font-weight: bold; cursor: pointer;">Сохранить фотоотчёт в PDF</button>
+        </div>
+
+        <div id="rep-gallery"></div>
+
+        <input type="file" id="rep-file-input" accept="image/*" style="display: none;">
+    </div>
+</div>
+
 <script src="app.js"></script>
+<script src="warehouse-core.js"></script>
+<script src="dashboard.js"></script>
+<script src="warehouse-archive.js"></script>
+<script src="sales.js"></script>
+<script src="finance-fix.js"></script>
+<script src="reports-bulk.js"></script>
+<script src="voice-warehouse.js"></script>
+<script src="voice-context.js"></script>
+<script src="back-button.js"></script>
+<script src="layout-fix.js"></script>
+<script src="materials-autofill.js"></script>
+<script src="works-autofill.js"></script>
+<script src="reports-collapse.js"></script>
 </body>
 </html>

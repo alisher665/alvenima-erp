@@ -1,3 +1,44 @@
+/* ============================================================
+   ALVENIMA ERP — app.js (clean build)
+   Часть 1: ядро, состояние, объекты, навигация, микрофон
+   ============================================================ */
+
+/* ---------- Валюта (единая точка) ---------- */
+const CURRENCY_LABELS = {
+    RUB: '₽', KZT: '₸', UZS: 'сум', UAH: '₴', USD: '$', EUR: '€'
+};
+
+function currencySymbol() {
+    try {
+        if (typeof window.getCurrencySymbol === 'function') return window.getCurrencySymbol();
+    } catch (e) {}
+    const sel = document.getElementById('set-currency');
+    const code = (sel && sel.value) || (settings && settings.currency) || 'RUB';
+    return CURRENCY_LABELS[code] || '₽';
+}
+
+function updateCurrencySymbols() {
+    const sym = currencySymbol();
+    document.querySelectorAll('.cur-symbol').forEach(el => el.textContent = sym);
+}
+
+/* ---------- Текущий объект ---------- */
+function finCurObjectId() {
+    return (typeof currentObject !== 'undefined' && currentObject) ? currentObject : null;
+}
+
+/* ---------- FIX: выносим вложенные экраны на верхний уровень ---------- */
+document.querySelectorAll('[id^="view-"] [id^="view-"]').forEach(function (nested) {
+    document.body.appendChild(nested);
+});
+
+/* Микрофон тоже выносим на body, иначе он прячется вместе с #view-home */
+(function () {
+    const mic = document.getElementById('floating-mic');
+    if (mic) document.body.appendChild(mic);
+})();
+
+/* ---------- DOM / состояние ---------- */
 const statusDiv = document.getElementById('status');
 let isRecording = false;
 let currentMicMode = 'splash';
@@ -8,8 +49,10 @@ let pendingItemId = null;
 let currentView = null;
 let warehouseFilterMode = 'all';
 let editingWarehouseId = null;
+let editingFinanceId = null;
+let awaitingWhCategoryName = false;
+let awaitingWhCategory = null;
 
-// Глобальное состояние открытых аккордеонов.
 const openAccordions = {
     smeta: new Set(),
     finance: new Set(),
@@ -28,45 +71,710 @@ function logStatus(msg) {
     }
 }
 
-const MONTH_NAMES = { "01": "Январь", "02": "Февраль", "03": "Март", "04": "Апрель", "05": "Май", "06": "Июнь", "07": "Июль", "08": "Август", "09": "Сентябрь", "10": "Октябрь", "11": "Ноябрь", "12": "Декабрь" };
+const MONTH_NAMES = { "01":"Январь","02":"Февраль","03":"Март","04":"Апрель","05":"Май","06":"Июнь","07":"Июль","08":"Август","09":"Сентябрь","10":"Октябрь","11":"Ноябрь","12":"Декабрь" };
 
-let objectsList = JSON.parse(localStorage.getItem('my_objects')) || [];
+/* ---------- Хранилище ---------- */
+let objectsList   = JSON.parse(localStorage.getItem('my_objects')) || [];
 let currentObject = localStorage.getItem('current_object') || '';
-let settings = JSON.parse(localStorage.getItem('my_settings')) || { company: '', phone: '', currency: '₽' };
+let settings      = JSON.parse(localStorage.getItem('my_settings')) || { company: '', phone: '', currency: 'RUB' };
+
+let currentEstimate = [];
+let financeData     = [];
+let diaryData       = [];
+let remindersData   = [];
+let warehouseData   = [];
+let priceWorks      = [];
+let priceMaterials  = [];
+let reportsData     = [];
 
 function getStorageKey(baseName) {
     let obj = currentObject ? currentObject : 'default';
     return obj + '_' + baseName;
 }
 
-window.saveSettings = function() {
-    settings.company = document.getElementById('set-company').value;
-    settings.phone = document.getElementById('set-phone').value;
+function renameObjectData(oldName, newName) {
+    if (!oldName || oldName === newName) return;
+    const oldPrefix = oldName + '_';
+    const newPrefix = newName + '_';
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+    keys.forEach(key => {
+        if (key.startsWith(oldPrefix)) {
+            const value = localStorage.getItem(key);
+            localStorage.removeItem(key);
+            localStorage.setItem(newPrefix + key.slice(oldPrefix.length), value);
+        }
+    });
+    objectsList = objectsList.map(n => n === oldName ? newName : n);
+    localStorage.setItem('my_objects', JSON.stringify(objectsList));
+    if (currentObject === oldName) {
+        currentObject = newName;
+        localStorage.setItem('current_object', newName);
+    }
+}
+
+/* ---------- Настройки (единая модель: my_settings) ---------- */
+function updateTtsHint() {
+    const hint = document.getElementById('tts-hint');
+    const cb = document.getElementById('setting-tts');
+    if (!hint || !cb) return;
+    hint.textContent = cb.checked
+        ? 'Приложение называет записанное вслух'
+        : 'Только вибрация: один толчок — сохранено, два — ошибка';
+}
+
+window.applyPocketMode = function (on) {
+    try {
+        if (window.AndroidApp && window.AndroidApp.setPocketMode) {
+            window.AndroidApp.setPocketMode(!!on);
+        }
+        if (window.AndroidApp && window.AndroidApp.setScreenBrightness) {
+            window.AndroidApp.setScreenBrightness(on ? 0.1 : -1);
+        }
+    } catch (e) {}
+
+    let ov = document.getElementById('pocket-overlay');
+
+    if (!on) {
+        if (ov) ov.remove();
+        document.body.style.overflow = '';
+        return;
+    }
+
+    document.body.style.overflow = 'hidden';
+
+    if (!ov) {
+        ov = document.createElement('div');
+        ov.id = 'pocket-overlay';
+        ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;' +
+            'display:flex;flex-direction:column;align-items:center;justify-content:flex-start;' +
+            'padding:40px 20px;box-sizing:border-box;';
+
+        ov.innerHTML =
+            '<div style="color:#00c2ff;font-size:14px;letter-spacing:1px;">🔒 КАРМАННЫЙ РЕЖИМ</div>' +
+            '<div id="pocket-sub" style="color:#777;font-size:12px;margin-top:8px;text-align:center;"></div>' +
+            '<button id="pocket-unlock" style="margin-top:30px;padding:14px 28px;border-radius:12px;' +
+                'border:1px solid #444;background:#151515;color:#aaa;font-size:14px;cursor:pointer;">' +
+                'Удерживайте 1,5 сек</button>';
+
+        document.body.appendChild(ov);
+
+        ov.addEventListener('touchstart', function () {
+            try {
+                if (window.AndroidApp && window.AndroidApp.setScreenBrightness) {
+                    window.AndroidApp.setScreenBrightness(0.6);
+                }
+            } catch (e) {}
+
+            if (ov._dimTimer) clearTimeout(ov._dimTimer);
+            ov._dimTimer = setTimeout(function () {
+                if (!settings.pocketMode) return;
+                try {
+                    if (window.AndroidApp && window.AndroidApp.setScreenBrightness) {
+                        window.AndroidApp.setScreenBrightness(0.1);
+                    }
+                } catch (e) {}
+            }, 4000);
+        }, { passive: true });
+
+        const btn = ov.querySelector('#pocket-unlock');
+        let armTimer = null;
+        let armed = false;
+
+        const resetBtn = function () {
+            armed = false;
+            if (armTimer) clearTimeout(armTimer);
+            armTimer = null;
+            btn.textContent = 'Удерживайте 1,5 сек';
+            btn.style.borderColor = '#444';
+            btn.style.color = '#aaa';
+        };
+
+        btn.addEventListener('touchstart', function (e) {
+            e.preventDefault();
+            resetBtn();
+            btn.textContent = 'Держите...';
+            armTimer = setTimeout(function () {
+                armed = true;
+                btn.textContent = 'Отпустите';
+                btn.style.borderColor = '#00c2ff';
+                btn.style.color = '#00c2ff';
+            }, 1500);
+        }, { passive: false });
+
+        btn.addEventListener('touchend', function (e) {
+            e.preventDefault();
+            if (armTimer) clearTimeout(armTimer);
+            if (armed) {
+                if (typeof window.onPocketKeyUnlock === 'function') {
+                    window.onPocketKeyUnlock();
+                }
+            } else {
+                resetBtn();
+            }
+        }, { passive: false });
+
+        btn.addEventListener('touchcancel', resetBtn);
+    }
+
+    const sub = document.getElementById('pocket-sub');
+    if (sub) {
+        sub.textContent = settings.ttsEnabled === false
+            ? 'Подтверждения — вибрацией'
+            : 'Ответы голосом';
+    }
+};
+
+window.onPocketKeyUnlock = function () {
+    settings.pocketMode = false;
+    localStorage.setItem('my_settings', JSON.stringify(settings));
+
+    const cb = document.getElementById('setting-pocket-mode');
+    if (cb) cb.checked = false;
+
+    window.applyPocketMode(false);
+
+    statusDiv.innerText = '🔓 Карманный режим выключен';
+    speak('Разблокировано');
+};
+
+window.saveSettings = function () {
+    settings.company  = document.getElementById('set-company').value;
+    settings.phone    = document.getElementById('set-phone').value;
     settings.currency = document.getElementById('set-currency').value;
 
     const autosaveCb = document.getElementById('setting-autosave');
     if (autosaveCb) settings.autosave = autosaveCb.checked;
 
+    const syncCb = document.getElementById('setting-link-wh');
+    if (syncCb) settings.linkWarehouseToFinance = syncCb.checked;
+
+    const gateCb = document.getElementById('setting-voice-gate');
+    if (gateCb) settings.voiceGate = gateCb.checked;
+
+    const pocketCb = document.getElementById('setting-pocket-mode');
+    if (pocketCb) settings.pocketMode = pocketCb.checked;
+
+    const ttsCb = document.getElementById('setting-tts');
+    if (ttsCb) settings.ttsEnabled = ttsCb.checked;
+
     localStorage.setItem('my_settings', JSON.stringify(settings));
-    statusDiv.innerText = "Настройки сохранены!";
-    statusDiv.style.color = "lightgreen";
-    setTimeout(()=>{statusDiv.innerText='';}, 2000);
+    updateCurrencySymbols();
+
+    if (statusDiv) {
+        statusDiv.innerText = 'Настройки сохранены!';
+        statusDiv.style.color = 'lightgreen';
+        setTimeout(() => { statusDiv.innerText = ''; }, 2000);
+    }
 };
 
 function loadSettingsUI() {
     document.getElementById('set-company').value = settings.company || '';
     document.getElementById('set-phone').value = settings.phone || '';
-    document.getElementById('set-currency').value = settings.currency || '₽';
-
+    const curSel = document.getElementById('set-currency');
+    if (curSel) {
+        const val = settings.currency || 'RUB';
+        curSel.value = Array.from(curSel.options).some(o => o.value === val) ? val : 'RUB';
+    }
     const autosaveCb = document.getElementById('setting-autosave');
     if (autosaveCb) autosaveCb.checked = settings.autosave || false;
 
-    if (typeof loadLogo === 'function') {
-        loadLogo();
+    const gateCb = document.getElementById('setting-voice-gate');
+    if (gateCb) {
+        gateCb.checked = settings.voiceGate || false;
+        if (!gateCb.dataset.bound) {
+            gateCb.dataset.bound = '1';
+            gateCb.addEventListener('change', function () {
+                settings.voiceGate = this.checked;
+                localStorage.setItem('my_settings', JSON.stringify(settings));
+                statusDiv.innerText = this.checked ? '🎙 Голосовой шлюз включён' : '🎙 Голосовой шлюз выключен';
+                setTimeout(() => { statusDiv.innerText = ''; }, 2000);
+            });
+        }
+    }
+
+    const pocketCb = document.getElementById('setting-pocket-mode');
+    if (pocketCb) {
+        pocketCb.checked = settings.pocketMode || false;
+        if (!pocketCb.dataset.bound) {
+            pocketCb.dataset.bound = '1';
+            pocketCb.addEventListener('change', function () {
+                settings.pocketMode = this.checked;
+                localStorage.setItem('my_settings', JSON.stringify(settings));
+                window.applyPocketMode(this.checked);
+                statusDiv.innerText = this.checked ? '📵 Карманный режим включён' : '📵 Карманный режим выключен';
+                setTimeout(() => { statusDiv.innerText = ''; }, 2000);
+            });
+        }
+    }
+
+    const ttsCb = document.getElementById('setting-tts');
+    if (ttsCb) {
+        ttsCb.checked = settings.ttsEnabled !== false;
+        updateTtsHint();
+        if (!ttsCb.dataset.bound) {
+            ttsCb.dataset.bound = '1';
+            ttsCb.addEventListener('change', function () {
+                settings.ttsEnabled = this.checked;
+                localStorage.setItem('my_settings', JSON.stringify(settings));
+                updateTtsHint();
+                if (settings.pocketMode) window.applyPocketMode(true);
+                statusDiv.innerText = this.checked
+                    ? '🔊 Озвучка включена'
+                    : '🔇 Озвучка выключена. Подтверждения — вибрацией';
+                setTimeout(() => { statusDiv.innerText = ''; }, 2500);
+                try {
+                    if (window.AndroidApp && window.AndroidApp.vibrate) {
+                        window.AndroidApp.vibrate(this.checked ? 25 : 60);
+                    }
+                } catch (e) {}
+            });
+        }
+    }
+
+    if (typeof loadLogo === 'function') loadLogo();
+    ensureWarehouseLinkToggle();
+    updateCurrencySymbols();
+
+    if (settings.pocketMode === true) window.applyPocketMode(true);
+}
+
+/* ---------- Компоненты (модели) ---------- */
+const DEFAULT_COMPONENTS = [
+    {
+        id: 'vosk-ru',
+        title: 'Русская модель распознавания',
+        description: 'Голосовые команды без интернета',
+        size: 87100000,
+        version: '0.22'
+    }
+];
+
+let componentsState = [];
+
+function componentMb(bytes) {
+    return Math.max(1, Math.round(Number(bytes || 0) / 1048576)) + ' МБ';
+}
+
+function loadComponentsState() {
+    try {
+        if (window.AndroidApp && window.AndroidApp.getComponents) {
+            const arr = JSON.parse(window.AndroidApp.getComponents());
+            if (Array.isArray(arr) && arr.length) {
+                componentsState = arr;
+                return;
+            }
+        }
+    } catch (e) {}
+
+    componentsState = DEFAULT_COMPONENTS.map(function (c) {
+        return {
+            id: c.id,
+            title: c.title,
+            description: c.description,
+            size: c.size,
+            version: c.version,
+            state: 'builtin',
+            progress: 0
+        };
+    });
+}
+
+function renderComponents() {
+    const box = document.getElementById('components-list');
+    if (!box) return;
+
+    if (!componentsState.length) {
+        box.innerHTML = '<div style="color:#666;font-size:13px;text-align:center;padding:8px 0;">Компоненты не найдены</div>';
+        return;
+    }
+
+    box.innerHTML = componentsState.map(function (c) {
+        const state = c.state || 'unknown';
+        const downloading = state === 'downloading';
+        const installed = state === 'installed' || state === 'builtin';
+        const builtin = state === 'builtin';
+
+        let statusText = 'Не установлено';
+        let statusColor = '#888';
+
+        if (builtin) { statusText = 'Встроена в приложение'; statusColor = '#00c2ff'; }
+        else if (state === 'installed') { statusText = 'Установлено'; statusColor = '#00ff88'; }
+        else if (state === 'verifying') { statusText = 'Проверка файлов…'; statusColor = '#ffd54a'; }
+        else if (downloading) { statusText = 'Скачивание ' + Math.round(Number(c.progress) || 0) + '%'; statusColor = '#00c2ff'; }
+        else if (state === 'error') { statusText = c.error || 'Ошибка загрузки'; statusColor = '#ff4444'; }
+        else if (state === 'update_available') { statusText = 'Доступно обновление'; statusColor = '#ffd54a'; }
+
+        let actions = '';
+
+        if (downloading) {
+            actions = '<div style="height:6px;background:#222;border-radius:3px;overflow:hidden;margin-top:8px;">' +
+                '<div style="width:' + Math.max(0, Math.min(100, Number(c.progress) || 0)) + '%;height:100%;background:#00c2ff;"></div></div>';
+        } else if (builtin) {
+            actions = '<button onclick="componentAction(\'' + c.id + '\', \'download\')" style="margin-top:8px;padding:8px 12px;border-radius:8px;border:1px solid #00c2ff;background:#0d2a33;color:#00c2ff;font-size:12px;cursor:pointer;">Скачать заново</button>';
+        } else if (installed) {
+            actions = '<button onclick="componentAction(\'' + c.id + '\', \'remove\')" style="margin-top:8px;padding:8px 12px;border-radius:8px;border:1px solid #444;background:#151515;color:#ff6b6b;font-size:12px;cursor:pointer;">Удалить</button>';
+        } else if (state === 'update_available') {
+            actions = '<button onclick="componentAction(\'' + c.id + '\', \'download\')" style="margin-top:8px;padding:8px 12px;border-radius:8px;border:1px solid #ffd54a;background:#1a1a10;color:#ffd54a;font-size:12px;cursor:pointer;">Обновить</button>';
+        } else {
+            actions = '<button onclick="componentAction(\'' + c.id + '\', \'download\')" style="margin-top:8px;padding:8px 12px;border-radius:8px;border:1px solid #00c2ff;background:#0d2a33;color:#00c2ff;font-size:12px;cursor:pointer;">Скачать</button>';
+        }
+
+        return '<div style="background:#151515;border:1px solid #333;border-radius:10px;padding:12px;">' +
+            '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">' +
+                '<div style="min-width:0;">' +
+                    '<div style="color:#fff;font-size:14px;font-weight:bold;">' + c.title + '</div>' +
+                    '<div style="color:#777;font-size:12px;margin-top:2px;">' + c.description + '</div>' +
+                '</div>' +
+                '<div style="color:#666;font-size:12px;white-space:nowrap;">' + componentMb(c.size) + '</div>' +
+            '</div>' +
+            '<div style="color:' + statusColor + ';font-size:12px;margin-top:8px;">' + statusText + '</div>' +
+            actions +
+        '</div>';
+    }).join('');
+
+    const space = document.getElementById('components-space');
+    if (space) {
+        const used = componentsState
+            .filter(function (c) { return c.state === 'installed' || c.state === 'builtin'; })
+            .reduce(function (sum, c) { return sum + (Number(c.size) || 0); }, 0);
+        space.textContent = 'Занято компонентами: ' + componentMb(used);
     }
 }
 
-window.exportData = function() {
+window.componentAction = function (id, action) {
+    try {
+        if (!window.AndroidApp) return;
+
+        if (action === 'download' && window.AndroidApp.downloadComponent) {
+            window.AndroidApp.downloadComponent(id);
+            const item = componentsState.find(function (c) { return c.id === id; });
+            if (item) { item.state = 'downloading'; item.progress = 0; renderComponents(); }
+            return;
+        }
+
+        if (action === 'remove' && window.AndroidApp.removeComponent) {
+            if (!confirm('Удалить компонент? Голосовые функции могут стать недоступны.')) return;
+            window.AndroidApp.removeComponent(id);
+        }
+    } catch (e) {}
+};
+
+window.onComponentProgress = function (id, percent) {
+    const item = componentsState.find(function (c) { return c.id === id; });
+    if (!item) return;
+    item.state = 'downloading';
+    item.progress = Number(percent) || 0;
+    renderComponents();
+};
+
+window.onComponentState = function (id, state, error) {
+    const item = componentsState.find(function (c) { return c.id === id; });
+    if (!item) return;
+    item.state = state;
+    item.progress = 0;
+    item.error = error || '';
+    renderComponents();
+};
+
+document.addEventListener('DOMContentLoaded', function () {
+    const wifiCb = document.getElementById('components-wifi-only');
+    if (wifiCb) {
+        wifiCb.checked = settings.componentsWifiOnly !== false;
+        wifiCb.addEventListener('change', function () {
+            settings.componentsWifiOnly = this.checked;
+            localStorage.setItem('my_settings', JSON.stringify(settings));
+            try {
+                if (window.AndroidApp && window.AndroidApp.setComponentsWifiOnly) {
+                    window.AndroidApp.setComponentsWifiOnly(this.checked);
+                }
+            } catch (e) {}
+            statusDiv.innerText = this.checked ? '📶 Загрузка только по Wi-Fi' : '📶 Разрешена загрузка по мобильной сети';
+            setTimeout(function () { statusDiv.innerText = ''; }, 2000);
+        });
+    }
+
+    loadComponentsState();
+    renderComponents();
+});
+
+/* ---------- Первый запуск: предложение скачать модель ---------- */
+(function () {
+    function voskState() {
+        try {
+            if (window.AndroidApp && window.AndroidApp.getComponents) {
+                const arr = JSON.parse(window.AndroidApp.getComponents() || '[]');
+                const c = arr.find(function (x) { return x.id === 'vosk-ru'; });
+                if (c && c.state) return c.state;
+            }
+        } catch (e) {}
+
+        const c = (typeof componentsState !== 'undefined')
+            ? componentsState.find(function (x) { return x.id === 'vosk-ru'; })
+            : null;
+
+        return c ? c.state : 'unknown';
+    }
+
+    function hideModelPrompt() {
+        const el = document.getElementById('model-prompt');
+        if (el) el.remove();
+    }
+
+    function showModelPrompt() {
+        if (document.getElementById('model-prompt')) return;
+
+        const ov = document.createElement('div');
+        ov.id = 'model-prompt';
+        ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.92);z-index:99998;' +
+            'display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;';
+
+        ov.innerHTML =
+            '<div style="width:100%;max-width:420px;background:#151515;border:1px solid #333;border-radius:16px;padding:20px;box-sizing:border-box;">' +
+                '<div style="color:#00c2ff;font-size:18px;font-weight:bold;margin-bottom:8px;">Нужна модель распознавания</div>' +
+                '<div style="color:#aaa;font-size:13px;line-height:1.5;margin-bottom:6px;">' +
+                    'Для голосовых команд приложению нужна русская модель. Размер 44 МБ, скачивается один раз.' +
+                '</div>' +
+                '<div style="color:#777;font-size:12px;margin-bottom:14px;">После загрузки всё работает без интернета.</div>' +
+                '<div id="model-prompt-bar-wrap" style="display:none;height:8px;background:#222;border-radius:4px;overflow:hidden;margin-bottom:6px;">' +
+                    '<div id="model-prompt-bar" style="width:0%;height:100%;background:#00c2ff;"></div>' +
+                '</div>' +
+                '<div id="model-prompt-pct" style="display:none;color:#888;font-size:12px;margin-bottom:10px;">0%</div>' +
+                '<div id="model-prompt-error" style="display:none;color:#ff6b6b;font-size:12px;margin-bottom:10px;"></div>' +
+                '<button id="model-prompt-download" style="width:100%;padding:14px;border-radius:12px;border:none;' +
+                    'background:linear-gradient(135deg,#00c2ff,#0077ff);color:#001018;font-size:15px;font-weight:bold;' +
+                    'cursor:pointer;margin-bottom:8px;">Скачать модель</button>' +
+                '<button id="model-prompt-later" style="width:100%;padding:12px;border-radius:12px;border:1px solid #444;' +
+                    'background:#222;color:#aaa;font-size:14px;cursor:pointer;">Позже</button>' +
+            '</div>';
+
+        document.body.appendChild(ov);
+
+        const dl = ov.querySelector('#model-prompt-download');
+        const later = ov.querySelector('#model-prompt-later');
+        const barWrap = ov.querySelector('#model-prompt-bar-wrap');
+        const pct = ov.querySelector('#model-prompt-pct');
+        const err = ov.querySelector('#model-prompt-error');
+
+        dl.addEventListener('click', function () {
+            dl.disabled = true;
+            dl.textContent = 'Скачивание…';
+            barWrap.style.display = 'block';
+            pct.style.display = 'block';
+            err.style.display = 'none';
+                if (window.showDownloadStage) window.showDownloadStage();
+                hideModelPrompt();
+
+            try {
+                if (window.AndroidApp && window.AndroidApp.downloadComponent) {
+                    window.AndroidApp.downloadComponent('vosk-ru');
+                } else {
+                    err.style.display = 'block';
+                    err.textContent = 'Загрузка доступна только в приложении.';
+                }
+            } catch (e) {
+                err.style.display = 'block';
+                err.textContent = 'Не удалось начать загрузку.';
+            }
+        });
+
+        later.addEventListener('click', function () {
+            hideModelPrompt();
+            statusDiv.innerText = 'Модель не установлена. Голосовые команды недоступны.';
+            setTimeout(function () { statusDiv.innerText = ''; }, 3000);
+        });
+    }
+
+    window.__showModelPrompt = showModelPrompt;
+
+    function injectStageStyle() {
+        if (document.getElementById('dl-stage-style')) return;
+        const st = document.createElement('style');
+        st.id = 'dl-stage-style';
+        st.textContent =
+            '@keyframes dlRing{to{stroke-dashoffset:0}}' +
+            '@keyframes dlPulse{0%,100%{box-shadow:0 0 0 0 rgba(0,194,255,0.35)}50%{box-shadow:0 0 0 20px rgba(0,194,255,0)}}' +
+            '@keyframes dlSheen{0%{transform:translateX(-130%) rotate(18deg)}100%{transform:translateX(230%) rotate(18deg)}}' +
+            '@keyframes dlFlash{0%{transform:scale(1)}40%{transform:scale(1.25);text-shadow:0 0 26px #00c2ff}100%{transform:scale(1);text-shadow:none}}' +
+            '@keyframes dlSpark{0%{opacity:0;transform:translate(0,0) scale(0.4)}25%{opacity:1}100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(1)}}' +
+            '@keyframes dlFade{0%{opacity:1}100%{opacity:0}}' +
+            '@keyframes dlOut{0%{transform:translateY(0);opacity:1}100%{transform:translateY(90px);opacity:0}}' +
+            '.dl-card{position:relative;overflow:hidden;text-align:center;padding:36px 40px;max-width:360px;' +
+            'background:linear-gradient(165deg,#0e1c24 0%,#0a1218 55%,#060a0d 100%);' +
+            'border:1px solid rgba(0,194,255,0.45);border-radius:24px;' +
+            'box-shadow:0 26px 80px rgba(0,194,255,0.2);animation:dlPulse 1.9s ease-in-out infinite;}' +
+            '.dl-sheen{position:absolute;top:-40%;left:0;width:45%;height:180%;' +
+            'background:linear-gradient(90deg,transparent,rgba(255,255,255,0.07),transparent);' +
+            'animation:dlSheen 2.8s ease-in-out infinite;pointer-events:none;}' +
+            '.dl-ring-wrap{position:relative;width:164px;height:164px;margin:0 auto;}' +
+            '.dl-ring{transform:rotate(-90deg);}' +
+            '.dl-ring-bg{fill:none;stroke:rgba(0,194,255,0.14);stroke-width:8;}' +
+            '.dl-ring-fg{fill:none;stroke:#00c2ff;stroke-width:8;stroke-linecap:round;' +
+            'stroke-dasharray:402;stroke-dashoffset:402;transition:stroke-dashoffset 0.4s ease;' +
+            'filter:drop-shadow(0 0 7px rgba(0,194,255,0.7));}' +
+            '.dl-pct{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;' +
+            'color:#e6f7ff;font-size:40px;font-weight:800;letter-spacing:1px;}' +
+            '.dl-text{color:#8fb6c6;font-size:14px;margin-top:20px;min-height:20px;}' +
+            '.dl-spark{position:absolute;left:50%;top:50%;width:6px;height:6px;border-radius:50%;' +
+            'background:#00c2ff;box-shadow:0 0 10px #00c2ff;opacity:0;}';
+        document.head.appendChild(st);
+    }
+
+    window.showDownloadStage = function () {
+        if (document.getElementById('download-stage')) return;
+        injectStageStyle();
+
+        const ov = document.createElement('div');
+        ov.id = 'download-stage';
+        ov.style.cssText = 'position:fixed;inset:0;background:rgba(2,6,9,0.97);z-index:99999;' +
+            'display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;';
+
+        ov.innerHTML =
+            '<div id="dl-card" class="dl-card">' +
+                '<div class="dl-sheen"></div>' +
+                '<div class="dl-ring-wrap" id="dl-spark-zone">' +
+                    '<svg class="dl-ring" width="164" height="164" viewBox="0 0 164 164">' +
+                        '<circle class="dl-ring-bg" cx="82" cy="82" r="64"></circle>' +
+                        '<circle class="dl-ring-fg" id="dl-ring" cx="82" cy="82" r="64"></circle>' +
+                    '</svg>' +
+                    '<div class="dl-pct" id="dl-pct">0%</div>' +
+                '</div>' +
+                '<div class="dl-text" id="dl-text">Скачиваю модель…</div>' +
+            '</div>';
+
+        document.body.appendChild(ov);
+    };
+
+    function setStageProgress(percent) {
+        const p = Math.max(0, Math.min(100, Number(percent) || 0));
+        const pct = document.getElementById('dl-pct');
+        const ring = document.getElementById('dl-ring');
+        if (pct) pct.textContent = Math.round(p) + '%';
+        if (ring) ring.style.strokeDashoffset = String(402 * (1 - p / 100));
+    }
+
+    window.finishDownloadStage = function () {
+        window.showDownloadStage();
+        setStageProgress(100);
+        speak('Модель установлена');
+
+        setTimeout(function () {
+            const pct = document.getElementById('dl-pct');
+            const zone = document.getElementById('dl-spark-zone');
+            if (pct) pct.style.animation = 'dlFlash 0.8s ease-out';
+
+            if (zone) {
+                const dirs = [[-70, -58], [76, -50], [-84, 20], [90, 28], [-44, 80], [50, 84], [-14, -92], [22, 94]];
+                dirs.forEach(function (d, i) {
+                    const s = document.createElement('span');
+                    s.className = 'dl-spark';
+                    s.style.setProperty('--dx', d[0] + 'px');
+                    s.style.setProperty('--dy', d[1] + 'px');
+                    s.style.animation = 'dlSpark 0.8s ease-out ' + (i * 0.04) + 's forwards';
+                    zone.appendChild(s);
+                });
+            }
+        }, 700);
+
+        setTimeout(function () {
+            const pct = document.getElementById('dl-pct');
+            const text = document.getElementById('dl-text');
+            if (pct) pct.style.opacity = '0';
+            if (text) {
+                text.textContent = 'Перезагружаю…';
+                text.style.color = '#e6f7ff';
+                text.style.animation = 'dlFade 2.2s ease-in forwards';
+            }
+        }, 1700);
+
+        setTimeout(function () {
+            const card = document.getElementById('dl-card');
+            if (card) card.style.animation = 'dlOut 1.4s ease-in forwards';
+        }, 3300);
+
+        setTimeout(function () {
+            try {
+                if (window.AndroidApp && window.AndroidApp.restartApp) {
+                    window.AndroidApp.restartApp();
+                } else {
+                    statusDiv.innerText = 'Перезапустите приложение вручную.';
+                }
+            } catch (e) {
+                statusDiv.innerText = 'Перезапустите приложение вручную.';
+            }
+        }, 5000);
+    };
+
+    const prevProgress = window.onComponentProgress;
+    window.onComponentProgress = function (id, percent) {
+        if (typeof prevProgress === 'function') prevProgress(id, percent);
+        if (id !== 'vosk-ru') return;
+
+        window.showDownloadStage();
+        setStageProgress(percent);
+
+        if (Number(percent) >= 100) {
+            let tries = 0;
+            const waitInstall = setInterval(function () {
+                tries++;
+
+                try {
+                    const arr = JSON.parse(window.AndroidApp.getComponents() || '[]');
+                    const vosk = arr.find(function (x) { return x.id === 'vosk-ru'; });
+
+                    if (vosk && vosk.state === 'installed') {
+                        clearInterval(waitInstall);
+                        window.finishDownloadStage();
+                        return;
+                    }
+                } catch (e) {}
+
+                if (tries > 120) clearInterval(waitInstall);
+            }, 500);
+        }
+    };
+
+    const prevState = window.onComponentState;
+    window.onComponentState = function (id, state, error) {
+        if (typeof prevState === 'function') prevState(id, state, error);
+        if (id !== 'vosk-ru') return;
+                if (state === 'builtin') {
+                    hideModelPrompt();
+                    return;
+                }
+
+        if (state === 'installed') {
+            hideModelPrompt();
+
+            try {
+                if (window.AndroidApp && window.AndroidApp.preloadModel) {
+                    window.AndroidApp.preloadModel();
+                }
+            } catch (e) {}
+            window.startModelWatch();
+            window.finishDownloadStage();
+            return;
+        }
+
+        if (state === 'error') {
+            const text = document.getElementById('dl-text');
+            const pct = document.getElementById('dl-pct');
+            if (text) text.textContent = error || 'Ошибка загрузки';
+            if (pct) pct.style.color = '#ff6b6b';
+        }
+    };
+
+    document.addEventListener('DOMContentLoaded', function () {
+        setTimeout(function () {
+            if (window.AndroidApp && window.AndroidApp.isModelReady) {
+                window.startModelWatch();
+            }
+        }, 600);
+    });
+})();
+
+/* ---------- Экспорт/импорт бэкапа ---------- */
+window.exportData = function () {
     let backupData = {};
     for (let i = 0; i < localStorage.length; i++) {
         let key = localStorage.key(i);
@@ -77,17 +785,17 @@ window.exportData = function() {
     let d = new Date();
     let pad = n => (n < 10 ? '0' + n : '' + n);
     let stamp = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '_' + pad(d.getHours()) + '-' + pad(d.getMinutes()) + '-' + pad(d.getSeconds());
-    let fileName = "ALVENIMA_BACKUP_" + stamp + ".json";
+    let fileName = 'ALVENIMA_BACKUP_' + stamp + '.json';
 
-    statusDiv.innerText = "⏳ Сохраняю бэкап...";
-    statusDiv.style.color = "#00c2ff";
+    statusDiv.innerText = '⏳ Сохраняю бэкап...';
+    statusDiv.style.color = '#00c2ff';
 
     if (window.AndroidApp && window.AndroidApp.saveBackupToDownloads) {
         try {
             window.AndroidApp.saveBackupToDownloads(jsonStr, fileName);
         } catch (e) {
-            statusDiv.innerText = "❌ Ошибка вызова Java: " + e.message;
-            statusDiv.style.color = "#ff4444";
+            statusDiv.innerText = '❌ Ошибка вызова Java: ' + e.message;
+            statusDiv.style.color = '#ff4444';
         }
     } else {
         try {
@@ -100,52 +808,124 @@ window.exportData = function() {
             a.click();
             document.body.removeChild(a);
             setTimeout(() => URL.revokeObjectURL(url), 2000);
-            statusDiv.innerText = "✅ Бэкап сохранён (браузер): " + fileName;
-            statusDiv.style.color = "#00ff88";
+            statusDiv.innerText = '✅ Бэкап сохранён (браузер): ' + fileName;
+            statusDiv.style.color = '#00ff88';
         } catch (e) {
-            statusDiv.innerText = "❌ Ошибка бэкапа: " + e.message;
-            statusDiv.style.color = "#ff4444";
+            statusDiv.innerText = '❌ Ошибка бэкапа: ' + e.message;
+            statusDiv.style.color = '#ff4444';
         }
     }
 };
 
-window.onBackupSaved = function(ok, info) {
-    if (ok) {
-        statusDiv.innerText = "✅ " + info;
-        statusDiv.style.color = "#00ff88";
-    } else {
-        statusDiv.innerText = "❌ " + info;
-        statusDiv.style.color = "#ff4444";
-    }
+window.onBackupSaved = function (ok, info) {
+    statusDiv.innerText = (ok ? '✅ ' : '❌ ') + info;
+    statusDiv.style.color = ok ? '#00ff88' : '#ff4444';
     setTimeout(() => { statusDiv.innerText = ''; statusDiv.style.color = ''; }, 5000);
 };
 
-window.clearAllAppData = function() {
-    if (confirm("ВНИМАНИЕ! Это удалит ВСЕ объекты, сметы и настройки. Вы уверены?")) {
+window.clearAllAppData = function () {
+    if (confirm('ВНИМАНИЕ! Это удалит ВСЕ объекты, сметы и настройки. Вы уверены?')) {
         localStorage.clear();
         location.reload();
     }
 };
 
+/* ---------- Объекты (splash) ---------- */
+function escapeHtml(t) {
+    return (t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 function renderSplash() {
     const container = document.getElementById('objects-list-container');
     if (!container) return;
+
     if (objectsList.length === 0) {
-        container.innerHTML = '<p style="color: #666; text-align: center; margin-bottom: 20px;">Нет добавленных объектов.<br>Нажмите кнопку ниже.</p>';
+        container.innerHTML = '<p style="color:#666;text-align:center;margin-bottom:20px;">Нет добавленных объектов.<br>Нажмите кнопку ниже.</p>';
         return;
     }
+
     let html = '';
-    objectsList.forEach(obj => {
+    objectsList.forEach((obj, index) => {
         html += `
-        <div style="display:flex; gap: 10px; width: 100%;">
-            <button class="object-btn" style="flex:1;" onclick="selectObject('${obj}')"><span>🏢 ${obj}</span><span class="arrow">→</span></button>
-            <button style="background:#ff4444; border:none; border-radius:12px; width:50px; color:white; font-size:20px; cursor:pointer;" onclick="deleteObject('${obj}')">✕</button>
+        <div style="display:flex; gap:10px; width:100%;">
+            <div class="object-btn" data-name="${escapeHtml(obj)}" data-index="${index}"
+                 style="flex:1; cursor:pointer; user-select:none; -webkit-user-select:none;">
+                <input type="text" class="object-name-input" value="${escapeHtml(obj)}" readonly
+                       style="flex:1;background:transparent;border:none;color:#fff;font-size:18px;font-weight:bold;outline:none;padding:0;min-width:0;pointer-events:none;">
+                <span class="arrow">→</span>
+            </div>
+            <button class="object-del" data-name="${escapeHtml(obj)}"
+                    style="background:#ff4444;border:none;border-radius:12px;width:50px;color:white;font-size:20px;cursor:pointer;">✕</button>
         </div>`;
     });
     container.innerHTML = html;
+
+    container.querySelectorAll('.object-btn').forEach(function (btn) {
+        const input = btn.querySelector('.object-name-input');
+        const name = btn.getAttribute('data-name');
+        const idx = Number(btn.getAttribute('data-index'));
+
+        let holdTimer = null;
+        let editing = false;
+        let moved = false;
+
+        const cancelHold = function () {
+            if (holdTimer) clearTimeout(holdTimer);
+            holdTimer = null;
+        };
+
+        btn.addEventListener('touchstart', function () {
+            moved = false;
+            cancelHold();
+            holdTimer = setTimeout(function () {
+                editing = true;
+                input.readOnly = false;
+                input.style.pointerEvents = 'auto';
+                input.focus();
+                input.select();
+            }, 600);
+        }, { passive: true });
+
+        btn.addEventListener('touchmove', function () {
+            moved = true;
+            cancelHold();
+        }, { passive: true });
+
+        btn.addEventListener('touchend', function (e) {
+            cancelHold();
+            if (editing) e.preventDefault();
+        });
+
+        btn.addEventListener('click', function (e) {
+            if (editing) {
+                e.stopPropagation();
+                return;
+            }
+            if (moved) return;
+            selectObject(name);
+        });
+
+        input.addEventListener('blur', function () {
+            editing = false;
+            input.readOnly = true;
+            input.style.pointerEvents = 'none';
+        });
+
+        input.addEventListener('change', function () {
+            saveAddressChange(idx, input.value);
+        });
+    });
+
+    container.querySelectorAll('.object-del').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            deleteObject(btn.getAttribute('data-name'));
+        });
+    });
 }
 
-window.deleteObject = function(name) {
+window.deleteObject = function (name) {
     if (confirm(`Вы уверены, что хотите удалить объект "${name}" и ВСЕ его данные?`)) {
         let keysToRemove = [];
         for (let i = 0; i < localStorage.length; i++) {
@@ -163,9 +943,9 @@ window.deleteObject = function(name) {
     }
 };
 
-window.addNewObjectPrompt = function() {
-    let name = prompt("Введите адрес или название объекта:");
-    if (name && name.trim() !== "") {
+window.addNewObjectPrompt = function () {
+    let name = prompt('Введите адрес или название объекта:');
+    if (name && name.trim() !== '') {
         name = name.trim();
         if (!objectsList.includes(name)) {
             objectsList.push(name);
@@ -175,135 +955,394 @@ window.addNewObjectPrompt = function() {
     }
 };
 
-window.selectObject = function(name) {
+window.saveAddressChange = function (index, newName) {
+    const oldName = objectsList[index];
+    newName = (newName || '').trim();
+    if (!newName || newName === oldName) return;
+
+    if (objectsList.includes(newName)) {
+        logStatus('❌ Объект с таким названием уже существует');
+        renderSplash();
+        return;
+    }
+
+    renameObjectData(oldName, newName);
+    renderSplash();
+    logStatus('✅ Объект переименован: ' + newName);
+};
+
+/* ---------- Загрузка данных объекта ---------- */
+function normalizeFinanceCategory(category, bucket) {
+    let c = String(category || '').trim();
+    if (!c) return c;
+
+    c = c.charAt(0).toUpperCase() + c.slice(1);
+
+    if (bucket === 'materials' && c.toLowerCase() === 'аванс') {
+        return 'Аванс на материалы';
+    }
+    return c;
+}
+
+/* ---------- Финансы: подкатегории ---------- */
+function financeSubcatsKey() {
+    return getStorageKey('finance_subcats');
+}
+
+function loadFinanceSubcats() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(financeSubcatsKey())) || {};
+        return {
+            work: Array.isArray(raw.work) ? raw.work.slice() : [],
+            materials: Array.isArray(raw.materials) ? raw.materials.slice() : []
+        };
+    } catch (e) {
+        return { work: [], materials: [] };
+    }
+}
+
+function saveFinanceSubcats(data) {
+    localStorage.setItem(financeSubcatsKey(), JSON.stringify(data));
+}
+
+function migrateFinanceSubcats() {
+    if (typeof financeData === 'undefined' || !Array.isArray(financeData)) return;
+
+    const data = loadFinanceSubcats();
+    let changed = false;
+
+    financeData.forEach(function (r) {
+        if (!r || r.voided) return;
+        const bucket = r.bucket === 'materials' ? 'materials' : 'work';
+        const name = String(r.category || '').trim();
+        if (!name) return;
+
+        const exists = data[bucket].some(function (c) {
+            return c.toLowerCase() === name.toLowerCase();
+        });
+
+        if (!exists) {
+            data[bucket].push(name);
+            changed = true;
+        }
+    });
+
+    if (changed) saveFinanceSubcats(data);
+}
+
+function renderFinanceSubcats() {
+    const input = document.getElementById('fin-category');
+    const bucketEl = document.getElementById('fin-bucket');
+    if (!input || !bucketEl) return;
+
+    const bucket = bucketEl.value === 'materials' ? 'materials' : 'work';
+    const list = loadFinanceSubcats()[bucket] || [];
+
+    const dl = document.getElementById('fin-subcats');
+    if (dl) {
+        dl.innerHTML = list.map(function (c) {
+            return '<option value="' + String(c).replace(/"/g, '&quot;') + '"></option>';
+        }).join('');
+    }
+
+    let box = document.getElementById('fin-subcats-list');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'fin-subcats-list';
+        box.style.cssText = 'display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;';
+        const wrapper = input.parentNode;
+        wrapper.parentNode.insertBefore(box, wrapper.nextSibling);
+    }
+
+    const current = String(input.value || '').trim().toLowerCase();
+
+    box.innerHTML = list.map(function (c) {
+        const active = String(c).toLowerCase() === current;
+        const safe = String(c)
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+
+        return '<button type="button" data-sub="' + safe + '" style="padding: 6px 12px; border-radius: 16px; font-size: 12px; cursor: pointer;' +
+            'border: 1px solid ' + (active ? '#00c2ff' : '#444') + ';' +
+            'background: ' + (active ? '#0d2a33' : '#151515') + ';' +
+            'color: ' + (active ? '#00c2ff' : '#aaa') + ';">' + safe + '</button>';
+    }).join('');
+
+    if (box.dataset.bound !== '1') {
+        box.dataset.bound = '1';
+        box.addEventListener('click', function (e) {
+            const btn = e.target.closest('button[data-sub]');
+            if (!btn) return;
+            input.value = btn.getAttribute('data-sub');
+            renderFinanceSubcats();
+        });
+    }
+}
+
+window.addFinanceSubcat = function () {
+    const input = document.getElementById('fin-category');
+    const bucketEl = document.getElementById('fin-bucket');
+    if (!input || !bucketEl) return;
+
+    let name = String(input.value || '').trim();
+    if (!name) name = (prompt('Название подкатегории:') || '').trim();
+    if (!name) return;
+
+    name = name.charAt(0).toUpperCase() + name.slice(1);
+    const bucket = bucketEl.value === 'materials' ? 'materials' : 'work';
+    const data = loadFinanceSubcats();
+
+    if (data[bucket].some(function (c) { return c.toLowerCase() === name.toLowerCase(); })) {
+        statusDiv.innerText = 'Такая подкатегория уже есть.';
+        return;
+    }
+
+    data[bucket].push(name);
+    saveFinanceSubcats(data);
+    input.value = name;
+    renderFinanceSubcats();
+    statusDiv.innerText = '✅ Подкатегория добавлена: ' + name;
+    speak('Добавлено');
+};
+
+window.deleteFinanceSubcat = function () {
+    const input = document.getElementById('fin-category');
+    const bucketEl = document.getElementById('fin-bucket');
+    if (!input || !bucketEl) return;
+
+    const name = String(input.value || '').trim();
+    if (!name) {
+        statusDiv.innerText = 'Выберите подкатегорию для удаления.';
+        return;
+    }
+
+    const bucket = bucketEl.value === 'materials' ? 'materials' : 'work';
+    const data = loadFinanceSubcats();
+    const idx = data[bucket].findIndex(function (c) {
+        return c.toLowerCase() === name.toLowerCase();
+    });
+
+    if (idx === -1) {
+        statusDiv.innerText = 'Такой подкатегории нет в списке этого раздела.';
+        return;
+    }
+
+    if (!confirm('Удалить подкатегорию "' + data[bucket][idx] + '" из списка?\nЗаписи и суммы останутся.')) return;
+
+    data[bucket].splice(idx, 1);
+    saveFinanceSubcats(data);
+    input.value = '';
+    renderFinanceSubcats();
+    statusDiv.innerText = '🗑 Подкатегория удалена из списка.';
+    speak('Удалено');
+};
+
+document.addEventListener('focusin', function (e) {
+    if (e.target && e.target.id === 'fin-category') {
+        migrateFinanceSubcats();
+        renderFinanceSubcats();
+    }
+});
+
+document.addEventListener('DOMContentLoaded', function () {
+    const bucketEl = document.getElementById('fin-bucket');
+    if (bucketEl) {
+        bucketEl.addEventListener('change', function () {
+            renderFinanceSubcats();
+        });
+    }
+});
+
+function loadObjectData() {
+    currentEstimate = JSON.parse(localStorage.getItem(getStorageKey('estimate')))  || [];
+    financeData     = JSON.parse(localStorage.getItem(getStorageKey('finance')))   || [];
+
+    if (!Array.isArray(financeData)) financeData = [];
+
+        let financeLabelsChanged = false;
+        financeData.forEach(r => {
+            if (r.bucket === 'materials' &&
+                String(r.category || '').trim().toLowerCase() === 'аванс') {
+                r.category = 'Аванс на материалы';
+                financeLabelsChanged = true;
+            }
+        });
+        if (financeLabelsChanged) {
+            localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
+        }
+
+    diaryData       = JSON.parse(localStorage.getItem(getStorageKey('diary')))     || [];
+    remindersData   = JSON.parse(localStorage.getItem(getStorageKey('reminders'))) || [];
+    warehouseData   = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
+    loadPriceWorks();
+    renderPriceWorks();
+    loadPriceMaterials();
+    renderPriceMaterials();
+    loadReports();
+    renderEstimate();
+    renderFinance();
+    renderDiary();
+    renderReminders();
+    renderWarehouse();
+    renderReports();
+    migrateMovements();
+}
+
+window.selectObject = function (name) {
     currentObject = name;
     localStorage.setItem('current_object', currentObject);
-    currentEstimate = JSON.parse(localStorage.getItem(getStorageKey('estimate'))) || [];
-    financeData = JSON.parse(localStorage.getItem(getStorageKey('finance'))) || [];
-    diaryData = JSON.parse(localStorage.getItem(getStorageKey('diary'))) || [];
-    remindersData = JSON.parse(localStorage.getItem(getStorageKey('reminders'))) || [];
-    warehouseData = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
-        loadPriceWorks();
-        renderPriceWorks();
-    renderEstimate(); renderFinance(); renderDiary(); renderReminders(); renderWarehouse();
+    loadObjectData();
     switchView('home');
-    statusDiv.innerText = "Открыт объект: " + currentObject;
-    statusDiv.style.color = "lightgreen";
-    setTimeout(()=>{statusDiv.innerText='';}, 2000);
+    statusDiv.innerText = 'Открыт объект: ' + currentObject;
+    statusDiv.style.color = 'lightgreen';
+    setTimeout(() => { statusDiv.innerText = ''; }, 2000);
 };
 
-window.selectPersonalMode = function() {
-    currentObject = "Личный блок";
+window.selectPersonalMode = function () {
+    currentObject = 'Личный блок';
     localStorage.setItem('current_object', currentObject);
-    currentEstimate = JSON.parse(localStorage.getItem(getStorageKey('estimate'))) || [];
-    financeData = JSON.parse(localStorage.getItem(getStorageKey('finance'))) || [];
-    diaryData = JSON.parse(localStorage.getItem(getStorageKey('diary'))) || [];
-    remindersData = JSON.parse(localStorage.getItem(getStorageKey('reminders'))) || [];
-    warehouseData = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
-        loadPriceWorks();
-        renderPriceWorks();
-    renderEstimate(); renderFinance(); renderDiary(); renderReminders(); renderWarehouse();
+    loadObjectData();
     switchView('home');
-    statusDiv.innerText = "Открыт Личный блок";
-    statusDiv.style.color = "lightgreen";
-    setTimeout(()=>{statusDiv.innerText='';}, 2000);
+    statusDiv.innerText = 'Открыт Личный блок';
+    statusDiv.style.color = 'lightgreen';
+    setTimeout(() => { statusDiv.innerText = ''; }, 2000);
 };
 
-window.switchView = function(viewId) {
+/* ---------- Переключение экранов ---------- */
+window.switchView = function (viewId) {
     if (currentMicMode === 'smeta')   clearAccordionState('smeta');
     if (currentMicMode === 'finance') clearAccordionState('finance');
     if (currentMicMode === 'diary')   clearAccordionState('diary');
 
     document.querySelectorAll('[id^="view-"]').forEach(el => el.classList.add('hidden'));
-    document.getElementById('view-' + viewId).classList.remove('hidden');
+    const target = document.getElementById('view-' + viewId);
+    if (!target) { logStatus('Экран не найден: ' + viewId); return; }
+    target.classList.remove('hidden');
 
     currentMicMode = viewId;
     currentView = viewId;
 
-    if (viewId === 'smeta')   renderEstimate();
-    if (viewId === 'finance') renderFinance();
-    if (viewId === 'diary')   renderDiary();
-    if (viewId === 'warehouse') renderWarehouse();
+    if (viewId === 'smeta')      renderEstimate();
+    if (viewId === 'finance')    renderFinance();
+    if (viewId === 'diary')      renderDiary();
+    if (viewId === 'warehouse')  {
+        migrateMovements();
+        renderWarehouse();
+    }
+    if (viewId === 'reports')    renderReports();
+    if (viewId === 'home')       { renderHome(); updateStats(); }
+    if (viewId === 'objects')    renderSplash();
+    if (viewId === 'settings')   loadSettingsUI();
 
-    let micBtn = document.getElementById('floating-mic');
-    if (viewId === 'splash' || viewId === 'objects') {
-        micBtn.classList.add('hidden');
-    } else {
-        micBtn.classList.remove('hidden');
-        if (isRecording) {
-            micBtn.classList.add('recording');
-            micBtn.innerText = '🛑';
+    const micBtn = document.getElementById('floating-mic');
+    if (micBtn) {
+        if (viewId === 'splash' || viewId === 'objects') {
+            micBtn.classList.add('hidden');
         } else {
-            micBtn.classList.remove('recording');
-            micBtn.innerText = '🎤';
+            micBtn.classList.remove('hidden');
+            if (isRecording) {
+                micBtn.classList.add('recording');
+                micBtn.innerText = '🛑';
+            } else {
+                micBtn.classList.remove('recording');
+                micBtn.innerText = '🎤';
+            }
         }
     }
 
     statusDiv.innerText = '';
-    if (viewId === 'objects') renderSplash();
-    if (viewId === 'home') document.getElementById('current-object-name').innerText = currentObject || 'Не выбран';
-    if (viewId === 'settings') loadSettingsUI();
 
     const objectName = currentObject || 'Не выбран';
-    const badgeIds = ['badge-smeta', 'badge-finance', 'badge-diary', 'badge-reminders', 'badge-warehouse', 'badge-settings'];
-    badgeIds.forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.innerText = '📁 ' + objectName;
-    });
+    ['badge-smeta','badge-finance','badge-diary','badge-reminders','badge-warehouse','badge-settings']
+        .forEach(id => { const el = document.getElementById(id); if (el) el.innerText = objectName; });
 
-    logStatus(`Экран: ${viewId}.`);
 };
+
+function renderHome() {
+    const el = document.getElementById('current-object-name');
+    if (el) el.innerText = currentObject || 'Не выбран';
+}
+
+/* ============================================================
+   Часть 2: микрофон, TTS, голосовые команды
+   ============================================================ */
 
 const micBtn = document.getElementById('floating-mic');
 let isDragging = false;
 let hasMoved = false;
 let startX, startY, initialX, initialY;
 
-const savedX = localStorage.getItem('mic_x');
-const savedY = localStorage.getItem('mic_y');
-if (savedX && savedY) {
-    micBtn.style.left = savedX + 'px';
-    micBtn.style.top = savedY + 'px';
-    micBtn.style.bottom = 'auto';
-    micBtn.style.right = 'auto';
-}
+if (micBtn) {
+    const isMobile = window.innerWidth < 600;
+    const keyX = isMobile ? 'mic_x_mobile' : 'mic_x';
+    const keyY = isMobile ? 'mic_y_mobile' : 'mic_y';
 
-micBtn.addEventListener('touchstart', (e) => {
-    isDragging = true;
-    hasMoved = false;
-    const touch = e.touches[0];
-    startX = touch.clientX;
-    startY = touch.clientY;
-    initialX = micBtn.offsetLeft;
-    initialY = micBtn.offsetTop;
-    micBtn.style.transition = 'none';
-});
+    const savedX = localStorage.getItem(keyX);
+    const savedY = localStorage.getItem(keyY);
 
-micBtn.addEventListener('touchmove', (e) => {
-    if (!isDragging) return;
-    hasMoved = true;
-    const touch = e.touches[0];
-    let dx = touch.clientX - startX;
-    let dy = touch.clientY - startY;
-    let newX = initialX + dx;
-    let newY = initialY + dy;
-    const maxW = window.innerWidth - micBtn.offsetWidth;
-    const maxH = window.innerHeight - micBtn.offsetHeight;
-    newX = Math.max(0, Math.min(newX, maxW));
-    newY = Math.max(0, Math.min(newY, maxH));
-    micBtn.style.left = newX + 'px';
-    micBtn.style.top = newY + 'px';
-    micBtn.style.bottom = 'auto';
-    micBtn.style.right = 'auto';
-    e.preventDefault();
-});
+    if (savedX && savedY) {
+        const maxX = Math.max(0, window.innerWidth - micBtn.offsetWidth - 8);
+        const maxY = Math.max(0, window.innerHeight - micBtn.offsetHeight - 8);
+        const x = Math.min(Math.max(8, parseInt(savedX, 10) || 0), maxX);
+        const y = Math.min(Math.max(8, parseInt(savedY, 10) || 0), maxY);
+
+        micBtn.style.left = x + 'px';
+        micBtn.style.top = y + 'px';
+        micBtn.style.bottom = 'auto';
+        micBtn.style.right = 'auto';
+    } else {
+        micBtn.style.left = 'auto';
+        micBtn.style.top = 'auto';
+        micBtn.style.bottom = '24px';
+        micBtn.style.right = '18px';
+    }
+
+    micBtn.addEventListener('touchstart', (e) => {
+        isDragging = true;
+        hasMoved = false;
+        const touch = e.touches[0];
+        startX = touch.clientX;
+        startY = touch.clientY;
+        initialX = micBtn.offsetLeft;
+        initialY = micBtn.offsetTop;
+        micBtn.style.transition = 'none';
+    });
+
+    micBtn.addEventListener('touchmove', (e) => {
+        if (!isDragging) return;
+        hasMoved = true;
+        const touch = e.touches[0];
+        let dx = touch.clientX - startX;
+        let dy = touch.clientY - startY;
+        let newX = initialX + dx;
+        let newY = initialY + dy;
+        const maxW = window.innerWidth - micBtn.offsetWidth;
+        const maxH = window.innerHeight - micBtn.offsetHeight;
+        newX = Math.max(0, Math.min(newX, maxW));
+        newY = Math.max(0, Math.min(newY, maxH));
+        micBtn.style.left = newX + 'px';
+        micBtn.style.top = newY + 'px';
+        micBtn.style.bottom = 'auto';
+        micBtn.style.right = 'auto';
+        e.preventDefault();
+    });
 
 micBtn.addEventListener('touchend', (e) => {
     isDragging = false;
     micBtn.style.transition = 'transform 0.1s, background 0.3s';
+
     if (hasMoved) {
-        localStorage.setItem('mic_x', micBtn.style.left.replace('px', ''));
-        localStorage.setItem('mic_y', micBtn.style.top.replace('px', ''));
+        const isMobile = window.innerWidth < 600;
+
+        localStorage.setItem(
+            isMobile ? 'mic_x_mobile' : 'mic_x',
+            micBtn.style.left.replace('px', '')
+        );
+        localStorage.setItem(
+            isMobile ? 'mic_y_mobile' : 'mic_y',
+            micBtn.style.top.replace('px', '')
+        );
     } else {
         if (currentMicMode !== 'splash' && currentMicMode !== 'objects') {
             e.preventDefault();
@@ -311,333 +1350,1728 @@ micBtn.addEventListener('touchend', (e) => {
         }
     }
 });
-
-function speak(text) {
-    if (isRecording && window.AndroidApp && window.AndroidApp.stopVosk) {
-        wasRecordingBeforeTts = true; window.AndroidApp.stopVosk(); isRecording = false;
-        micBtn.classList.remove('recording'); micBtn.innerText = '🎤';
-    }
-    if (window.AndroidApp && window.AndroidApp.speak) window.AndroidApp.speak(text);
 }
 
-window.onTtsDone = function() {
+/* ---------- TTS ---------- */
+/* ---------- Подготовка текста для TTS ---------- */
+function prepareTtsText(text) {
+    if (text === null || text === undefined) return '';
+
+    let s = String(text);
+
+    // Эмодзи и служебные символы
+    s = s.replace(/[\uD83C-\uDBFF\uDC00-\uDFFF\u2600-\u27BF\uFE0F\u200D\u20E3]/g, ' ');
+
+    // Тире и маркеры -> пауза
+    s = s.replace(/[—–]/g, ', ');
+    s = s.replace(/→/g, ', ');
+    s = s.replace(/[•·]/g, ', ');
+
+    // Единицы
+    s = s.replace(/м²/gi, ' квадратных метров ');
+    s = s.replace(/м2/gi, ' квадратных метров ');
+    s = s.replace(/м³/gi, ' кубических метров ');
+    s = s.replace(/м3/gi, ' кубических метров ');
+    s = s.replace(/(^|[\s(])кв\.?\s*м\.?(?=$|[\s.,;:!?)])/gi, '$1квадратных метров ');
+    s = s.replace(/м\.\s*п\./gi, ' погонных метров ');
+    s = s.replace(/пог\.?\s*м\.?/gi, ' погонных метров ');
+    s = s.replace(/(^|[\s(])шт\.?(?=$|[\s.,;:!?)])/gi, '$1штук ');
+    s = s.replace(/(^|[\s(])компл\.?(?=$|[\s.,;:!?)])/gi, '$1комплектов ');
+
+    // Деньги и проценты
+    s = s.replace(/₽/g, ' рублей ');
+    s = s.replace(/\$/g, ' долларов ');
+    s = s.replace(/€/g, ' евро ');
+    s = s.replace(/%/g, ' процентов ');
+    s = s.replace(/№/g, ' номер ');
+    s = s.replace(/(^|[\s(])руб\.?(?=$|[\s.,;:!?)])/gi, '$1рублей ');
+    s = s.replace(/(^|[\s(])тыс\.?(?=$|[\s.,;:!?)])/gi, '$1тысяч ');
+
+    // Сокращения
+    s = s.replace(/PDF/gi, ' пэ-дэ-эф ');
+    s = s.replace(/ИНН/gi, ' и-эн-эн ');
+    s = s.replace(/ОГРН/gi, ' о-гэ-эр-эн ');
+
+    // Markdown и скобки
+    s = s.replace(/[*_`#]/g, ' ');
+    s = s.replace(/[\[\]{}]/g, ' ');
+
+    // Пробелы и знаки
+    s = s.replace(/\s+/g, ' ');
+    s = s.replace(/\s+([.,;:!?])/g, '$1');
+
+    return s.trim();
+}
+
+function speak(text) {
+    if (settings.ttsEnabled === false) {
+        try {
+            if (window.AndroidApp && window.AndroidApp.vibrate) {
+                const msg = String(text || '');
+                const isError = /(не понял|не найдено|нет фото|не хватает|нечего|сколько|какая цена|ошибк|пусто|не распознала)/i.test(msg);
+
+                window.AndroidApp.vibrate(40);
+
+                if (isError) {
+                    setTimeout(function () {
+                        try { window.AndroidApp.vibrate(70); } catch (e) {}
+                    }, 160);
+                }
+            }
+        } catch (e) {}
+        return;
+    }
+
+    const clean = prepareTtsText(text);
+    if (!clean) return;
+
+    if (isRecording && window.AndroidApp && window.AndroidApp.stopVosk) {
+        wasRecordingBeforeTts = true;
+        window.AndroidApp.stopVosk();
+        isRecording = false;
+        if (micBtn) { micBtn.classList.remove('recording'); micBtn.innerText = '🎤'; }
+    }
+    if (window.AndroidApp && window.AndroidApp.speak) window.AndroidApp.speak(clean);
+}
+
+window.onTtsDone = function () {
     if (wasRecordingBeforeTts) {
         wasRecordingBeforeTts = false;
         if (window.AndroidApp && window.AndroidApp.startVosk) {
-            window.AndroidApp.startVosk(); isRecording = true;
-            micBtn.classList.add('recording'); micBtn.innerText = '🛑';
+            window.AndroidApp.startVosk();
+            isRecording = true;
+            if (micBtn) { micBtn.classList.add('recording'); micBtn.innerText = '🛑'; }
             statusDiv.innerText = 'Слушаю...';
         }
     }
 };
 
-window.onModelLoaded = () => { statusDiv.innerText = 'Модель готова!'; setTimeout(()=>{statusDiv.innerText='';}, 2000); };
-window.onVoskResult = (text) => { if (text && text.trim() !== "") { statusDiv.innerText = 'Вы сказали: ' + text; } };
+window.onModelLoaded = () => { statusDiv.innerText = 'Модель готова!'; setTimeout(() => { statusDiv.innerText = ''; }, 2000); };
+window.onVoskResult  = (text) => { if (text && text.trim() !== '') statusDiv.innerText = 'Вы сказали: ' + text; };
 
 window.toggleMic = () => {
     if (!isRecording) {
         if (window.AndroidApp) window.AndroidApp.startVosk();
         isRecording = true;
-        micBtn.classList.add('recording'); micBtn.innerText = '🛑';
+        if (micBtn) { micBtn.classList.add('recording'); micBtn.innerText = '🛑'; }
         statusDiv.innerText = 'Говорите...';
     } else {
         if (window.AndroidApp) window.AndroidApp.stopVosk();
         isRecording = false;
-        micBtn.classList.remove('recording'); micBtn.innerText = '🎤';
+        if (micBtn) { micBtn.classList.remove('recording'); micBtn.innerText = '🎤'; }
         statusDiv.innerText = 'Обработка...';
     }
 };
 
-const NUMBERS_MAP = { "ноль": 0, "один": 1, "одна": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5, "шесть": 6, "семь": 7, "восемь": 8, "девять": 9, "десять": 10, "одиннадцать": 11, "двенадцать": 12, "тринадцать": 13, "четырнадцать": 14, "пятнадцать": 15, "шестнадцать": 16, "семнадцать": 17, "восемнадцать": 18, "девятнадцать": 19, "двадцать": 20, "тридцать": 30, "сорок": 40, "пятьдесят": 50, "шестьдесят": 60, "семьдесят": 70, "восемьдесят": 80, "девяносто": 90, "сто": 100, "двести": 200, "триста": 300, "четыреста": 400, "пятьсот": 500, "шестьсот": 600, "семьсот": 700, "восемьсот": 800, "девятьсот": 900, "тысяча": 1000, "тысячи": 1000, "тысяч": 1000, "миллион": 1000000, "миллиона": 1000000, "миллионов": 1000000 };
-const UNITS_MAP = { "квадрат": "м²", "квадратов": "м²", "квадрата": "м²", "кв": "м²", "м2": "м²", "метр": "м.п.", "метров": "м.п.", "метра": "м.п.", "погонных": "м.п.", "штука": "шт.", "штук": "шт.", "штуки": "шт.", "шт": "шт.", "комплект": "компл.", "комплектов": "компл." };
+/* ---------- Словари чисел / единиц ---------- */
+const NUMBERS_MAP = {
+    "ноль":0,"один":1,"одна":1,"два":2,"две":2,"три":3,"четыре":4,"пять":5,"шесть":6,"семь":7,"восемь":8,"девять":9,"десять":10,
+    "одиннадцать":11,"двенадцать":12,"тринадцать":13,"четырнадцать":14,"пятнадцать":15,"шестнадцать":16,"семнадцать":17,"восемнадцать":18,"девятнадцать":19,
+    "двадцать":20,"тридцать":30,"сорок":40,"пятьдесят":50,"шестьдесят":60,"семьдесят":70,"восемьдесят":80,"девяносто":90,
+    "сто":100,"двести":200,"триста":300,"четыреста":400,"пятьсот":500,"шестьсот":600,"семьсот":700,"восемьсот":800,"девятьсот":900,
+    "тысяча":1000,"тысячи":1000,"тысяч":1000,"миллион":1000000,"миллиона":1000000,"миллионов":1000000
+};
+const UNITS_MAP = {
+    "квадрат":"м²","квадратов":"м²","квадрата":"м²","кв":"м²","м2":"м²",
+    "метр":"м.п.","метров":"м.п.","метра":"м.п.","погонных":"м.п.",
+    "штука":"шт.","штук":"шт.","штуки":"шт.","шт":"шт.",
+    "комплект":"компл.","комплектов":"компл."
+};
 
-let voiceBuffer = ""; let voiceTimer = null;
+/*---------- Буфер голосового ввода ---------- */
+let voiceBuffer = '';
+let voiceTimer = null;
+
 window.onVoicePartial = function (text) {
     statusDiv.innerText = '🎙 ' + text;
     statusDiv.style.color = '#888';
 };
 
 window.handleVoiceInput = (text) => {
-    voiceBuffer += " " + text; statusDiv.innerText = 'Слушаю: ' + voiceBuffer.trim();
+    voiceBuffer += ' ' + text;
+    statusDiv.innerText = 'Слушаю: ' + voiceBuffer.trim();
     if (voiceTimer) clearTimeout(voiceTimer);
-    voiceTimer = setTimeout(() => { let finalText = voiceBuffer.trim(); voiceBuffer = ""; processVoiceCommand(finalText); }, 1200);
+    voiceTimer = setTimeout(() => {
+        const finalText = voiceBuffer.trim();
+        voiceBuffer = '';
+        processVoiceCommand(finalText);
+    }, 1200);
 };
 
+/* ---------- Универсальный парсер чисел ---------- */
+function getNumber(str) {
+    if (!str) return 0;
+    let arr = str.split(' ');
+    let result = 0;
+    let current = 0;
+    for (let w of arr) {
+        let cleanW = w.replace(/[^а-яё0-9]/g, '');
+        if (!cleanW) continue;
+
+        if (cleanW === 'полтора' || cleanW === 'полторы') {
+            current += 1.5;
+            continue;
+        }
+        if (cleanW === 'половина' || cleanW === 'половиной' || cleanW === 'споловиной') {
+            current += 0.5;
+            continue;
+        }
+
+        if (cleanW.match(/^\d+$/)) {
+            current += parseFloat(cleanW);
+        } else if (NUMBERS_MAP[cleanW] !== undefined) {
+            const val = NUMBERS_MAP[cleanW];
+            if (val >= 1000) {
+                if (current === 0) current = 1;
+                result += current * val;
+                current = 0;
+            } else {
+                current += val;
+            }
+        }
+    }
+    return result + current;
+}
+
+/* ---------- Главный диспетчер ---------- */
 function processVoiceCommand(text) {
     let lower = text.toLowerCase().replace(/,/g, '.');
+        lower = lower.replace(/полторы?\s+тысяч[аи]?/g, ' 1500 ');
+        lower = lower.replace(/полторы?\s+миллион[а]?/g, ' 1500000 ');
+        lower = lower.replace(/([а-яё]+|\d+)\s+с\s+половиной\s+тысяч[аи]?/g, function (m, num) {
+            return ' ' + Math.round((getNumber(num) + 0.5) * 1000) + ' ';
+        });
+        lower = lower.replace(/([а-яё]+|\d+)\s+с\s+половиной\s+миллион[а]?/g, function (m, num) {
+            return ' ' + Math.round((getNumber(num) + 0.5) * 1000000) + ' ';
+        });
+        lower = lower.replace(/([а-яё]+|\d+)\s+с\s+половиной/g, function (m, num) {
+            return ' ' + (getNumber(num) + 0.5) + ' ';
+        });
+
     let cleanText = lower.replace(/[^а-яё0-9]/g, ' ').replace(/\s+/g, ' ').trim();
 
+    /* --- Подтверждение удаления --- */
     if (awaitingConfirm) {
-        let hasNo = cleanText.split(' ').includes('нет') || cleanText.includes('отмена');
-        let hasYes = cleanText.split(' ').includes('да') || cleanText.includes('подтверждаю');
+        const words = cleanText.split(' ');
+        const hasNo  = words.includes('нет') || cleanText.includes('отмена');
+        const hasYes = words.includes('да')  || cleanText.includes('подтверждаю');
+
         if (hasNo) {
-            statusDiv.innerText = "❌ Отменено."; speak("Отменено");
-            awaitingConfirm = false; pendingDeleteAction = null; pendingItemId = null; return;
+            statusDiv.innerText = '❌ Отменено.'; speak('Отменено');
+            awaitingConfirm = false; pendingDeleteAction = null; pendingItemId = null;
+            return;
         }
         if (hasYes) {
-            if (pendingDeleteAction === 'smeta') { currentEstimate = []; localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate)); renderEstimate(); }
-            else if (pendingDeleteAction === 'finance') { financeData = []; localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData)); renderFinance(); }
-            else if (pendingDeleteAction === 'diary') { diaryData = []; localStorage.setItem(getStorageKey('diary'), JSON.stringify(diaryData)); renderDiary(); }
-            else if (pendingDeleteAction === 'reminders') { remindersData = []; localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData)); renderReminders(); }
-            else if (pendingDeleteAction === 'warehouse') { warehouseData = []; localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(warehouseData)); renderWarehouse(); }
-            else if (pendingDeleteAction === 'warehouse_item') { warehouseData = warehouseData.filter(i => i.id !== pendingItemId); localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(warehouseData)); renderWarehouse(); }
-            else if (pendingDeleteAction === 'finance_item') { financeData = financeData.filter(i => i.id !== pendingItemId); localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData)); renderFinance(); }
-            statusDiv.innerText = "✅ Удалено!"; speak("Удалено");
-            awaitingConfirm = false; pendingDeleteAction = null; pendingItemId = null; return;
+            if (pendingDeleteAction === 'smeta') {
+                currentEstimate = []; localStorage.setItem(getStorageKey('estimate'), '[]'); renderEstimate();
+            } else if (pendingDeleteAction === 'finance') {
+                financeData = []; localStorage.setItem(getStorageKey('finance'), '[]'); renderFinance();
+            } else if (pendingDeleteAction === 'reminders') {
+                remindersData = []; localStorage.setItem(getStorageKey('reminders'), '[]'); renderReminders();
+            } else if (pendingDeleteAction === 'warehouse') {
+                WhCore.purgeObject();
+            } else if (pendingDeleteAction === 'warehouse_item') {
+                if (pendingItemId != null) WhCore.archiveItem(pendingItemId);
+            } else if (pendingDeleteAction === 'finance_item') {
+                financeData = financeData.filter(i => i.id !== pendingItemId);
+                localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
+                renderFinance();
+            }
+            statusDiv.innerText = '✅ Удалено!'; speak('Удалено');
+            updateStats();
+            awaitingConfirm = false; pendingDeleteAction = null; pendingItemId = null;
+            return;
         }
-        awaitingConfirm = false; pendingDeleteAction = null; pendingItemId = null; statusDiv.innerText = "Отменено."; speak("Отменено");
+        awaitingConfirm = false; pendingDeleteAction = null; pendingItemId = null;
+        statusDiv.innerText = 'Отменено.'; speak('Отменено');
+    }
+    /* --- Ответ на предыдущий вопрос --- */
+    if (window.__voiceAsk) {
+        const ask = window.__voiceAsk;
+
+        if (/^(отмена|нет|не надо|стоп)$/.test(cleanText)) {
+            window.__voiceAsk = null;
+            statusDiv.innerText = 'Отменено.';
+            speak('Отменено');
+            return;
+        }
+
+        const startsNew = /^(запиши|записать|добавь|добавить|внеси|внести|приход|расход|купил|купила|спиши|спеши|продай|верни|инвентаризац|пересчитай|покажи|открой|перейди|найди|отправь|сохрани|удали|очисти|создай|подпись|снять|камера|галерея)(\s|$)/.test(cleanText);
+
+        if (!startsNew) {
+            let answered = false;
+            try {
+                answered = ask.resolver(cleanText, lower) === true;
+            } catch (e) {
+                answered = false;
+            }
+
+            if (answered) {
+                window.__voiceAsk = null;
+            }
+            return;
+        }
+
+        window.__voiceAsk = null;
     }
 
-// --- Голосовое создание категории склада ---
-if (awaitingWhCategoryName) {
-    awaitingWhCategoryName = false;
-    if (cleanText.includes('отмена')) {
-        statusDiv.innerText = "❌ Отменено."; speak("Отменeno");
-    } else {
-        addUserCategoryVoice('' + cleanText);
-    }
-    return;
-}
-if (cleanText.includes('категор')) {
-    const catCmd = cleanText.match(/(?:создай|добавь|сделай|новая)\s+(?:категорию|категория|категор)\s*(.*)$/);
-    if (catCmd) {
-        const name = catCmd[1].trim();
-        if (!name) {
-            awaitingWhCategoryName = true;
-            statusDiv.innerText = "📂 Название категории? Скажите его сейчас.";
-            speak("Название категории?");
+    /* --- Создание категории склада --- */
+    if (awaitingWhCategoryName) {
+        awaitingWhCategoryName = false;
+        if (cleanText.includes('отмена')) {
+            statusDiv.innerText = '❌ Отменено.'; speak('Отменено');
         } else {
-            addUserCategoryVoice(name);
+            addUserCategoryVoice(cleanText);
         }
         return;
     }
-}
-
-    if (cleanText.includes("очисти") || cleanText.includes("очистить") || cleanText.includes("сбрось") || cleanText.includes("сбросить")) {
-        if (currentMicMode === 'smeta') { document.getElementById('work-name').value = ''; document.getElementById('work-qty').value = ''; document.getElementById('work-price').value = ''; }
-        else if (currentMicMode === 'finance') { document.getElementById('fin-category').value = ''; document.getElementById('fin-amount').value = ''; }
-        else if (currentMicMode === 'diary') { document.getElementById('diary-input').value = ''; }
-        else if (currentMicMode === 'reminders') { document.getElementById('rem-text').value = ''; document.getElementById('rem-date').value = ''; document.getElementById('rem-time').value = ''; }
-        else if (currentMicMode === 'warehouse') { document.getElementById('wh-name').value = ''; document.getElementById('wh-qty').value = ''; document.getElementById('wh-price').value = ''; }
-        statusDiv.innerText = "🧹 Поля очищены!"; speak("Очищено"); return;
+    if (cleanText.includes('категор')) {
+        const catCmd = cleanText.match(/(?:создай|добавь|сделай|новая)\s+(?:категорию|категория|категор)\s*(.*)$/);
+        if (catCmd) {
+            const name = catCmd[1].trim();
+            if (!name) {
+                awaitingWhCategoryName = true;
+                statusDiv.innerText = '📂 Название категории? Скажите его сейчас.';
+                speak('Название категории?');
+            } else {
+                addUserCategoryVoice(name);
+            }
+            return;
+        }
     }
 
-    if (cleanText.includes("главная") || cleanText.includes("меню") || cleanText.includes("назад")) { switchView(currentObject ? 'home' : 'objects'); return; }
-    if (cleanText === "смета" || cleanText.includes("открой смету")) { switchView('smeta'); return; }
-    if (cleanText === "финансы" || cleanText.includes("открой финансы")) { switchView('finance'); return; }
-    if (cleanText === "дневник" || cleanText.includes("открой дневник")) { switchView('diary'); return; }
-    if (cleanText === "напоминания" || cleanText.includes("открой напоминания")) { switchView('reminders'); return; }
-    if (cleanText === "склад" || cleanText.includes("открой склад")) { switchView('warehouse'); return; }
-    if (cleanText === "настройки" || cleanText.includes("открой настройки")) { switchView('settings'); return; }
+        /* --- Голосовая разблокировка карманного режима --- */
+        if (/(разблокир|разблок|сними блок|выключи карман)/.test(cleanText)) {
+            if (settings.pocketMode) {
+                settings.pocketMode = false;
+                localStorage.setItem('my_settings', JSON.stringify(settings));
 
-    let isDeleteSmeta = /удал(ить|и)?\s+смет[уа]/.test(cleanText);
-    let isDeleteFin = /удал(ить|и)?\s+финанс[ыа]/.test(cleanText);
-    let isDeleteDiary = /удал(ить|и)?\s+дневник[а]?/.test(cleanText);
-    let isDeleteReminders = /удал(ить|и)?\s+напоминани[яй]/.test(cleanText);
-    let isDeleteWarehouse = /удал(ить|и)?\s+склад/.test(cleanText);
+                const pocketCb = document.getElementById('setting-pocket-mode');
+                if (pocketCb) pocketCb.checked = false;
+
+                if (typeof window.applyPocketMode === 'function') window.applyPocketMode(false);
+
+                statusDiv.innerText = '🔓 Карманный режим выключен';
+                speak('Разблокировано');
+            } else {
+                statusDiv.innerText = 'Карманный режим и так выключен.';
+            }
+            return;
+        }
+
+        /* --- Голосовой шлюз (шумная стройка) --- */
+        if (settings.voiceGate === true) {
+            const gateRe = /^(запиши|записать|добавь|добавить|внеси|внести|приход|расход|купил|купила|закупи|закуп|спиши|списать|продай|продать|верни|вернуть|инвентаризация|пересчитай|покажи|показать|открой|открыть|перейди|зайти|зайди|найди|найти|поиск|истори|архив|стоимость|сколько|отправь|отправить|поделись|перешли|скинь|сохрани|сохранить|скачай|удали|удалить|очисти|очистить|сбрось|создай|сделай|подпись|подпиши|напиши|переименуй|снять|сними|сфот|камера|галерея|закрой|закрыть|да|нет|отмена|стоп|помощь|главная|меню|домой)(\s|$)/;
+
+            if (!gateRe.test(cleanText)) {
+                statusDiv.innerText = '🎙 Фон пропущен';
+                return;
+            }
+        }
+
+    /* --- Очистка полей и отмена ввода --- */
+    const isCancelCmd = /^(отмена|отмени|отменить)$/.test(cleanText);
+    const isClearCmd = /(очисти|очистить|сбрось|сбросить)/.test(cleanText) ||
+        (isCancelCmd && !window.__pendingReportsSend &&
+            (currentMicMode === 'smeta' || currentMicMode === 'finance' || currentMicMode === 'diary' ||
+             currentMicMode === 'reminders' || currentMicMode === 'warehouse'));
+
+    if (isClearCmd) {
+        if (currentMicMode === 'smeta') {
+            document.getElementById('work-name').value = '';
+            document.getElementById('work-qty').value  = '';
+            document.getElementById('work-price').value = '';
+        } else if (currentMicMode === 'finance') {
+            document.getElementById('fin-category').value = '';
+            document.getElementById('fin-amount').value   = '';
+        } else if (currentMicMode === 'diary') {
+            document.getElementById('diary-input').value = '';
+        } else if (currentMicMode === 'reminders') {
+            document.getElementById('rem-text').value = '';
+            document.getElementById('rem-date').value = '';
+            document.getElementById('rem-time').value = '';
+        } else if (currentMicMode === 'warehouse') {
+            const setVal = (id, v) => { const e = document.getElementById(id); if (e) e.value = v; };
+            setVal('wh-name', '');
+            setVal('wh-qty', '');
+            setVal('wh-price', '');
+            setVal('wh-buy-price', '');
+            const cl = document.getElementById('conversions-list'); if (cl) cl.innerHTML = '';
+            const il = document.getElementById('ingredients-list'); if (il) il.innerHTML = '';
+            const te = document.getElementById('wh-type'); if (te) te.value = 'material';
+        }
+
+        if (isCancelCmd) {
+            statusDiv.innerText = 'Отменено.';
+            speak('Отменено');
+        } else {
+            statusDiv.innerText = '🧹 Поля очищены!';
+            speak('Очищено');
+        }
+        return;
+    }
+
+    /* --- Навигация --- */
+    if (/(главная|меню|назад)/.test(cleanText)) { switchView(currentObject ? 'home' : 'objects'); return; }
+
+    const navVerb = /(открой|открыть|откройте|перейди|перейти|зайди|зайти|покажи|показать)/.test(cleanText);
+    const navSkip = /(архив|истори|заканчива|отсутств|поиск|найди|найти|отслежива|следи)/.test(cleanText);
+
+    if (!navSkip && (cleanText === 'смета' || (navVerb && /смет/.test(cleanText)))) {
+        switchView('smeta'); return;
+    }
+    if (!navSkip && (cleanText === 'финансы' || (navVerb && /(финанс|деньг)/.test(cleanText)))) {
+        switchView('finance'); return;
+    }
+    if (!navSkip && (cleanText === 'дневник' || (navVerb && /дневник/.test(cleanText)))) {
+        switchView('diary'); return;
+    }
+    if (!navSkip && (cleanText === 'напоминания' || (navVerb && /напомин/.test(cleanText)))) {
+        switchV-ew('reminders'); return;
+   }
+        if (!navSkip && (/^(склад|вклад|в клад)$/.test(cleanText) ||
+           (navVerb && /(склад|вклад|в клад)/.test(cleanText)))) {
+        switchView('warehouse'); return;
+    }
+    if (!navSkip && (cleanText === 'настройки' || (navVerb && /настройк/.test(cleanText)))) {
+        switchView('settings'); return;
+    }
+    if (!navSkip && (/^отч[её]т(ы|ов)?$/.test(cleanText) || (navVerb && /отч[её]т/.test(cleanText)))) {
+        switchView('reports'); return;
+    }
+
+    /* --- Удаление раздела --- */
+    const isDeleteSmeta     = /удал(ить|и)?\s+смет[уа]/.test(cleanText);
+    const isDeleteFin       = /удал(ить|и)?\s+финанс[ыа]/.test(cleanText);
+    const isDeleteDiary     = /удал(ить|и)?\s+дневник[а]?/.test(cleanText);
+    const isDeleteReminders = /удал(ить|и)?\s+напоминани[яй]/.test(cleanText);
+    const isDeleteWarehouse = /удал(ить|и)?\s+склад/.test(cleanText);
 
     if (isDeleteSmeta || isDeleteFin || isDeleteDiary || isDeleteReminders || isDeleteWarehouse) {
         awaitingConfirm = true;
-        pendingDeleteAction = isDeleteSmeta ? 'smeta' : (isDeleteFin ? 'finance' : (isDeleteDiary ? 'diary' : (isDeleteReminders ? 'reminders' : 'warehouse')));
-        speak("Вы уверены?"); statusDiv.innerText = "⚠️ Удалить всё? Скажите 'Да' или 'Нет'."; return;
+        pendingDeleteAction = isDeleteSmeta ? 'smeta'
+            : isDeleteFin ? 'finance'
+            : isDeleteDiary ? 'diary'
+            : isDeleteReminders ? 'reminders'
+            : 'warehouse';
+        speak('Вы уверены?');
+        statusDiv.innerText = "⚠️ Удалить всё? Скажите 'Да' или 'Нет'.";
+        return;
     }
 
-    if (currentMicMode === 'smeta') parseSmetaVoice(lower);
-    else if (currentMicMode === 'finance') parseFinanceVoice(lower);
-    else if (currentMicMode === 'diary') parseDiaryVoice(lower);
+        /* --- Отчёты: выбор фото для отправки и сохранения --- */
+        if (currentMicMode === 'reports') {
+            const sendReportsSubset = function (ids, share) {
+                const saved = reportsData;
+                reportsData = reportsData.filter(function (i) { return ids.indexOf(Number(i.id)) !== -1; });
+
+                let done;
+                try {
+                    done = share ? sendPhotosReport() : exportReportsPDF();
+                } catch (e) {
+                    reportsData = saved;
+                    statusDiv.innerText = 'Ошибка отправки: ' + e.message;
+                    return;
+                }
+
+                Promise.resolve(done).finally(function () {
+                    reportsData = saved;
+                });
+
+                if (share) {
+                    localStorage.setItem(getStorageKey('reports_last_sent'), String(Date.now()));
+                }
+
+                statusDiv.innerText = share
+                    ? '📤 Отправляю ' + ids.length + ' фото...'
+                    : '💾 Сохраняю ' + ids.length + ' фото...';
+                speak(share ? 'Отправляю' : 'Сохраняю');
+            };
+
+            const isSendWord = /(отправ|подел|перешл|скин|сохран|скачай)/.test(cleanText);
+            const isPhotoWord = /(фото|снимк|кадр|отч[её]т)/.test(cleanText);
+
+            if (window.__pendingReportsSend) {
+                const pending = window.__pendingReportsSend;
+
+                if (/^(да|подтверждаю|отправляй|давай|конечно)/.test(cleanText)) {
+                    window.__pendingReportsSend = null;
+                    sendReportsSubset(pending.ids, pending.share);
+                    return;
+                }
+
+                if (/^(нет|отмена|не надо|стоп|закрой|закрыть|передумал)/.test(cleanText)) {
+                    window.__pendingReportsSend = null;
+                    statusDiv.innerText = 'Отправка отменена.';
+                    speak('Отменено');
+                    return;
+                }
+
+                window.__pendingReportsSend = null;
+            }
+
+            if (isSendWord && isPhotoWord) {
+                const share = /(отправ|подел|перешл|скин)/.test(cleanText);
+                const allPhotos = reportsData.filter(function (i) { return i.type === 'photo'; });
+
+                if (!allPhotos.length) {
+                    statusDiv.innerText = 'Фото пока нет.';
+                    speak('Нет фото');
+                    return;
+                }
+
+                let subset = null;
+                let label = '';
+
+                if (/вс[её]/.test(cleanText) && !/(сегодня|недел|месяц)/.test(cleanText)) {
+                    subset = allPhotos.slice();
+                    label = 'все фото';
+                } else if (/(сегодня|недел|месяц)/.test(cleanText)) {
+                    const nowTs = Date.now();
+                    const startOfDay = new Date();
+                    startOfDay.setHours(0, 0, 0, 0);
+                    const weekAgo = nowTs - 7 * 24 * 60 * 60 * 1000;
+                    const nowDate = new Date();
+
+                    subset = allPhotos.filter(function (i) {
+                        const ts = Number(i.timestamp || 0);
+                        if (/сегодня/.test(cleanText)) return ts >= startOfDay.getTime();
+                        if (/недел/.test(cleanText)) return ts >= weekAgo;
+                        const d = new Date(ts);
+                        return d.getFullYear() === nowDate.getFullYear() && d.getMonth() === nowDate.getMonth();
+                    });
+                    label = /сегодня/.test(cleanText) ? 'за сегодня'
+                        : (/недел/.test(cleanText) ? 'за неделю' : 'за месяц');
+                } else if (/(это|текущ)/.test(cleanText) && window.__reportViewerList) {
+                    const list = window.__reportViewerList || [];
+                    const idx = window.__reportViewerIndex || 0;
+                    const curId = list[idx];
+
+                    subset = allPhotos.filter(function (i) { return Number(i.id) === Number(curId); });
+                    label = 'это фото';
+                } else if (/последн/.test(cleanText)) {
+                    const last = allPhotos.reduce(function (a, b) {
+                        return Number(a.id) > Number(b.id) ? a : b;
+                    });
+                    subset = [last];
+                    label = 'последнее фото';
+                } else {
+                    const lastSent = Number(localStorage.getItem(getStorageKey('reports_last_sent'))) || 0;
+                    subset = allPhotos.filter(function (i) { return Number(i.timestamp || 0) > lastSent; });
+                    label = 'новые фото';
+                }
+
+                if (!subset || !subset.length) {
+                    statusDiv.innerText = 'Нечего отправлять: ' + label + ' нет.';
+                    speak('Нет фото для отправки');
+                    return;
+                }
+
+                const ids = subset.map(function (i) { return Number(i.id); });
+
+                if (share) {
+                    window.__pendingReportsSend = { ids: ids, share: true };
+                    statusDiv.innerText = '📤 ' + subset.length + ' фото (' + label + '). Скажите «Да» или «Нет».';
+                    speak(subset.length + ' фото. Отправляю?');
+                    return;
+                }
+
+                sendReportsSubset(ids, false);
+            }
+        }
+
+    /* --- PDF: сохранить или отправить --- */
+    const pdfProbe = lower + ' ' + cleanText;
+    const pdfTokens = pdfProbe.replace(/[^а-яa-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+    const pdfAction = /(сохран|отправ|подел|перешл|скин|скача|скачай)/.test(cleanText);
+
+    const pdfSkel = function (s) {
+        return String(s).replace(/[аеёиоуыэюяй]/g, '');
+    };
+
+    const pdfLevenshtein = function (a, b) {
+        if (a === b) return 0;
+        if (!a.length) return b.length;
+        if (!b.length) return a.length;
+        const prev = [];
+        for (let j = 0; j <= b.length; j++) prev[j] = j;
+        for (let i = 1; i <= a.length; i++) {
+            let last = prev[0];
+            prev[0] = i;
+            for (let j = 1; j <= b.length; j++) {
+                const tmp = prev[j];
+                prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, last + (a[i - 1] === b[j - 1] ? 0 : 1));
+                last = tmp;
+            }
+        }
+        return prev[b.length];
+    };
+
+    let isPdfCommand = false;
+    for (let i = 0; i < pdfTokens.length && !isPdfCommand; i++) {
+        for (let n = 1; n <= 3 && i + n <= pdfTokens.length; n++) {
+            const raw = pdfTokens.slice(i, i + n).join('');
+            if (raw === 'pdf' || raw === 'пдф' || raw === 'файл' || raw === 'документ') {
+                isPdfCommand = true;
+                break;
+            }
+            const sk = pdfSkel(raw);
+            if (sk.length < 2 || sk.length > 5) continue;
+            if (sk.length === 2 && !(sk[0] === 'п' && sk[1] === 'ф')) continue;
+            const sim = 1 - pdfLevenshtein(sk, 'пдф') / Math.max(sk.length, 3);
+            if (sim >= 0.8 || (pdfAction && sim >= 0.6) || (sk.length >= 3 && sim >= 0.65)) {
+                isPdfCommand = true;
+                break;
+            }
+        }
+    }
+
+    const pdfByObject =
+        (pdfAction && currentMicMode === 'smeta' && /смет/.test(cleanText)) ||
+        (pdfAction && currentMicMode === 'reports' && /отч[её]т/.test(cleanText)) ||
+        (pdfAction && currentMicMode === 'warehouse' && /склад/.test(cleanText));
+
+    if (isPdfCommand || pdfByObject) {
+        const wantsShare = /(отправ|подел|перешл|скин)/.test(cleanText);
+
+        if (currentMicMode === 'smeta') {
+            if (wantsShare && typeof shareEstimate === 'function') shareEstimate();
+            else if (typeof downloadPDF === 'function') downloadPDF();
+            statusDiv.innerText = wantsShare ? 'Отправляю PDF сметы...' : 'Сохраняю PDF сметы...';
+            speak(wantsShare ? 'Отправляю' : 'Сохраняю');
+            return;
+        }
+
+        if (currentMicMode === 'reports') {
+            if (wantsShare && typeof sendPhotosReport === 'function') sendPhotosReport();
+            else if (typeof exportReportsPDF === 'function') exportReportsPDF();
+            statusDiv.innerText = wantsShare ? 'Отправляю фотоотчёт...' : 'Сохраняю фотоотчёт...';
+            speak(wantsShare ? 'Отправляю' : 'Сохраняю');
+            return;
+        }
+
+        if (currentMicMode === 'warehouse') {
+            if (wantsShare) {
+                statusDiv.innerText = 'PDF склада пока только сохраняется.';
+                speak('PDF склада только сохраняется');
+            } else {
+                statusDiv.innerText = 'Сохраняю PDF склада...';
+                speak('Сохраняю');
+            }
+            if (typeof exportWarehousePDF === 'function') exportWarehousePDF();
+            return;
+        }
+
+        if (currentMicMode === 'finance') {
+            statusDiv.innerText = 'PDF финансов пока нет.';
+            speak('PDF финансов пока нет');
+            return;
+        }
+
+        statusDiv.innerText = 'PDF доступен в смете, отчётах и на складе.';
+        speak('Откройте смету, отчёты или склад');
+        return;
+    }
+
+    /* --- Отчёты: просмотр, предпросмотр, камера, галерея, подпись, фильтры --- */
+    if (currentMicMode === 'reports') {
+        const repViewer = document.getElementById('rep-viewer');
+        const repViewerOpen = repViewer && repViewer.style.display !== 'none' && repViewer.innerHTML.trim() !== '';
+
+        if (repViewerOpen) {
+            if (/(закрой|закрыть|убери)/.test(cleanText)) {
+                if (typeof closeReportViewer === 'function') closeReportViewer();
+                statusDiv.innerText = 'Фото закрыто.';
+                speak('Закрыто');
+                return;
+            }
+
+            if (/(следующ|дальше|вперёд)/.test(cleanText)) {
+                if (typeof showReportOffset === 'function') showReportOffset(1);
+                statusDiv.innerText = 'Следующее фото.';
+                speak('Дальше');
+                return;
+            }
+
+            if (/предыдущ/.test(cleanText)) {
+                if (typeof showReportOffset === 'function') showReportOffset(-1);
+                statusDiv.innerText = 'Предыдущее фото.';
+                speak('Назад');
+                return;
+            }
+        }
+
+        const repOverlay = document.getElementById('rep-preview-overlay');
+
+        if (repOverlay) {
+            const repOverlayCaption = repOverlay.querySelector('#rep-preview-caption');
+
+            if (/^(подпись|подпиши|подписать)(\s|$)/.test(cleanText)) {
+                const capText = cleanText.replace(/^(подпись|подпиши|подписать)\s*/, '').trim();
+                if (repOverlayCaption && capText) {
+                    repOverlayCaption.value = capText.charAt(0).toUpperCase() + capText.slice(1);
+                    statusDiv.innerText = '📝 Подпись добавлена.';
+                    speak('Подпись добавлена');
+                } else {
+                    statusDiv.innerText = '📝 Что написать в подписи?';
+                    speak('Что написать в подписи');
+                }
+                return;
+            }
+
+            if (/(сохран|готово|^ок$)/.test(cleanText)) {
+                const repSaveBtn = repOverlay.querySelector('#rep-preview-save');
+                if (repSaveBtn) repSaveBtn.click();
+                statusDiv.innerText = '✅ Фото сохранено.';
+                speak('Сохранено');
+                return;
+            }
+
+            if (/(пересня|заново|повтори|другое фото)/.test(cleanText)) {
+                const repRetakeBtn = repOverlay.querySelector('#rep-preview-retake');
+                if (repRetakeBtn) repRetakeBtn.click();
+                statusDiv.innerText = '📸 Пересъёмка...';
+                speak('Переснимаем');
+                return;
+            }
+
+            if (/(отмен|не надо|удали|убери|закрой)/.test(cleanText)) {
+                const repCancelBtn = repOverlay.querySelector('#rep-preview-cancel');
+                if (repCancelBtn) repCancelBtn.click();
+                statusDiv.innerText = 'Отменено.';
+                speak('Отменено');
+                return;
+            }
+        }
+
+        if (/^(подпись|подпиши|подписать)(\s|$)/.test(cleanText)) {
+            const cap = cleanText.replace(/^(подпись|подпиши|подписать)\s*/, '').trim();
+            const capEl = document.getElementById('rep-caption');
+            if (capEl && cap) {
+                capEl.value = cap.charAt(0).toUpperCase() + cap.slice(1);
+                statusDiv.innerText = '📝 Подпись добавлена.';
+                speak('Подпись добавлена');
+            } else {
+                statusDiv.innerText = '📝 Что написать в подписи?';
+                speak('Что написать в подписи');
+            }
+            return;
+        }
+
+        const repShowVerb = /(покажи|показать|открой|открыть)/.test(cleanText);
+        const repPhotoWord = /(фото|снимк|кадр)/.test(cleanText);
+
+        if (repShowVerb && repPhotoWord && /(сегодня|недел|месяц)/.test(cleanText)) {
+            let repPeriod = 'today';
+            if (/недел/.test(cleanText)) repPeriod = 'week';
+            else if (/месяц/.test(cleanText)) repPeriod = 'month';
+
+            if (typeof setReportsFilter === 'function') setReportsFilter(repPeriod);
+
+            const repNowTs = Date.now();
+            const repStartOfDay = new Date();
+            repStartOfDay.setHours(0, 0, 0, 0);
+            const repWeekAgo = repNowTs - 7 * 24 * 60 * 60 * 1000;
+            const repNowDate = new Date();
+
+            const repPeriodPhotos = reportsData.filter(function (i) {
+                if (i.type !== 'photo') return false;
+                const ts = Number(i.timestamp || 0);
+                if (repPeriod === 'today') return ts >= repStartOfDay.getTime();
+                if (repPeriod === 'week') return ts >= repWeekAgo;
+                const d = new Date(ts);
+                return d.getFullYear() === repNowDate.getFullYear() && d.getMonth() === repNowDate.getMonth();
+            });
+
+            if (!repPeriodPhotos.length) {
+                statusDiv.innerText = 'За этот период фото нет.';
+                speak('За этот период фото нет');
+                return;
+            }
+
+            const repPeriodLast = repPeriodPhotos.reduce(function (a, b) {
+                return (Number(a.id) > Number(b.id)) ? a : b;
+            });
+
+            if (typeof openReportViewer === 'function') openReportViewer(repPeriodLast.id);
+            statusDiv.innerText = '🖼 Открываю все фото за период.';
+            speak('Открываю фото за период');
+            return;
+        }
+
+        const repWantsGallery = /(галере|из файлов|из памяти|выбери фото|выбрать фото|добавь фото|добавить фото)/.test(cleanText);
+        const repWantsCamera = /(сня|сним|сфот|фотограф|камер)/.test(cleanText) ||
+            /(сделай|сделать)\s+фото/.test(cleanText) || cleanText === 'фото';
+
+        if (repWantsCamera && !repWantsGallery) {
+            if (typeof captureMedia === 'function') captureMedia('camera');
+            statusDiv.innerText = '📸 Открываю камеру...';
+            speak('Камера');
+            return;
+        }
+
+        if (repWantsGallery) {
+            if (typeof captureMedia === 'function') captureMedia('gallery');
+            statusDiv.innerText = '🖼 Открываю галерею...';
+            speak('Галерея');
+            return;
+        }
+
+        if (/(сегодня|за сегодня)/.test(cleanText)) {
+            if (typeof setReportsFilter === 'function') setReportsFilter('today');
+            statusDiv.innerText = '📅 Фильтр: сегодня.';
+            speak('Сегодня');
+            return;
+        }
+
+        if (/недел/.test(cleanText)) {
+            if (typeof setReportsFilter === 'function') setReportsFilter('week');
+            statusDiv.innerText = '📅 Фильтр: неделя.';
+            speak('Неделя');
+            return;
+        }
+
+        if (/месяц/.test(cleanText)) {
+            if (typeof setReportsFilter === 'function') setReportsFilter('month');
+            statusDiv.innerText = '📅 Фильтр: месяц.';
+            speak('Месяц');
+            return;
+        }
+
+        if (/(вс[её] фото|вс[её] снимки|покажи вс[её]|вс[её] отч[её]ты)/.test(cleanText)) {
+            if (typeof setReportsFilter === 'function') setReportsFilter('all');
+            statusDiv.innerText = '📅 Фильтр: все фото.';
+            speak('Все фото');
+            return;
+        }
+
+        if (/(покажи|открой|открыть)\s+(это\s+)?фото|фото\s+покажи/.test(cleanText)) {
+            const repPhotos = reportsData.filter(function (i) { return i.type === 'photo'; });
+            if (!repPhotos.length) {
+                statusDiv.innerText = 'Фото пока нет.';
+                speak('Нет фото');
+                return;
+            }
+            if (typeof setReportsFilter === 'function') setReportsFilter('all');
+            const repLast = repPhotos.reduce(function (a, b) {
+                return (Number(a.id) > Number(b.id)) ? a : b;
+            });
+            if (typeof openReportViewer === 'function') openReportViewer(repLast.id);
+            statusDiv.innerText = '🖼 Открыто последнее фото.';
+            speak('Открыто последнее фото');
+            return;
+        }
+
+        if (/последн/.test(cleanText) && /(фото|снимок|кадр)/.test(cleanText)) {
+            const repPhotos = reportsData.filter(function (i) { return i.type === 'photo'; });
+            if (!repPhotos.length) {
+                statusDiv.innerText = 'Фото пока нет.';
+                speak('Нет фото');
+                return;
+            }
+            const repLast = repPhotos.reduce(function (a, b) {
+                return (Number(a.id) > Number(b.id)) ? a : b;
+            });
+            if (typeof openReportViewer === 'function') openReportViewer(repLast.id);
+            statusDiv.innerText = '🖼 Открыто последнее фото.';
+            speak('Открыто последнее фото');
+            return;
+        }
+
+        if (/сколько/.test(cleanText) && /(фото|снимк)/.test(cleanText)) {
+            const repPhotos = reportsData.filter(function (i) { return i.type === 'photo'; });
+            const repToday = new Date().toLocaleDateString('ru-RU');
+            const repTodayCount = repPhotos.filter(function (i) { return i.date === repToday; }).length;
+            statusDiv.innerText = '📸 Фото: ' + repPhotos.length + ', за сегодня: ' + repTodayCount;
+            speak('Фото ' + repPhotos.length + ', за сегодня ' + repTodayCount);
+            return;
+        }
+    }
+
+        /* --- Удалить последнюю запись --- */
+        if (/^(удали|удалить)\s+последн/.test(cleanText)) {
+            if (currentMicMode === 'smeta') {
+                if (!currentEstimate.length) {
+                    statusDiv.innerText = 'Смета пуста.';
+                    speak('Смета пуста');
+                    return;
+                }
+                const removed = currentEstimate.pop();
+                localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
+                updateStats();
+                renderEstimate();
+                statusDiv.innerText = '🗑 Удалено: ' + (removed.name || 'работа');
+                speak('Удалено');
+                return;
+            }
+
+            if (currentMicMode === 'finance') {
+                let idx = -1;
+                for (let i = financeData.length - 1; i >= 0; i--) {
+                    const r = financeData[i];
+                    if (r.voided) continue;
+                    if (isWarehouseLinkedFinance(r)) continue;
+                    idx = i;
+                    break;
+                }
+                if (idx === -1) {
+                    statusDiv.innerText = 'Нет записей, которые можно удалить.';
+                    speak('Нечего удалять');
+                    return;
+                }
+                const removed = financeData[idx];
+                financeData.splice(idx, 1);
+                localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
+                renderFinance();
+                statusDiv.innerText = '🗑 Удалено: ' + (removed.category || 'запись');
+                speak('Удалено');
+                return;
+            }
+
+            if (currentMicMode === 'diary') {
+                if (!diaryData.length) {
+                    statusDiv.innerText = 'Дневник пуст.';
+                    speak('Дневник пуст');
+                    return;
+                }
+                diaryData.pop();
+                localStorage.setItem(getStorageKey('diary'), JSON.stringify(diaryData));
+                renderDiary();
+                statusDiv.innerText = '🗑 Последняя запись удалена.';
+                speak('Удалено');
+                return;
+            }
+
+            if (currentMicMode === 'warehouse') {
+                const ops = WhCore.getOps().filter(function (o) { return o.status !== 'voided'; });
+                if (!ops.length) {
+                    statusDiv.innerText = 'Операций на складе нет.';
+                    speak('Нечего отменять');
+                    return;
+                }
+                const lastOp = ops.reduce(function (a, b) {
+                    return String(a.ts) > String(b.ts) ? a : b;
+                });
+                try {
+                    WhCore.voidOp(lastOp.id);
+                    renderWarehouse();
+                    updateStats();
+                    statusDiv.innerText = '↩ Последняя операция отменена.';
+                    speak('Отменено');
+                } catch (e) {
+                    statusDiv.innerText = '⚠️ ' + e.message;
+                    speak('Нельзя отменить');
+                }
+                return;
+            }
+
+            statusDiv.innerText = 'На этом экране удалять нечего.';
+            speak('Нечего удалять');
+            return;
+        }
+
+    /* --- Делегирование парсерам --- */
+    if (currentMicMode === 'smeta')          parseSmetaVoice(lower);
+    else if (currentMicMode === 'finance')   parseFinanceVoice(lower);
+    else if (currentMicMode === 'diary')     parseDiaryVoice(lower);
     else if (currentMicMode === 'reminders') parseReminderVoice(lower);
     else if (currentMicMode === 'warehouse') parseWarehouseVoice(lower);
+
 }
 
+/* ============================================================
+   Часть 3: парсеры голоса (смета, финансы, дневник, напоминания)
+   ============================================================ */
+
 function parseSmetaVoice(lower) {
-    let isAutoSmeta = settings.autosave === true;
-    if ((lower.includes("добавь") || lower.includes("сохрани") || lower.includes("запиши")) && document.getElementById('work-name').value.trim() !== '') {
-        addToEstimate(); return;
+    const txt = String(lower || '').toLowerCase().replace(/ё/g, 'е');
+    const tokens = txt.replace(/[^а-я0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+
+    const nameEl = document.getElementById('work-name');
+    const qtyEl = document.getElementById('work-qty');
+    const priceEl = document.getElementById('work-price');
+    const unitEl = document.getElementById('work-unit');
+
+    function isNumTok(t) {
+        return /^\d+([.,]\d+)?$/.test(t) ||
+            (typeof NUMBERS_MAP !== 'undefined' && NUMBERS_MAP[t] !== undefined) ||
+            t === 'полтора' || t === 'полторы' || t === 'половина';
     }
-    let words = lower.split(/\s+/);
-    let nameWords = []; let qty = 0; let currentNum = 0; let unit = "м²"; let price = 0; let priceCurrent = 0; let afterPo = false;
-    for (let i = 0; i < words.length; i++) {
-        let w = words[i].replace(/[^а-я0-9.]/g, '');
-        if (!w) continue;
-        if (w === "по" || w === "за") { afterPo = true; continue; }
-        if (w.match(/^\d+(\.\d+)?$/)) { if (afterPo) price += parseFloat(w); else qty += parseFloat(w); continue; }
-        if (NUMBERS_MAP[w] !== undefined) {
-            let val = NUMBERS_MAP[w];
-            if (val >= 1000) { if (afterPo) { if (priceCurrent === 0) priceCurrent = 1; price += priceCurrent * val; priceCurrent = 0; } else { if (currentNum === 0) currentNum = 1; qty += currentNum * val; currentNum = 0; } }
-            else { if (afterPo) priceCurrent += val; else currentNum += val; }
-            continue;
+
+    function groupValue(g) {
+        if (g.length === 1) {
+            const t = g[0];
+            if (/^\d+([.,]\d+)?$/.test(t)) return parseFloat(t.replace(',', '.'));
+            if (t === 'полтора' || t === 'полторы') return 1.5;
+            if (t === 'половина') return 0.5;
         }
-        if (w === "половиной") { afterPo ? price += 0.5 : qty += 0.5; continue; }
-        if (w === "полтора") { afterPo ? price += 1.5 : qty += 1.5; continue; }
-        if (UNITS_MAP[w] !== undefined) { unit = UNITS_MAP[w]; continue; }
-        if (w === "на" || w === "с" || w === "и" || w === "в" || w === "от" || w === "до" || w === "добавь" || w === "добавить" || w === "запиши" || w === "сохрани") continue;
-        nameWords.push(words[i]);
+        return getNumber(g.join(' '));
     }
-    qty += currentNum; price += priceCurrent;
-    let finalName = nameWords.join(" ").trim();
-    if (finalName.length > 0) { finalName = finalName.charAt(0).toUpperCase() + finalName.slice(1); } else { finalName = "Работа"; }
 
-    document.getElementById('work-name').value = finalName;
-    if (qty > 0) document.getElementById('work-qty').value = qty;
-    if (price > 0) document.getElementById('work-price').value = price;
-
-    const unitSelect = document.getElementById('work-unit');
-    for (let i = 0; i < unitSelect.options.length; i++) { if (unitSelect.options[i].value === unit) { unitSelect.selectedIndex = i; break; } }
-
-    let savedPrices = JSON.parse(localStorage.getItem(getStorageKey('prices'))) || {};
-    if (!price && savedPrices[finalName.trim().toLowerCase()]) {
-        document.getElementById('work-price').value = savedPrices[finalName.trim().toLowerCase()];
-        statusDiv.innerText = `Цена подставлена: ${savedPrices[finalName.trim().toLowerCase()]} ₽.`;
-    } else { statusDiv.innerText = "Данные вставлены."; }
-
-    let priceVal = parseFloat(document.getElementById('work-price').value);
-    if (isAutoSmeta && finalName && qty > 0 && !isNaN(priceVal) && priceVal > 0) {
-        addToEstimate(); statusDiv.innerText = "✅ Автосохранено в Смету!"; speak("Сохранено");
+    const groups = [];
+    const numIdx = {};
+    for (let i = 0; i < tokens.length;) {
+        if (!isNumTok(tokens[i])) { i++; continue; }
+        const start = i;
+        const g = [];
+        while (i < tokens.length && isNumTok(tokens[i])) { g.push(tokens[i]); numIdx[i] = true; i++; }
+        groups.push({ start: start, end: i - 1, value: groupValue(g) });
     }
+
+    const SAVE_WORDS = ['сохрани', 'сохранить', 'добавь', 'добавить', 'запиши', 'записать', 'внеси', 'готово'];
+    const isSaveOnly = !groups.length && tokens.length > 0 && tokens.every(function (t) {
+        return SAVE_WORDS.indexOf(t) !== -1 || t === 'в' || t === 'смету' || t === 'работу';
+    });
+
+    if (isSaveOnly) {
+        const q = parseFloat(String(qtyEl.value).replace(',', '.'));
+        const p = parseFloat(String(priceEl.value).replace(',', '.'));
+        if (nameEl.value.trim() && !isNaN(q) && !isNaN(p)) {
+            const shortSave = nameEl.value.trim().split(' ').slice(0, 3).join(' ');
+            addToEstimate();
+            statusDiv.innerText = '✅ Добавлено в смету!';
+            speak(shortSave + ' ' + q + ' по ' + p);
+        } else {
+            statusDiv.innerText = '⚠️ Не хватает названия, количества или цены.';
+            speak('Не хватает данных');
+        }
+        return;
+    }
+
+    const PRICE_MARKERS = ['по', 'за', 'цена', 'цену', 'ценой', 'цене', 'цены',
+        'стоимость', 'стоимостью', 'стоимости', 'почем',
+        'расценка', 'расценке', 'расценку', 'тариф', 'тарифу',
+        'стоит', 'стоят', 'обойдется', 'выходит', 'получается'];
+
+    const PRICE_FILLER = ['рублей', 'рубль', 'рубля', 'руб',
+        'единицу', 'штуку', 'штуке', 'метр', 'метра', 'метру',
+        'квадрат', 'квадрата', 'квадрату', 'кв', 'м2', 'м²',
+        'комплект', 'комплекту'];
+
+    let priceGroup = null;
+    for (let i = 0; i < groups.length; i++) {
+        let j = groups[i].start - 1;
+        while (j >= 0 && PRICE_FILLER.indexOf(tokens[j]) !== -1) j--;
+        if (j >= 0 && PRICE_MARKERS.indexOf(tokens[j]) !== -1) { priceGroup = groups[i]; break; }
+    }
+
+    let qtyGroup = null;
+    if (priceGroup) {
+        for (let i = 0; i < groups.length; i++) {
+            if (groups[i].end < priceGroup.start) { qtyGroup = groups[i]; break; }
+        }
+        if (!qtyGroup) {
+            for (let i = 0; i < groups.length; i++) {
+                if (groups[i] !== priceGroup) { qtyGroup = groups[i]; break; }
+            }
+        }
+    } else if (groups.length >= 2) {
+        qtyGroup = groups[0];
+        priceGroup = groups[groups.length - 1];
+    } else if (groups.length === 1) {
+        qtyGroup = groups[0];
+    }
+
+    const T_M2 = ['квадрат', 'квадратов', 'квадрата', 'квадратный', 'квадратных', 'квадратную', 'кв', 'кв.', 'м2', 'м²'];
+    const T_MP = ['метр', 'метров', 'метра', 'погонный', 'погонных', 'погон', 'м.п.', 'м.п', 'мп'];
+    const T_PCS = ['штук', 'штука', 'штуки', 'штуку', 'шт', 'шт.'];
+    const T_SET = ['комплект', 'комплекта', 'комплектов', 'компл', 'компл.'];
+    const hasTok = function (arr) {
+        return tokens.some(function (t) { return arr.indexOf(t) !== -1; });
+    };
+
+    let unit = null;
+    if (hasTok(T_M2)) unit = 'м²';
+    else if (hasTok(T_MP)) unit = 'м.п.';
+    else if (hasTok(T_PCS)) unit = 'шт.';
+    else if (hasTok(T_SET)) unit = 'компл.';
+
+    const STOP = ['добавь', 'добавить', 'внеси', 'запиши', 'записать', 'сохрани', 'сохранить',
+        'работу', 'работа', 'работы', 'работ', 'в', 'во', 'на', 'смету', 'смета', 'сметы',
+        'по', 'за', 'цена', 'цену', 'ценой', 'цене', 'цены',
+        'стоимость', 'стоимостью', 'стоимости', 'почем',
+        'расценка', 'расценке', 'расценку', 'тариф', 'тарифу',
+        'стоит', 'стоят', 'обойдется', 'выходит', 'получается', 'единицу',
+        'рублей', 'рубль', 'рубля', 'руб',
+        'штук', 'штука', 'штуки', 'штуку',
+        'квадрат', 'квадратов', 'квадрата', 'квадратный', 'квадратных', 'квадратную', 'кв',
+        'метр', 'метров', 'метра', 'погонный', 'погонных', 'погонных', 'погонный',
+        'комплект', 'комплектов', 'м2', 'м3', 'м²', 'итого'];
+
+    const nameWords = [];
+    tokens.forEach(function (t, idx) {
+        if (numIdx[idx]) return;
+        if (STOP.indexOf(t) !== -1) return;
+        nameWords.push(t);
+    });
+
+    let finalName = nameWords.join(' ').trim();
+    if (!finalName) {
+        statusDiv.innerText = '⚠️ Не понял название работы.';
+        speak('Не понял название');
+        return;
+    }
+    finalName = finalName.charAt(0).toUpperCase() + finalName.slice(1);
+
+    let qty = qtyGroup ? qtyGroup.value : 0;
+    let price = priceGroup ? priceGroup.value : 0;
+
+    const savedPrices = JSON.parse(localStorage.getItem(getStorageKey('prices'))) || {};
+    const savedPrice = Number(savedPrices[finalName.trim().toLowerCase()]) || 0;
+
+    if (!price && savedPrice) price = savedPrice;
+
+    nameEl.value = finalName;
+    if (unit && unitEl) unitEl.value = unit;
+
+    function finishSmeta(q, p) {
+        window.__voiceAsk = null;
+
+        if (q > 0) qtyEl.value = q;
+        if (p > 0) priceEl.value = p;
+
+        if (settings.autosave === true) {
+            const shortSave = finalName.split(' ').slice(0, 3).join(' ');
+            addToEstimate();
+            statusDiv.innerText = '✅ Автосохранено в Смету!';
+            speak(shortSave + ' ' + q + ' по ' + p);
+        } else {
+            statusDiv.innerText = '📝 В поля. Скажите «Сохрани».';
+            speak('Данные вставлены');
+        }
+    }
+
+    function readAnswerNumber(text) {
+        const t = String(text || '').replace(/[^а-я0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!t) return 0;
+        if (/^\d+([.,]\d+)?$/.test(t)) return parseFloat(t.replace(',', '.'));
+        const v = getNumber(t);
+        return v > 0 ? v : 0;
+    }
+
+    function askPrice(q) {
+        const usePrice = price > 0 ? price : (savedPrice > 0 ? savedPrice : 0);
+
+        if (usePrice > 0) {
+            finishSmeta(q, usePrice);
+            return;
+        }
+
+        window.__voiceAsk = {
+            resolver: function (text) {
+                const p = readAnswerNumber(text);
+                if (!(p > 0)) {
+                    statusDiv.innerText = '📝 Назовите цену числом.';
+                    speak('Какая цена?');
+                    return false;
+                }
+                finishSmeta(q, p);
+                return false;
+            }
+        };
+
+        statusDiv.innerText = '📝 Осталось назвать цену за единицу.';
+        speak('Какая цена?');
+    }
+
+    if (qty <= 0) {
+        window.__voiceAsk = {
+            resolver: function (text) {
+                const q = readAnswerNumber(text);
+                if (!(q > 0)) {
+                    statusDiv.innerText = '📝 Назовите количество числом.';
+                    speak('Сколько?');
+                    return false;
+                }
+                askPrice(q);
+                return false;
+            }
+        };
+
+        statusDiv.innerText = '📝 Название вставил. Скажите количество.';
+        speak('Сколько?');
+        return;
+    }
+
+    askPrice(qty);
+}
+
+function isWarehouseLinkedFinance(record) {
+    if (!record) return false;
+    if (record.source === 'warehouse' || record.opId) return true;
+
+    const cat = String(record.category || '').toLowerCase();
+    return cat.startsWith('склад:') ||
+           cat.startsWith('продажа:') ||
+           cat.startsWith('возврат:');
 }
 
 function parseFinanceVoice(lower) {
-    if (lower.includes('удали') || lower.includes('удалить')) {
-        let words = lower.replace(/[^а-яё0-9\s]/g, ' ').split(' ');
-        let nameWords = []; let amount = 0;
-        let skip = ['удали', 'удалить', 'расход', 'приход', 'доход', 'потрат', 'на', 'за', 'в'];
-        for (let w of words) {
-            let cleanW = w.replace(/[^а-яё0-9]/g, ''); if (!cleanW) continue;
-            if (skip.includes(cleanW)) continue;
-            if (cleanW.match(/^\d+$/)) { amount += parseFloat(cleanW); continue; }
-            if (NUMBERS_MAP[cleanW] !== undefined) { amount += NUMBERS_MAP[cleanW]; continue; }
-            nameWords.push(cleanW);
-        }
-        let searchName = nameWords.join(' ').trim().toLowerCase();
-        const itemIndex = financeData.findIndex(i => (i.category.toLowerCase().includes(searchName) && (amount === 0 || i.amount === amount)));
-        if (itemIndex === -1) { statusDiv.innerText = "⚠️ Запись не найдена."; speak("Не найдено"); return; }
-        awaitingConfirm = true; pendingDeleteAction = 'finance_item'; pendingItemId = financeData[itemIndex].id;
-        statusDiv.innerText = `⚠️ Удалить? Скажите Да или Нет.`; speak("Вы уверены?"); return;
+    const txt = String(lower || '').toLowerCase().replace(/ё/g, 'е');
+    const tokens = txt.replace(/[^а-я0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+
+    const catEl = document.getElementById('fin-category');
+    const amtEl = document.getElementById('fin-amount');
+    const typeEl = document.getElementById('fin-type');
+
+    const finRaw = String(lower || '').toLowerCase().replace(/ё/g, 'е');
+
+    function finSubName(text) {
+        let s = String(text).toLowerCase().replace(/ё/g, 'е');
+        s = s.replace(/^.*?подкатегори[юяи]?\s*/, '');
+        s = s.replace(/\s+в\s+(работах|работы|работу|материалах|материалы)\s*$/, '');
+        return s.trim();
     }
 
-    if (lower.includes('сохрани') || lower.includes('добавь') || lower.includes('запиши')) {
-        const typeEl = document.getElementById('fin-type');
-        const categoryEl = document.getElementById('fin-category');
-        const amountEl = document.getElementById('fin-amount');
-        if (!categoryEl.value.trim() || !parseFloat(amountEl.value)) { speak("Поля пустые"); return; }
-        financeData.push({ id: Date.now(), type: typeEl.value, category: categoryEl.value, amount: parseFloat(amountEl.value), date: new Date().toLocaleDateString('ru-RU') });
-        localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
-        categoryEl.value = ''; amountEl.value = '';
-        renderFinance();
-        statusDiv.innerText = "✅ Сохранено!"; speak("Сохранено"); return;
+    function finSubBucket(text, fallback) {
+        const s = String(text).toLowerCase();
+        if (/материал/.test(s)) return 'materials';
+        if (/работ|смет/.test(s)) return 'work';
+        return fallback;
+    }
+
+    function finAddSub(name, bucket) {
+        const clean = String(name || '').trim();
+        if (!clean) {
+            statusDiv.innerText = 'Название подкатегории?';
+            speak('Название подкатегории?');
+            return;
+        }
+
+        const nice = clean.charAt(0).toUpperCase() + clean.slice(1);
+        const data = loadFinanceSubcats();
+
+        if (data[bucket].some(function (c) { return c.toLowerCase() === nice.toLowerCase(); })) {
+            statusDiv.innerText = 'Такая подкатегория уже есть';
+            speak('Уже есть');
+            return;
+        }
+
+        data[bucket].push(nice);
+        saveFinanceSubcats(data);
+
+        if (bucketEl) bucketEl.value = bucket;
+        renderFinanceSubcats();
+
+        const cEl = document.getElementById('fin-category');
+        if (cEl) cEl.value = nice;
+
+        statusDiv.innerText = '✅ Подкатегория добавлена: ' + nice;
+        speak('Добавлено');
+    }
+
+    if (/(комментари|коммент)/.test(finRaw) &&
+        /(напиши|добавь|вставь|запиши|укажи|поставь)/.test(finRaw)) {
+        const mm = finRaw.match(/(?:комментари[йя]?|коммент)\s*(.*)$/);
+        let text = mm ? mm[1].replace(/^(это|что|такой|такое)\s+/, '').trim() : '';
+        const el = document.getElementById('fin-comment');
+        if (el) el.value = text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+        statusDiv.innerText = text ? '📝 Комментарий добавлен' : 'Что написать в комментарии?';
+        speak(text ? 'Комментарий добавлен' : 'Что написать в комментарии');
+        return;
+    }
+
+    if (/переименуй/.test(finRaw) && /подкатегор/.test(finRaw)) {
+        const m = finRaw.match(/переименуй\s+подкатегори[юя]?\s+(.+?)\s+в\s+(.+)$/);
+        if (m) {
+            const oldName = m[1].trim();
+            const newName = m[2].trim();
+            const curBucket = (bucketEl && bucketEl.value === 'materials') ? 'materials' : 'work';
+            const data = loadFinanceSubcats();
+            const idx = data[curBucket].findIndex(function (c) {
+                return c.toLowerCase() === oldName.toLowerCase();
+            });
+
+            if (idx !== -1) {
+                const nice = newName.charAt(0).toUpperCase() + newName.slice(1);
+                data[curBucket][idx] = nice;
+                saveFinanceSubcats(data);
+
+                financeData.forEach(function (r) {
+                    if ((r.bucket || 'work') === curBucket &&
+                        String(r.category || '').toLowerCase() === oldName.toLowerCase()) {
+                        r.category = nice;
+                    }
+                });
+                localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
+
+                renderFinance();
+                renderFinanceSubcats();
+                statusDiv.innerText = '✏️ Переименовано: ' + nice;
+                speak('Переименовано');
+                return;
+            }
+        }
+    }
+
+    if (/подкатегор/.test(finRaw) && /(удали|убери|удалить)/.test(finRaw)) {
+        const name = finSubName(finRaw);
+        const curBucket = (bucketEl && bucketEl.value === 'materials') ? 'materials' : 'work';
+        const data = loadFinanceSubcats();
+        const idx = data[curBucket].findIndex(function (c) {
+            return c.toLowerCase() === name.toLowerCase();
+        });
+
+        if (idx === -1) {
+            statusDiv.innerText = 'Подкатегория не найдена';
+            speak('Не найдено');
+            return;
+        }
+
+        data[curBucket].splice(idx, 1);
+        saveFinanceSubcats(data);
+        renderFinanceSubcats();
+        statusDiv.innerText = '🗑 Подкатегория удалена из списка';
+        speak('Удалено');
+        return;
+    }
+
+    if (/подкатегор/.test(finRaw) && /(добавь|создай|сделай|новая|новую)/.test(finRaw)) {
+        const name = finSubName(finRaw);
+        const curBucket = (bucketEl && bucketEl.value === 'materials') ? 'materials' : 'work';
+        const bucket = finSubBucket(finRaw, curBucket);
+
+        if (!name) {
+            window.__voiceAsk = {
+                resolver: function (text) {
+                    finAddSub(finSubName(text) || String(text).trim(), bucket);
+                    return false;
+                }
+            };
+            statusDiv.innerText = 'Название подкатегории?';
+            speak('Название подкатегории?');
+            return;
+        }
+
+        finAddSub(name, bucket);
+        return;
+    }
+
+    if (/(раздел|куда отнести|отнеси)/.test(finRaw) && /(работ|материал)/.test(finRaw)) {
+        const b = /материал/.test(finRaw) ? 'materials' : 'work';
+        if (bucketEl) bucketEl.value = b;
+        renderFinanceSubcats();
+        statusDiv.innerText = b === 'materials' ? 'Раздел: Материалы' : 'Раздел: Работы';
+        speak(b === 'materials' ? 'Материалы' : 'Работы');
+        return;
+    }
+
+    function isNumTok(t) {
+        return /^\d+([.,]\d+)?$/.test(t) ||
+            (typeof NUMBERS_MAP !== 'undefined' && NUMBERS_MAP[t] !== undefined) ||
+            t === 'полтора' || t === 'полторы' || t === 'половина';
+    }
+
+    function groupValue(g) {
+        if (g.length === 1) {
+            const t = g[0];
+            if (/^\d+([.,]\d+)?$/.test(t)) return parseFloat(t.replace(',', '.'));
+            if (t === 'полтора' || t === 'полторы') return 1.5;
+            if (t === 'половина') return 0.5;
+        }
+        return getNumber(g.join(' '));
+    }
+
+    const groups = [];
+    const numIdx = {};
+    for (let i = 0; i < tokens.length;) {
+        if (!isNumTok(tokens[i])) { i++; continue; }
+        const start = i;
+        const g = [];
+        while (i < tokens.length && isNumTok(tokens[i])) { g.push(tokens[i]); numIdx[i] = true; i++; }
+        groups.push({ start: start, end: i - 1, value: groupValue(g) });
+    }
+
+    const hasNumber = groups.length > 0;
+    const SAVE_WORDS = ['сохрани', 'сохранить', 'запиши', 'записать', 'готово', 'добавь'];
+    const isSaveOnly = tokens.length <= 2 && !hasNumber &&
+        tokens.some(function (t) { return SAVE_WORDS.indexOf(t) !== -1; });
+
+    if (isSaveOnly) {
+        const a = parseFloat(String(amtEl.value).replace(',', '.'));
+        if (catEl.value.trim() && !isNaN(a) && a > 0) {
+            addFinanceManual();
+            statusDiv.innerText = '✅ Сохранено!';
+            speak('Сохранено');
+        } else {
+            statusDiv.innerText = '⚠️ Сначала назовите сумму и на что.';
+            speak('Не хватает данных');
+        }
+        return;
+    }
+
+    if (/(очист|сброс|сотри|стереть)/.test(txt)) {
+        catEl.value = '';
+        amtEl.value = '';
+        statusDiv.innerText = '🧹 Поля очищены.';
+        speak('Очищено');
+        return;
+    }
+
+    if (tokens.indexOf('удали') !== -1 || tokens.indexOf('удалить') !== -1) {
+        const skip = ['удали', 'удалить', 'запись', 'записи', 'операцию', 'операция',
+            'эту', 'это', 'последнюю', 'последний', 'последняя',
+            'финансы', 'финанс', 'мне', 'пожалуйста',
+            'на', 'за', 'по', 'в', 'из', 'с', 'со', 'и',
+            'приход', 'расход', 'доход'];
+
+        const nameWords = [];
+        tokens.forEach(function (t, idx) {
+            if (numIdx[idx]) return;
+            if (skip.indexOf(t) !== -1) return;
+            nameWords.push(t);
+        });
+
+        const searchName = nameWords.join(' ').trim();
+        const amount = groups.length ? groups[0].value : 0;
+        const wantLast = tokens.indexOf('последнюю') !== -1 ||
+            tokens.indexOf('последний') !== -1 ||
+            tokens.indexOf('последняя') !== -1;
+
+        let matches = financeData.filter(function (i) {
+            if (i.voided) return false;
+            const cat = String(i.category || '').toLowerCase();
+            const nameOk = !searchName || cat.indexOf(searchName) !== -1;
+            const amountOk = amount <= 0 || Number(i.amount) === amount;
+            return nameOk && amountOk;
+        });
+
+        if (wantLast && matches.length > 1) {
+            matches = [matches[matches.length - 1]];
+        }
+
+        if (matches.length === 0) {
+            statusDiv.innerText = '⚠️ Запись не найдена.';
+            speak('Не найдено');
+            return;
+        }
+
+        if (matches.length > 1) {
+            statusDiv.innerText = '⚠️ Найдено несколько записей. Уточните сумму.';
+            speak('Найдено несколько записей');
+            return;
+        }
+
+        const target = matches[0];
+
+        if (isWarehouseLinkedFinance(target)) {
+            statusDiv.innerText = '⚠️ Эта запись связана со складом. Отмените операцию в истории материала (🕘).';
+            speak('Это складская операция');
+            return;
+        }
+
+        awaitingConfirm = true;
+        pendingDeleteAction = 'finance_item';
+        pendingItemId = target.id;
+
+        statusDiv.innerText = '⚠️ Удалить «' + (target.category || 'запись') + '» на ' +
+            Number(target.amount || 0).toLocaleString('ru-RU') + ' ' +
+            currencySymbol() + '? Да или Нет.';
+
+        speak('Удалить запись?');
+        return;
     }
 
     let type = 'income';
-    if (lower.includes('потрат') || lower.includes('расход') || lower.includes('куп') || lower.includes('отда')) { type = 'expense'; }
-    let words = lower.split(/\s+/); let nameWords = []; let amount = 0;
-    for (let i = 0; i < words.length; i++) {
-        let w = words[i].replace(/[^а-я0-9.]/g, ''); if (!w) continue;
-        if (w.match(/^\d+$/)) { amount += parseFloat(w); continue; }
-        if (NUMBERS_MAP[w] !== undefined) { amount += NUMBERS_MAP[w]; continue; }
-        if (w.match(/^(заказчик|выплатил|заплатил|потратил|отдал|получил|купил|рублей|с|и|в|на)$/)) { continue; }
-        nameWords.push(words[i]);
+    if (/(заказчик|клиент).{0,25}(оплатил|заплатил|перевел)/.test(txt)) {
+        type = 'income';
+    } else if (/(расход|потрат|истрат|купил|закуп|оплатил|отдал|выплат|перевел)/.test(txt)) {
+        type = 'expense';
     }
-    let finalName = nameWords.join(" ").trim() || (type === 'income' ? 'Поступление' : 'Расход');
 
-    document.getElementById('fin-type').value = type;
-    document.getElementById('fin-category').value = finalName.charAt(0).toUpperCase() + finalName.slice(1);
-    document.getElementById('fin-amount').value = amount > 0 ? amount : '';
+    let bucket = null;
+    if (/материал/.test(txt)) bucket = 'materials';
+    else if (/(работ|смет|зарплат)/.test(txt)) bucket = 'work';
 
-    if (settings.autosave && finalName && amount > 0) {
-        financeData.push({ id: Date.now(), type: type, category: finalName.charAt(0).toUpperCase() + finalName.slice(1), amount: amount, date: new Date().toLocaleDateString('ru-RU') });
-        localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
-        document.getElementById('fin-category').value = '';
-        document.getElementById('fin-amount').value = '';
-        renderFinance();
-        statusDiv.innerText = "✅ Автосохранено в Финансы!";
-        speak("Сохранено");
-    } else {
-        statusDiv.innerText = "📝 В поля. Скажите 'Сохрани'.";
-        speak('Данные вставлены');
+    const STOP = ['на', 'за', 'по', 'в', 'во', 'из', 'с', 'со', 'и', 'мне', 'пожалуйста',
+        'рублей', 'рубль', 'рубля', 'руб', 'деньги', 'операция', 'операции',
+        'запись', 'эту', 'это', 'куда', 'отнести', 'тип',
+        'приход', 'расход', 'доход', 'потратил', 'потратила', 'истратил', 'истратила',
+        'купил', 'купила', 'закупил', 'оплатил', 'оплатила', 'отдал', 'отдала',
+        'выплатил', 'получил', 'получила', 'поступило', 'заработал', 'заработала',
+        'перевел', 'перевела', 'добавь', 'добавить', 'внеси', 'запиши', 'сохрани'];
+
+    const catWords = [];
+    tokens.forEach(function (t, idx) {
+        if (numIdx[idx]) return;
+        if (STOP.indexOf(t) !== -1) return;
+        catWords.push(t);
+    });
+
+    const amount = groups.length
+        ? Math.max.apply(null, groups.map(function (g) { return g.value; }))
+        : 0;
+
+    if (amount <= 0) {
+        statusDiv.innerText = "⚠️ Не понял сумму. Скажите, например: «Расход 3000 бензин».";
+        speak('Не понял сумму');
+        return;
     }
+
+    let finalName = catWords.join(' ').trim();
+    let finalComment = '';
+
+    const subcats = loadFinanceSubcats();
+
+    function longestMatch(list, name) {
+        let best = null;
+        (list || []).forEach(function (c) {
+            const lc = String(c).toLowerCase();
+            const ln = String(name).toLowerCase();
+            if (lc && (ln === lc || ln.indexOf(lc + ' ') === 0)) {
+                if (!best || lc.length > best.toLowerCase().length) best = c;
+            }
+        });
+        return best;
+    }
+
+    function restAfter(name, sub) {
+        return String(name).split(' ').slice(String(sub).split(' ').length).join(' ').trim();
+    }
+
+    function finishFinance(finalBucket) {
+        window.__voiceAsk = null;
+
+        typeEl.value = type;
+        catEl.value = finalName;
+        amtEl.value = amount;
+
+        const commentEl = document.getElementById('fin-comment');
+        if (commentEl) commentEl.value = finalComment;
+
+        if (finalBucket && bucketEl) bucketEl.value = finalBucket;
+        if (typeof renderFinanceSubcats === 'function') renderFinanceSubcats();
+
+        if (settings.autosave && amount > 0) {
+            addFinanceManual();
+            statusDiv.innerText = '✅ Автосохранено в Финансы!';
+            speak('Сохранено');
+        } else {
+            statusDiv.innerText = '📝 В поля. Скажите «Сохрани».';
+            speak('Данные вставлены');
+        }
+    }
+
+    function askBucket(prefix) {
+        window.__voiceAsk = {
+            resolver: function (text) {
+                if (/работ|смет/.test(text)) { finishFinance('work'); return false; }
+                if (/материал|закуп/.test(text)) { finishFinance('materials'); return false; }
+                statusDiv.innerText = 'Работы или материалы?';
+                speak('Работы или материалы?');
+                return false;
+            }
+        };
+        statusDiv.innerText = 'В работы или материалы?';
+        speak((prefix ? prefix + '. ' : '') + 'Работы или материалы?');
+    }
+
+    const workMatch = longestMatch(subcats.work, finalName);
+    const matMatch = longestMatch(subcats.materials, finalName);
+
+    if (workMatch && matMatch) {
+        const chosen = workMatch.length >= matMatch.length ? workMatch : matMatch;
+        finalComment = restAfter(finalName, chosen);
+        finalName = chosen;
+        askBucket(finalName);
+        return;
+    }
+
+    if (workMatch || matMatch) {
+        const chosen = workMatch || matMatch;
+        finalComment = restAfter(finalName, chosen);
+        finalName = chosen;
+        bucket = workMatch ? 'work' : 'materials';
+        finishFinance(bucket);
+        return;
+    }
+
+    finalName = finalName
+        ? finalName.charAt(0).toUpperCase() + finalName.slice(1)
+        : (type === 'income' ? 'Поступление' : 'Расход');
+
+    if (!bucket) {
+        askBucket('');
+        return;
+    }
+
+    finishFinance(bucket);
 }
 
 function parseDiaryVoice(lower) {
     const inputEl = document.getElementById('diary-input');
-    let isAuto = settings.autosave === true;
-    if ((lower.includes('сохрани') || lower.includes('добавь') || lower.includes('запиши') || isAuto) && inputEl.value.trim() !== '') {
+    if (!inputEl) return;
+
+    const raw = String(lower || '').trim();
+    if (!raw) return;
+
+    const tokens = raw.replace(/[^а-я0-9\s]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+    const SAVE_WORDS = ['сохрани', 'сохранить', 'запиши', 'записать', 'готово', 'добавь', 'внеси'];
+    const isSaveOnly = tokens.length > 0 && tokens.every(function (t) {
+        return SAVE_WORDS.indexOf(t) !== -1 || t === 'в' || t === 'дневник' || t === 'дневнике' ||
+            t === 'запись' || t === 'это';
+    });
+
+    function saveEntry(text) {
+        const val = String(text || '').trim();
+        if (!val) {
+            statusDiv.innerText = '⚠️ Сначала продиктуйте текст записи.';
+            speak('Пусто');
+            return;
+        }
         const now = new Date();
-        diaryData.push({ id: Date.now(), text: inputEl.value.trim(), date: now.toLocaleDateString('ru-RU'), time: now.toLocaleTimeString('ru-RU', {hour: '2-digit', minute:'2-digit'}) });
+        diaryData.push({
+            id: Date.now(),
+            text: val,
+            date: now.toLocaleDateString('ru-RU'),
+            time: now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+        });
         localStorage.setItem(getStorageKey('diary'), JSON.stringify(diaryData));
         inputEl.value = '';
         renderDiary();
-        statusDiv.innerText = "✅ Запись сохранена!"; speak("Сохранено"); return;
+        statusDiv.innerText = '✅ Запись сохранена!';
+        speak('Сохранено');
     }
-    let cleanText = lower.replace(/сохрани|добавь|запиши/g, '').trim();
-    if (cleanText.length > 0) {
-        if (inputEl.value.trim() !== '') { inputEl.value += ' ' + cleanText; } else { inputEl.value = cleanText.charAt(0).toUpperCase() + cleanText.slice(1); }
-        statusDiv.innerText = "📝 Текст добавлен в поле. Скажите 'Сохрани', чтобы записать.";
+
+    function formatDiaryText(s) {
+        let t = ' ' + String(s) + ' ';
+        t = t.replace(/\s+точка\s+/gi, '. ')
+            .replace(/\s+запятая\s+/gi, ', ')
+            .replace(/\s+двоеточие\s+/gi, ': ')
+            .replace(/\s+вопросительный знак\s+/gi, '? ')
+            .replace(/\s+восклицательный знак\s+/gi, '! ')
+            .replace(/\s+тире\s+/gi, ' — ')
+            .replace(/\s+(новая строка|с новой строки|новый абзац|абзац)\s+/gi, '\n');
+        t = t.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
+        t = t.replace(/(^|[.!?]\s+|\n)([а-яё])/g, function (m, p, c) {
+            return p + c.toUpperCase();
+        });
+        return t;
     }
+
+    if (isSaveOnly) {
+        saveEntry(inputEl.value);
+        return;
+    }
+
+    let text = raw
+        .replace(/^(запиши|записать|добавь|добавить|внеси|сохрани)\s+(в\s+)?(дневник[ае]?|запись)?\s*/i, '')
+        .replace(/\bв дневник[е]?\b/gi, ' ')
+        .trim();
+
+    text = formatDiaryText(text);
+
+    if (!text) {
+        statusDiv.innerText = '⚠️ Не понял текст записи.';
+        speak('Не понял');
+        return;
+    }
+
+    if (settings.autosave === true) {
+        saveEntry(text);
+        return;
+    }
+
+    const prev = inputEl.value.trim();
+    if (!prev) {
+        inputEl.value = text;
+    } else {
+        const sep = /[.!?…]$/.test(prev) ? ' ' : '. ';
+        inputEl.value = prev + sep + text;
+    }
+    statusDiv.innerText = '📝 Добавил в поле. Скажите «Сохрани», чтобы записать.';
 }
 
 function parseReminderVoice(lower) {
-    let now = new Date(); let targetDate = new Date(now.getTime()); let foundTime = false; let hour = -1; let minute = -1;
-    let relMatch = lower.match(/через\s+([а-яё0-9]+)\s*(минут|минуту|минуты|час|часа|часов)?/);
+    const now = new Date();
+    const targetDate = new Date(now.getTime());
+    let foundTime = false;
+    let hour = -1, minute = -1;
+
+    const relMatch = lower.match(/через\s+([а-яё0-9]+)\s*(минут|минуту|минуты|час|часа|часов)?/);
     if (relMatch) {
-        let valStr = relMatch[1]; let val = parseInt(valStr) || NUMBERS_MAP[valStr] || 0; let unit = relMatch[2] || "минут";
-        if (unit.startsWith("минут")) targetDate.setMinutes(now.getMinutes() + val);
-        else if (unit.startsWith("час")) targetDate.setHours(now.getHours() + val);
+        const valStr = relMatch[1];
+        const val = parseInt(valStr) || NUMBERS_MAP[valStr] || 0;
+        const unit = relMatch[2] || 'минут';
+        if (unit.startsWith('минут'))     targetDate.setMinutes(now.getMinutes() + val);
+        else if (unit.startsWith('час'))  targetDate.setHours(now.getHours() + val);
         foundTime = true;
     }
+
     if (!foundTime) {
         let timeMatch = lower.match(/в\s+(\d{1,2})[\s:]?(\d{2})/);
-        if (timeMatch) { hour = parseInt(timeMatch[1]); minute = parseInt(timeMatch[2]); foundTime = true; }
-        else { timeMatch = lower.match(/в\s+(\d{1,2})/); if (timeMatch) { hour = parseInt(timeMatch[1]); minute = 0; foundTime = true; } }
+        if (timeMatch) {
+            hour = parseInt(timeMatch[1]);
+            minute = parseInt(timeMatch[2]);
+            foundTime = true;
+        } else {
+            timeMatch = lower.match(/в\s+(\d{1,2})/);
+            if (timeMatch) { hour = parseInt(timeMatch[1]); minute = 0; foundTime = true; }
+        }
     }
+
     if (!foundTime) {
-        let words = lower.split(/\s+/);
+        const words = lower.split(/\s+/);
         for (let i = 0; i < words.length; i++) {
-            let w = words[i].replace(/[^а-яё]/g, '');
-            if (w === "в" && i + 1 < words.length) {
-                let h = NUMBERS_MAP[words[i+1].replace(/[^а-яё]/g, '')];
+            const w = words[i].replace(/[^а-яё]/g, '');
+            if (w === 'в' && i + 1 < words.length) {
+                const h = NUMBERS_MAP[words[i + 1].replace(/[^а-яё]/g, '')];
                 if (h !== undefined && h <= 23) {
                     hour = h;
-                    if (i + 2 < words.length) { let m = NUMBERS_MAP[words[i+2].replace(/[^а-яё]/g, '')]; if (m !== undefined && m < 60) minute = m; }
-                    foundTime = true; break;
+                    if (i + 2 < words.length) {
+                        const m = NUMBERS_MAP[words[i + 2].replace(/[^а-яё]/g, '')];
+                        if (m !== undefined && m < 60) minute = m;
+                    }
+                    foundTime = true;
+                    break;
                 }
             }
         }
     }
-    if (lower.includes("завтра")) targetDate.setDate(targetDate.getDate() + 1);
-    if (lower.includes("послезавтра")) targetDate.setDate(targetDate.getDate() + 2);
+
+    if (lower.includes('завтра'))      targetDate.setDate(targetDate.getDate() + 1);
+    if (lower.includes('послезавтра')) targetDate.setDate(targetDate.getDate() + 2);
+
     if (foundTime && hour !== -1) {
         if (minute === -1) minute = 0;
-        if ((lower.includes("дня") || lower.includes("вечера")) && hour > 0 && hour < 12) hour += 12;
+        if ((lower.includes('дня') || lower.includes('вечера')) && hour > 0 && hour < 12) hour += 12;
         targetDate.setHours(hour, minute, 0, 0);
     }
-    if (targetDate.getTime() < now.getTime() && !lower.includes("завтра") && !lower.includes("послезавтра")) targetDate.setDate(targetDate.getDate() + 1);
-    if (!foundTime) { statusDiv.innerText = "Не понял время. Скажите: 'Через 5 минут' или 'В 15:30'"; return; }
-        let eventText = lower.replace(/напоминание|напомни|послезавтра|завтра|сегодня/g, '').trim();
-    if (!eventText) eventText = "Напоминание";
+    if (targetDate.getTime() < now.getTime() &&
+        !lower.includes('завтра') && !lower.includes('послезавтра')) {
+        targetDate.setDate(targetDate.getDate() + 1);
+    }
+    if (!foundTime) {
+        statusDiv.innerText = "Не понял время. Скажите: 'Через 5 минут' или 'В 15:30'";
+        return;
+    }
+
+    let eventText = lower.replace(/напоминание|напомни|послезавтра|завтра|сегодня/g, '').trim() || 'Напоминание';
+    const timestamp = targetDate.getTime();
+
     if (window.AndroidApp && window.AndroidApp.setAlarm) {
-        let timestamp = targetDate.getTime();
         window.AndroidApp.setAlarm(timestamp, eventText);
         remindersData.push({ id: Date.now(), text: eventText, time: timestamp, dateStr: targetDate.toLocaleString('ru-RU') });
-        localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData)); renderReminders();
-        statusDiv.innerText = `⏰ Установлено: ${eventText}`; speak("Установлено");
-    } else { statusDiv.innerText = "Ошибка: Нет доступа к будильнику"; }
+        localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData));
+        renderReminders();
+        statusDiv.innerText = `⏰ Установлено: ${eventText}`;
+        speak('Установлено');
+    } else {
+        statusDiv.innerText = 'Ошибка: Нет доступа к будильнику';
+    }
 }
 
-// ==========================================
-// СКЛАД (НОВАЯ ЛОГИКА)
-// ==========================================
-// ==========================================
-// КАТЕГОРИИ СКЛАДА (системная + редактируемые)
-// ==========================================
-// Системная категория — удалять нельзя, в неё падают материалы без категории
+/* ============================================================
+   Часть 4: склад — категории и менеджер
+   ============================================================ */
+
 const SYSTEM_CATEGORY = 'Без категории';
-// Приводит название к сравнимой форме: нижний регистр, "ё" -> "е",
-// без дефисов и тире, срезанные падежные окончания
+const DEFAULT_CATEGORIES = ['Расходники', 'Инструмент', 'Материалы', 'Электрика', 'Сантехника'];
+
 function normalizeCategoryName(str) {
     let s = String(str).toLowerCase().replace(/ё/g, 'е');
     s = s.replace(/[^а-я0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-    s = s.replace(/[-\u2013\u2014]/g, ''); // дефисы и тире убираем вместе с пробелами вокруг
-    // Срезаем типовые падежные окончания последнего слова
+    s = s.replace(/[-\u2013\u2014]/g, '');
     const endings = ['ами','ями','ов','ев','ах','ях','ой','ей','ый','ий','ая','яя','ые','ие','у','ю','а','я','ы','и','е','ь'];
     const parts = s.split(' ');
     const last = parts.pop();
@@ -655,29 +3089,40 @@ function normalizeCategoryName(str) {
     return parts.join(' ');
 }
 
-// Ищет категорию во фрагменте фразы по живому списку.
-// Источники: категории пользователя + системная + категории из товаров склада.
-// Возвращает точное название категории из хранилища или null.
+function loadUserCategories() {
+    if (!localStorage.getItem(getStorageKey('wh_categories_seeded'))) {
+        localStorage.setItem(getStorageKey('wh_categories'), JSON.stringify(DEFAULT_CATEGORIES));
+        localStorage.setItem(getStorageKey('wh_categories_seeded'), '1');
+        return DEFAULT_CATEGORIES.slice();
+    }
+    try {
+        const arr = JSON.parse(localStorage.getItem(getStorageKey('wh_categories'))) || [];
+        return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+}
+
+function saveUserCategories(cats) {
+    localStorage.setItem(getStorageKey('wh_categories'), JSON.stringify(cats));
+}
+
 function findVoiceCategory(fragment) {
     if (!fragment) return null;
     const fragNorm = normalizeCategoryName(fragment);
     if (!fragNorm) return null;
 
-    // Живой список: пользовательские + системная + найденные у товаров
     let candidates = loadUserCategories().slice();
-    if (candidates.indexOf(SYSTEM_CATEGORY) === -1) candidates.push(SYSTEM_CATEGORY);
+    if (!candidates.includes(SYSTEM_CATEGORY)) candidates.push(SYSTEM_CATEGORY);
     try {
         const data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
         if (Array.isArray(data)) {
             data.forEach(item => {
                 const c = (item.category || '').trim();
-                if (c && candidates.indexOf(c) === -1) candidates.push(c);
+                if (c && !candidates.includes(c)) candidates.push(c);
             });
         }
     } catch (e) {}
 
-    let bestMatch = null;
-    let bestLen = 0;
+    let bestMatch = null, bestLen = 0;
     for (const cat of candidates) {
         const catNorm = normalizeCategoryName(cat);
         if (!catNorm) continue;
@@ -689,43 +3134,18 @@ function findVoiceCategory(fragment) {
     return bestMatch;
 }
 
-
-// Первичный набор категорий (заполняется один раз, дальше редактируется свободно)
-const DEFAULT_CATEGORIES = ['Расходники', 'Инструмент', 'Материалы', 'Электрика', 'Сантехника'];
-
-// Категории прораба: редактируемый список
-function loadUserCategories() {
-    if (!localStorage.getItem(getStorageKey('wh_categories_seeded'))) {
-        localStorage.setItem(getStorageKey('wh_categories'), JSON.stringify(DEFAULT_CATEGORIES));
-        localStorage.setItem(getStorageKey('wh_categories_seeded'), '1');
-        return DEFAULT_CATEGORIES.slice();
-    }
-    try {
-        const arr = JSON.parse(localStorage.getItem(getStorageKey('wh_categories'))) || [];
-        return Array.isArray(arr) ? arr : [];
-    } catch (e) {
-        return [];
-    }
-}
-
-function saveUserCategories(cats) {
-    localStorage.setItem(getStorageKey('wh_categories'), JSON.stringify(cats));
-}
-
-// Создание категории голосом: нормализует, проверяет дубли, сохраняет
 function addUserCategoryVoice(name) {
     name = name.replace(/[^а-яё0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!name) {
-        statusDiv.innerText = "⚠️ Название категории не распознано.";
-        speak("Не распознала название");
+        statusDiv.innerText = '⚠️ Название категории не распознано.';
+        speak('Не распознала название');
         return;
     }
     name = name.charAt(0).toUpperCase() + name.slice(1);
     const cats = loadUserCategories();
     const nameNorm = normalizeCategoryName(name);
     if (cats.some(c => normalizeCategoryName(c) === nameNorm)) {
-        logStatus('Такая категория уже есть');
-        speak('Уже есть');
+        logStatus('Такая категория уже есть'); speak('Уже есть');
         return;
     }
     cats.push(name);
@@ -735,18 +3155,13 @@ function addUserCategoryVoice(name) {
     speak('Категория ' + name + ' создана');
 }
 
-
-// Наполняет select #wh-category: системная + категории прораба + найденные на складе
 function updateCategorySelect(data) {
     const categoryEl = document.getElementById('wh-category');
     if (!categoryEl) return;
-
-    // Один раз вешаем обработчик выбора пункта "Новая категория"
     ensureCategorySelectListener();
 
     const currentValue = categoryEl.value;
     const userCats = loadUserCategories();
-
     const known = new Set([SYSTEM_CATEGORY].concat(userCats));
     const extraCats = new Set();
     (data || []).forEach(item => {
@@ -755,10 +3170,11 @@ function updateCategorySelect(data) {
     });
 
     const sorted = [SYSTEM_CATEGORY]
-        .concat(userCats.sort((a, b) => a.localeCompare(b, 'ru')))
+        .concat(userCats.slice().sort((a, b) => a.localeCompare(b, 'ru')))
         .concat([...extraCats].sort((a, b) => a.localeCompare(b, 'ru')));
 
-    let newHtml = sorted.map(c => '<option value="' + c.replace(/"/g, '&quot;') + '">' + c + '</option>').join('');
+    const newHtml = sorted.map(c => '<option value="' + c.replace(/"/g, '&quot;') + '">' + c + '</option>').join('')
+        + '<option value="__add_new__">+ Новая категория…</option>';
 
     if (categoryEl.innerHTML !== newHtml) {
         categoryEl.innerHTML = newHtml;
@@ -766,49 +3182,33 @@ function updateCategorySelect(data) {
     }
 }
 
-// Вешает обработчик на select категорий (только один раз, защищено флагом)
 function ensureCategorySelectListener() {
     const categoryEl = document.getElementById('wh-category');
     if (!categoryEl || categoryEl.dataset.catListener === '1') return;
     categoryEl.dataset.catListener = '1';
 
-    categoryEl.addEventListener('change', function() {
-        // Обычный выбор категории — ничего не делаем
+    categoryEl.addEventListener('change', function () {
         if (this.value !== '__add_new__') return;
-
         const name = (prompt('Название новой категории:') || '').trim();
-        if (!name) {
-            this.value = SYSTEM_CATEGORY;
-            return;
-        }
-
+        if (!name) { this.value = SYSTEM_CATEGORY; return; }
         const cats = loadUserCategories();
         if (name.toLowerCase() === SYSTEM_CATEGORY.toLowerCase() ||
             cats.some(c => c.toLowerCase() === name.toLowerCase())) {
-            logStatus('Такая категория уже есть');
-            speak('Уже есть');
+            logStatus('Такая категория уже есть'); speak('Уже есть');
             this.value = SYSTEM_CATEGORY;
             return;
         }
-
         cats.push(name);
         saveUserCategories(cats);
-
         renderWarehouse();
-
         const el = document.getElementById('wh-category');
         if (el) el.value = name;
-
         logStatus('✅ Категория добавлена: ' + name);
         speak('Категория добавлена');
     });
 }
 
-
-// ==========================================
-// МЕНЕДЖЕР КАТЕГОРИЙ
-// ==========================================
-window.openCategoryManager = function() {
+window.openCategoryManager = function () {
     const modal = document.getElementById('category-modal');
     if (!modal) return;
     renderCategoryManagerList();
@@ -817,7 +3217,7 @@ window.openCategoryManager = function() {
     logStatus('Управление категориями');
 };
 
-window.closeCategoryManager = function() {
+window.closeCategoryManager = function () {
     const modal = document.getElementById('category-modal');
     if (!modal) return;
     modal.style.display = 'none';
@@ -833,26 +3233,25 @@ function renderCategoryManagerList() {
     const userCats = loadUserCategories();
     let html = '';
 
-    html += '<div style="display: flex; justify-content: space-between; align-items: center; background: #151515; border: 1px solid #333; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px;">';
-    html += '<span style="color: #fff; font-size: 14px;">' + SYSTEM_CATEGORY + '</span>';
-    html += '<span style="color: #555; font-size: 12px; white-space: nowrap;">системная</span>';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;background:#151515;border:1px solid #333;border-radius:8px;padding:10px 12px;margin-bottom:8px;">';
+    html += '<span style="color:#fff;font-size:14px;">' + SYSTEM_CATEGORY + '</span>';
+    html += '<span style="color:#555;font-size:12px;white-space:nowrap;">системная</span>';
     html += '</div>';
 
     userCats.forEach(cat => {
-        html += '<div style="display: flex; justify-content: space-between; align-items: center; background: #151515; border: 1px solid #333; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px;">';
-        html += '<span style="color: #fff; font-size: 14px;">' + cat + '</span>';
-        html += '<button onclick="deleteUserCategory(\'' + cat.replace(/'/g, "\\'") + '\')" style="background: #ff4444; border: none; color: #fff; border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 12px; white-space: nowrap;">Удалить</button>';
+        html += '<div style="display:flex;justify-content:space-between;align-items:center;background:#151515;border:1px solid #333;border-radius:8px;padding:10px 12px;margin-bottom:8px;">';
+        html += '<span style="color:#fff;font-size:14px;">' + cat + '</span>';
+        html += '<button onclick="deleteUserCategory(\'' + cat.replace(/'/g, "\\'") + '\')" style="background:#ff4444;border:none;color:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;white-space:nowrap;">Удалить</button>';
         html += '</div>';
     });
 
     if (userCats.length === 0) {
-        html += '<p style="color: #666; font-size: 13px; text-align: center; margin: 10px 0;">Все категории удалены. Добавьте нужные выше.</p>';
+        html += '<p style="color:#666;font-size:13px;text-align:center;margin:10px 0;">Все категории удалены. Добавьте нужные выше.</p>';
     }
-
     list.innerHTML = html;
 }
 
-window.addUserCategory = function() {
+window.addUserCategory = function () {
     const input = document.getElementById('new-cat-input');
     if (!input) return;
     const name = input.value.trim();
@@ -862,26 +3261,21 @@ window.addUserCategory = function() {
         logStatus('Ошибка: "' + SYSTEM_CATEGORY + '" — системная категория, она уже есть');
         return;
     }
-
     const userCats = loadUserCategories();
     if (userCats.some(c => c.toLowerCase() === name.toLowerCase())) {
-        logStatus('Такая категория уже есть');
-        speak('Уже есть');
+        logStatus('Такая категория уже есть'); speak('Уже есть');
         return;
     }
-
     userCats.push(name);
     saveUserCategories(userCats);
-
     input.value = '';
     renderCategoryManagerList();
     renderWarehouse();
-
     logStatus('✅ Категория добавлена: ' + name);
     speak('Категория добавлена');
 };
 
-window.deleteUserCategory = function(cat) {
+window.deleteUserCategory = function (cat) {
     if (cat === SYSTEM_CATEGORY) {
         logStatus('"' + SYSTEM_CATEGORY + '" удалить нельзя — системная категория');
         return;
@@ -895,171 +3289,168 @@ window.deleteUserCategory = function(cat) {
     let data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
     let moved = 0;
     data.forEach(item => {
-        if ((item.category || '').trim() === cat) {
-            item.category = SYSTEM_CATEGORY;
-            moved++;
-        }
+        if ((item.category || '').trim() === cat) { item.category = SYSTEM_CATEGORY; moved++; }
     });
     localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
-
     openAccordions.warehouse.delete(cat);
 
     renderCategoryManagerList();
     renderWarehouse();
-
     logStatus('Категория удалена. Материалов перемещено: ' + moved);
     speak('Категория удалена');
-    };
+};
 
+function refreshWhUnitOptions(baseUnit, conversions) {
+    const sel = document.getElementById('wh-unit');
+    if (!sel) return;
+
+    sel.onchange = updateFactorField;
+
+    if (baseUnit === undefined) {
+        const bu = document.getElementById('wh-base-unit');
+        baseUnit = bu ? bu.value.trim() : '';
+        conversions = [];
+        const cl = document.getElementById('conversions-list');
+        if (cl) cl.querySelectorAll('.conv-name').forEach(n => {
+            const q = n.parentElement.querySelector('.conv-qty');
+            if (q && n.value.trim() && parseFloat(q.value) > 0) {
+                conversions.push({ unit: n.value.trim(), qty: parseFloat(q.value) });
+            }
+        });
+    }
+    const defaults = ['шт.', 'меш.', 'кг', 'м.', 'м2'];
+    const opts = [];
+    if (baseUnit) opts.push(baseUnit);
+    (conversions || []).forEach(c => { if (c.unit && !opts.includes(c.unit)) opts.push(c.unit); });
+    defaults.forEach(u => { if (!opts.includes(u)) opts.push(u); });
+    const current = sel.value;
+    sel.innerHTML = opts.map(u => '<option value="' + u + '">' + u + '</option>').join('');
+    if (opts.includes(current)) sel.value = current;
+}
+
+/* ---------- Рендер склада ---------- */
 function renderWarehouse() {
+    if (window.WhCore) WhCore.migrate();
+
     const box = document.getElementById('warehouse-list');
     if (!box) return;
 
-    // Синхронизируем активную кнопку фильтра при отрисовке
     const activeBtn = document.querySelector(`.filter-btn[data-filter="${warehouseFilterMode || 'all'}"]`);
     if (activeBtn) {
         document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
         activeBtn.classList.add('active');
     }
 
-    const key = getStorageKey('warehouse');
     let data = [];
-    try {
-        data = JSON.parse(localStorage.getItem(key) || '[]');
-    } catch (e) {
-        data = [];
-    }
+    try { data = JSON.parse(localStorage.getItem(getStorageKey('warehouse')) || '[]'); }
+    catch (e) { data = []; }
     if (!Array.isArray(data)) data = [];
+    data = data.filter(i => !i.archived);
 
     updateCategorySelect(data);
 
-    // 1. Поиск
     const searchInput = document.getElementById('wh-search');
     const query = searchInput ? searchInput.value.trim().toLowerCase() : '';
 
-    // --- Умное автозаполнение формы / очистка при пустом поиске ---
-    if (query.length > 0 && editingWarehouseId === null) {
-        const foundItem = data.find(i => i.name.toLowerCase().includes(query));
-        if (foundItem) {
-            const nameEl = document.getElementById('wh-name');
-            const qtyEl = document.getElementById('wh-qty');
-            const unitEl = document.getElementById('wh-unit');
-            const priceEl = document.getElementById('wh-price');
-            const categoryEl = document.getElementById('wh-category');
-            const addBtn = document.getElementById('add-wh-btn');
-            const cancelBtn = document.getElementById('cancel-edit-wh-btn');
+    if (!warehouseFilterMode) warehouseFilterMode = 'all';
 
-            if (nameEl) nameEl.value = foundItem.name;
-            if (qtyEl) qtyEl.value = foundItem.qty || 1;
-            if (unitEl) unitEl.value = foundItem.unit || 'шт';
-            if (priceEl) priceEl.value = foundItem.price || '';
-            if (categoryEl) categoryEl.value = foundItem.category || '';
-            if (addBtn) addBtn.textContent = 'Обновить';
-            if (cancelBtn) cancelBtn.style.display = 'inline-block';
-
-            editingWarehouseId = foundItem.id;
-        }
-    } else if (query.length === 0 && editingWarehouseId === null) {
-        const nameEl = document.getElementById('wh-name');
-        if (nameEl && nameEl.value !== '') {
-            document.getElementById('wh-name').value = '';
-            document.getElementById('wh-qty').value = '';
-            document.getElementById('wh-price').value = '';
-        }
-    }
-
-    // 2. Фильтр
-    if (typeof warehouseFilterMode === 'undefined' || !warehouseFilterMode) {
-        warehouseFilterMode = 'all';
-    }
-
-    // 3. Применяем поиск + фильтр
-    let filtered = data.filter(item => {
+    const filtered = data.filter(item => {
         const name = (item.name || '').toLowerCase();
-        const cat = (item.category || '').toLowerCase();
+        const cat  = (item.category || '').toLowerCase();
         const matchQuery = !query || name.indexOf(query) !== -1 || cat.indexOf(query) !== -1;
         if (!matchQuery) return false;
-
         const qty = Number(item.qty) || 0;
         if (warehouseFilterMode === 'low') return qty > 0 && qty <= 5;
         if (warehouseFilterMode === 'out') return qty <= 0;
         return true;
     });
 
-    // 4. Плашка предупреждений
     updateWarehouseWarnings(data);
 
-    // 5. Пустое состояние
     if (filtered.length === 0) {
-        box.innerHTML = '<div class="empty-state" style="text-align:center; color:#ff9800; padding:20px; font-weight:bold;">' +
-            (data.length === 0
-                ? 'Склад пуст. Добавьте материал.'
-                : 'Ничего не найдено по текущему фильтру или поиску.') +
+        box.innerHTML = '<div class="empty-state" style="text-align:center;color:#ff9800;padding:20px;font-weight:bold;">' +
+            (data.length === 0 ? 'Склад пуст. Добавьте материал.'
+                               : 'Ничего не найдено по текущему фильтру или поиску.') +
             '</div>';
-
         const totalRow = document.getElementById('wh-total-row');
         if (totalRow) totalRow.style.display = 'none';
+        updateWarehouseEconomyUI();
         return;
     }
 
-    // 6. Группировка по категориям
     const groups = {};
     filtered.forEach(item => {
-        const cat = item.category && item.category.trim() ? item.category.trim() : 'Без категории';
+        const cat = item.category && item.category.trim() ? item.category.trim() : SYSTEM_CATEGORY;
         if (!groups[cat]) groups[cat] = [];
         groups[cat].push(item);
     });
 
-    // 7. Сортировка категорий по алфавиту
     const categories = Object.keys(groups).sort((a, b) => a.localeCompare(b, 'ru'));
 
-    // 8. Рендер аккордеонов
     let html = '';
     categories.forEach(cat => {
         const isOpen = openAccordions.warehouse.has(cat);
-        const items = groups[cat].slice().sort((a, b) =>
-            (a.name || '').localeCompare(b.name || '', 'ru')
-        );
+        const items = groups[cat].slice().sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ru'));
 
-        html += '<div class="wh-category-block" data-category="' + cat + '" style="margin-bottom:15px; background:#1a1a1a; border-radius:10px; overflow:hidden; border:1px solid #333;">';
-html += '<div class="wh-category-header" style="display:flex; justify-content:space-between; align-items:center; padding:12px 15px; background:#222; font-weight:bold; color:#fff;">';
-html += '<div onclick="toggleWarehouseCategory(\'' + cat.replace(/'/g, "\\'") + '\')" style="display:flex; align-items:center; cursor:pointer; flex:1;">';
-html += '<span class="wh-category-arrow">' + (isOpen ? '▾' : '▸') + '</span>';
-html += '<span class="wh-category-name" style="margin-left:10px;">' + cat + '</span>';
-html += '</div>';
-if (cat !== SYSTEM_CATEGORY) {
-    html += '<button onclick="deleteUserCategory(\'' + cat.replace(/'/g, "\\'") + '\')" style="background:none; border:none; color:#ff4444; cursor:pointer; font-size:16px; margin-right:8px;" title="Удалить категорию">✕</button>';
-}
-html += '<span class="wh-category-count" style="background:#333; color:#00c2ff; padding:2px 8px; border-radius:10px; font-size:12px;">' + items.length + '</span>';
-html += '</div>';
-
+        html += '<div class="wh-category-block" data-category="' + cat + '" style="margin-bottom:15px;background:#1a1a1a;border-radius:10px;overflow:hidden;border:1px solid #333;">';
+        html += '<div class="wh-category-header" style="display:flex;justify-content:space-between;align-items:center;padding:12px 15px;background:#222;font-weight:bold;color:#fff;">';
+        html += '<div onclick="toggleWarehouseCategory(\'' + cat.replace(/'/g, "\\'") + '\')" style="display:flex;align-items:center;cursor:pointer;flex:1;">';
+        html += '<span class="wh-category-arrow">' + (isOpen ? '▾' : '▸') + '</span>';
+        html += '<span class="wh-category-name" style="margin-left:10px;">' + cat + '</span>';
+        html += '</div>';
+        if (cat !== SYSTEM_CATEGORY) {
+            html += '<button onclick="deleteUserCategory(\'' + cat.replace(/'/g, "\\'") + '\')" style="background:none;border:none;color:#ff4444;cursor:pointer;font-size:16px;margin-right:8px;" title="Удалить категорию">✕</button>';
+        }
+        html += '<span class="wh-category-count" style="background:#333;color:#00c2ff;padding:2px 8px;border-radius:10px;font-size:12px;">' + items.length + '</span>';
+        html += '</div>';
 
         if (isOpen) {
             html += '<div class="wh-category-body" style="padding:10px;">';
             items.forEach(item => {
                 const qty = Number(item.qty) || 0;
-                const qtyColor = qty <= 0 ? 'color:#ff4444; font-weight:bold;' : (qty <= 5 ? 'color:#ff9800; font-weight:bold;' : 'color:#aaa;');
-html += '<div class="wh-card" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; background:#151515; border:1px solid #222; border-radius:8px; padding:10px; margin-bottom:8px;">';
-html += '<div class="wh-card-main" style="min-width:0; flex:1;">';
-html += '<div class="wh-card-title" style="font-weight:bold; font-size:14px; color:#fff; overflow:hidden; text-overflow:ellipsis;">' + (item.name || '') + '</div>';
-html += '<div class="wh-card-qty" style="font-size:13px; ' + qtyColor + '">' + qty + ' ' + (item.unit || '') + '</div>';
-if (item.price) {
-    html += '<div class="wh-card-price" style="font-size:12px; color:#666;">' + item.price + ' ₽</div>';
-}
-html += '</div>';
-html += '<div class="wh-card-actions" style="display:flex; gap:3px; margin-left:auto;">';
+                const buyPrice = Number(item.buyPrice) || 0;
+                const posCost = qty * buyPrice;
+                const qtyColor = qty <= 0 ? 'color:#ff4444;font-weight:bold;'
+                               : qty <= 5 ? 'color:#ff9800;font-weight:bold;'
+                               : 'color:#aaa;';
+                html += '<div class="wh-card" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;background:#151515;border:1px solid #222;border-radius:8px;padding:10px;margin-bottom:8px;">';
+                html += '<div class="wh-card-main" style="min-width:0;flex:1;">';
+                html += '<div class="wh-card-title" style="font-weight:bold;font-size:14px;color:#fff;overflow:hidden;text-overflow:ellipsis;">' + (item.name || '') + '</div>';
+                html += '<div class="wh-card-qty" style="font-size:13px;' + qtyColor + '">' + qty + ' ' + (item.unit || '') + '</div>';
+                if (item.baseUnit || (item.conversions && item.conversions.length)) {
+                    const parts = [];
+                    if (item.baseUnit) parts.push('Базовая ед.: ' + item.baseUnit);
+                    if (item.conversions && item.conversions.length) {
+                        parts.push(item.conversions.map(c => '1 ' + (c.unit || '') + ' = ' + c.qty + ' ' + (item.baseUnit || '')).join('; '));
+                    }
+                    html += '<div style="font-size:11px;color:#7fa8b8;margin-top:2px;">' + parts.join(' • ') + '</div>';
+                }
+                if (item.baseUnit && item.qtyBase !== undefined && Number(item.qtyBase) !== qty) {
+                    html += '<div style="font-size:11px;color:#00c2ff;margin-top:2px;">Итого в базовых: ' + item.qtyBase + ' ' + item.baseUnit + '</div>';
+                }
 
-const isTracked = item.trackQty !== false;
-const bellColor = isTracked ? '#00c2ff' : '#555';
-html += '<button class="wh-btn" onclick="toggleWarehouseTracking(' + item.id + ')" style="background:#222; border:1px solid #444; color:' + bellColor + '; border-radius:6px; padding:5px 7px; cursor:pointer;" title="Отслеживать остаток">🔔</button>';
-
-html += '<button class="wh-btn" onclick="changeWarehouseQty(' + item.id + ', 1)" style="background:#222; border:1px solid #444; color:#00ff88; border-radius:6px; padding:5px 8px; cursor:pointer;">+</button>';
-html += '<button class="wh-btn" onclick="changeWarehouseQty(' + item.id + ', -1)" style="background:#222; border:1px solid #444; color:#ff9800; border-radius:6px; padding:5px 8px; cursor:pointer;">-</button>';
-html += '<button class="wh-btn" onclick="startEditWarehouse(' + item.id + ')" style="background:#222; border:1px solid #444; color:#00c2ff; border-radius:6px; padding:5px 8px; cursor:pointer;">✏️</button>';
-html += '<button class="wh-btn" onclick="deleteWarehouseItem(' + item.id + ')" style="background:#222; border:1px solid #444; color:#ff4444; border-radius:6px; padding:5px 8px; cursor:pointer;">✕</button>';
-html += '</div>';
-html += '</div>';
-
+                if (buyPrice > 0) {
+                    html += '<div class="wh-card-buy" style="font-size:12px;color:#00c2ff;margin-top:2px;">' +
+                        qty + ' ' + (item.unit || '') + ' × ' + buyPrice.toLocaleString('ru-RU') + ' ' + currencySymbol() +
+                        ' = <b>' + posCost.toLocaleString('ru-RU') + ' ' + currencySymbol() + '</b></div>';
+                } else {
+                    html += '<div class="wh-card-buy" style="font-size:12px;color:#666;margin-top:2px;">Цена закупки не указана</div>';
+                }
+                if (item.price) {
+                    html += '<div class="wh-card-price" style="font-size:12px;color:#666;">Продажа: ' + item.price + ' ' + currencySymbol() + '</div>';
+                }
+                html += '</div>';
+                html += '<div class="wh-card-actions" style="display:flex;gap:3px;margin-left:auto;">';
+                const isTracked = item.trackQty !== false;
+                const bellColor = isTracked ? '#00c2ff' : '#555';
+                html += '<button class="wh-btn" onclick="toggleWarehouseTracking(' + item.id + ')" style="background:#222;border:1px solid #444;color:' + bellColor + ';border-radius:6px;padding:5px 7px;cursor:pointer;" title="Отслеживать остаток">🔔</button>';
+                html += '<button class="wh-btn" onclick="changeWarehouseQty(' + item.id + ', 1)" style="background:#222;border:1px solid #444;color:#00ff88;border-radius:6px;padding:5px 8px;cursor:pointer;">+</button>';
+                html += '<button class="wh-btn" onclick="changeWarehouseQty(' + item.id + ', -1)" style="background:#222;border:1px solid #444;color:#ff9800;border-radius:6px;padding:5px 8px;cursor:pointer;">-</button>';
+                html += '<button class="wh-btn" onclick="startEditWarehouse(' + item.id + ')" style="background:#222;border:1px solid #444;color:#00c2ff;border-radius:6px;padding:5px 8px;cursor:pointer;">✏️</button>';
+                html += '<button class="wh-btn" onclick="WhCore.openHistory(' + item.id + ')" style="background:#222;border:1px solid #444;color:#9aa;border-radius:6px;padding:5px 8px;cursor:pointer;" title="История операций">🕘</button>';
+                html += '<button class="wh-btn" onclick="deleteWarehouseItem(' + item.id + ')" style="background:#222;border:1px solid #444;color:#ff4444;border-radius:6px;padding:5px 8px;cursor:pointer;">✕</button>';
+                html += '</div>';
+                html += '</div>';
             });
             html += '</div>';
         }
@@ -1068,200 +3459,163 @@ html += '</div>';
 
     box.innerHTML = html;
 
-    // --- РАСЧЕТ ОБЩЕЙ СТОИМОСТИ СКЛАДА ---
     const totalRow = document.getElementById('wh-total-row');
     const totalSumEl = document.getElementById('wh-total-sum');
-
     if (totalRow && totalSumEl) {
         const totalCost = data.reduce((sum, item) => {
-            const qty = Number(item.qty) || 0;
-            const price = Number(item.price) || 0;
-            return sum + (qty * price);
+            return sum + (Number(item.qty) || 0) * (Number(item.buyPrice) || 0);
         }, 0);
-
         if (totalCost > 0) {
             totalRow.style.display = 'flex';
-            totalSumEl.innerText = totalCost.toLocaleString('ru-RU') + ' ' + (settings.currency || '₽');
+            totalSumEl.innerText = totalCost.toLocaleString('ru-RU') + ' ' + currencySymbol();
         } else {
             totalRow.style.display = 'none';
         }
+        updateWarehouseEconomyUI();
     }
 }
 
+/* ============================================================
+   Часть 5: склад — операции, голос, PDF, журнал, экономика
+   ============================================================ */
 
-// Раскрытие/сворачивание категории
+/* ---------- Раскрытие/сворачивание категории ---------- */
 function toggleWarehouseCategory(cat) {
-    if (openAccordions.warehouse.has(cat)) {
-        openAccordions.warehouse.delete(cat);
-    } else {
-        openAccordions.warehouse.add(cat);
-    }
+    if (openAccordions.warehouse.has(cat)) openAccordions.warehouse.delete(cat);
+    else openAccordions.warehouse.add(cat);
     renderWarehouse();
 }
 
-// Изменение количества (+/-)
+/* ---------- Движение количества ---------- */
 function changeWarehouseQty(id, delta) {
-    let data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
-    let item = data.find(i => i.id === id);
-    if (item) {
-        item.qty = (Number(item.qty) || 0) + delta;
-        if (item.qty < 0) item.qty = 0;
-        localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
-        renderWarehouse();
-        logStatus('Количество обновлено: ' + item.name);
-    }
+    WhCore.openDialog(id, delta > 0 ? 'in' : 'out');
 }
 
-// Удаление материала
+/* ---------- Удаление материала ---------- */
 function deleteWarehouseItem(id) {
-    if (confirm('Удалить этот материал со склада?')) {
-        let data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
-        data = data.filter(i => i.id !== id);
-        localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
-        if (editingWarehouseId === id) {
-            cancelEditWarehouse();
-        } else {
-            renderWarehouse();
-        }
-        logStatus('Материал удален.');
-    }
-}
-
-function toggleWarehouseTracking(id) {
-    let data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
-    let item = data.find(i => i.id === id);
+    const item = WhCore.getItem(id);
     if (!item) return;
 
-    // Повторное нажатие — выключаем и убираем время
-    if (item.trackQty) {
-        item.trackQty = false;
-        item.remindTime = null;
-        localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
-        renderWarehouse();
-        logStatus('Отслеживание выключено');
-        return;
-    }
+    const qty = Number(item.qty) || 0;
+    const unit = item.unit || '';
+    const msg = qty > 0
+        ? 'Списать остаток ' + qty + ' ' + unit + ' и убрать «' + item.name + '» в архив?\nИстория операций и финансы сохранятся.'
+        : 'Убрать «' + item.name + '» в архив?';
 
-    // Спрашиваем дату и время
-    const input = prompt('Когда напомнить?\nФормат: ГГГГ-ММ-ДД ЧЧ:ММ\nНапример: 2026-11-18 09:00');
-    if (!input) return;
+    if (!confirm(msg)) return;
 
-    const t = new Date(input).getTime();
-    if (isNaN(t)) { logStatus('Неверный формат даты'); return; }
-    if (t <= Date.now()) { logStatus('Это время уже прошло'); return; }
-
-    item.trackQty = true;
-    item.remindTime = t; // сохраняем время!
-
-    localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
-    renderWarehouse();
-    logStatus('Напоминание установлено');
+    WhCore.archiveItem(id);
+    logStatus(qty > 0
+        ? 'Материал списан и перемещён в архив'
+        : 'Материал перемещён в архив');
 }
 
-// Проверка напоминаний каждые 30 секунд
-setInterval(() => {
-    const data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
-    const now = Date.now();
-    let changed = false;
-
-    data.forEach(item => {
-        if (item.trackQty && item.remindTime && now >= item.remindTime) {
-            showReminder(item);
-            item.trackQty = false;   // снимаем флажок, чтобы не сработало дважды
-            item.remindTime = null;
-            changed = true;
-        }
-    });
-
-    if (changed) {
-        localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
-        renderWarehouse();
-    }
-}, 30000);
-// --- НОВЫЙ БЛОК: запись расхода склада в финансы ---
-function addWhFinanceRecord(itemName, qty, buyPrice) {
-    const amount = parseFloat(qty) * parseFloat(buyPrice);
-    if (!amount || amount <= 0) return;
-
-    financeData.push({
-        id: Date.now(),
-        type: 'expense',
-        category: 'Склад',
-        amount: amount,
-        date: new Date().toLocaleDateString('ru-RU')
-    });
-
-    localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
-    if (typeof renderFinance === 'function') renderFinance();
-}
-
-// Редактирование материала
-function startEditWarehouse(id) {
+/* ---------- Отслеживание остатка ---------- */
+function toggleWarehouseTracking(id) {
     let data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
     const item = data.find(i => i.id === id);
     if (!item) return;
+    item.trackQty = (item.trackQty === false) ? true : false;
+    item.remindTime = null;
+    localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
+    logStatus(item.trackQty
+        ? '🔔 Предупреждения включены: ' + item.name
+        : '🔕 Предупреждения отключены: ' + item.name);
+    renderWarehouse();
+}
 
-document.getElementById('wh-name').value = item.name;
-document.getElementById('wh-qty').value = item.qty;
-document.getElementById('wh-unit').value = item.unit;
-document.getElementById('wh-price').value = item.price || '';
-const buyPriceEl = document.getElementById('wh-buy-price');
-if (buyPriceEl) buyPriceEl.value = item.buyPrice || '';
+/* ---------- Редактирование ---------- */
+function startEditWarehouse(id) {
+    const item = WhCore.getItem(id);
+    if (!item) return;
 
-    // --- НОВЫЙ БЛОК ---
-    const categoryEl = document.getElementById('wh-category');
-    if (categoryEl && item.category) {
-        categoryEl.value = item.category;
-    }
-    // ------------------
+    const setVal = (elId, v) => { const e = document.getElementById(elId); if (e) e.value = v; };
+
+    setVal('wh-name', item.name || '');
+    setVal('wh-qty', item.qty != null ? item.qty : '');
+    setVal('wh-buy-price', item.avgCost != null ? item.avgCost : (item.buyPrice || ''));
+
+    const catEl = document.getElementById('wh-category');
+    if (catEl && item.category) catEl.value = item.category;
+
+    const unitEl = document.getElementById('wh-unit');
+    if (unitEl && item.unit) unitEl.value = item.unit;
 
     editingWarehouseId = id;
+
     const cancelBtn = document.getElementById('cancel-edit-wh-btn');
     if (cancelBtn) cancelBtn.classList.remove('hidden');
-    document.getElementById('add-wh-btn').innerText = "Сохранить изменения";
 
-    const formCard = document.getElementById('wh-form-card');
-    if (formCard) formCard.scrollIntoView({ behavior: 'smooth' });
-    logStatus("✏️ Режим редактирования");
+    const addBtn = document.getElementById('add-wh-btn');
+    if (addBtn) addBtn.innerText = 'Сохранить изменения';
+
+    const card = document.getElementById('wh-form-card');
+    if (card) card.scrollIntoView({ behavior: 'smooth' });
+
+    logStatus('✏️ Режим редактирования');
 }
 
 function cancelEditWarehouse() {
     editingWarehouseId = null;
-    document.getElementById('wh-name').value = '';
-    document.getElementById('wh-qty').value = '';
-    document.getElementById('wh-price').value = '';
+
+    const setVal = (id, v) => { const e = document.getElementById(id); if (e) e.value = v; };
+    setVal('wh-name', '');
+    setVal('wh-qty', '');
+    setVal('wh-price', '');
+    setVal('wh-buy-price', '');
+
+    const bu = document.getElementById('wh-base-unit'); if (bu) bu.value = '';
+    const cl = document.getElementById('conversions-list'); if (cl) cl.innerHTML = '';
+    const il = document.getElementById('ingredients-list'); if (il) il.innerHTML = '';
+
+    if (typeof refreshWhUnitOptions === 'function') refreshWhUnitOptions('', []);
+
+    const unitSel = document.getElementById('wh-unit'); if (unitSel) unitSel.value = 'шт.';
+    const factorEl = document.getElementById('wh-factor'); if (factorEl) factorEl.value = 1;
+
     const cancelBtn = document.getElementById('cancel-edit-wh-btn');
     if (cancelBtn) cancelBtn.classList.add('hidden');
-    document.getElementById('add-wh-btn').innerText = "Добавить (Приход)";
-    logStatus("Редактирование отменено");
+
+    const addBtn = document.getElementById('add-wh-btn');
+    if (addBtn) addBtn.innerText = 'Добавить (Приход)';
+
+    logStatus('Редактирование отменено');
 }
 
+/* ---------- Плашки предупреждений ---------- */
 function updateWarehouseWarnings(data) {
-    const block = document.getElementById('wh-warning-block');
-    const list = document.getElementById('wh-warning-list');
+    const block   = document.getElementById('wh-warning-block');
+    const list    = document.getElementById('wh-warning-list');
+    const outBlock = document.getElementById('wh-out-block');
+    const outList  = document.getElementById('wh-out-list');
     if (!block || !list) return;
 
-    const lowItems = data.filter(item => {
-        const qty = Number(item.qty) || 0;
-        // Если у материала явно выключено отслеживание, пропускаем его
-        if (item.trackQty === false) return false;
-
-        return qty > 0 && qty <= 5;
-    });
+    const qtyOf = item => Number(item.qty) || 0;
+    const trackable = data.filter(item => item.trackQty !== false);
+    const lowItems = trackable.filter(item => qtyOf(item) > 0 && qtyOf(item) <= 5);
+    const outItems = trackable.filter(item => qtyOf(item) <= 0);
 
     if (lowItems.length === 0) {
         block.style.display = 'none';
         list.innerHTML = '';
-        return;
+    } else {
+        list.innerHTML = lowItems.map(item =>
+            '• ' + item.name + ' (осталось ' + item.qty + ' ' + (item.unit || '') + ')<br>'
+        ).join('');
+        block.style.display = (warehouseFilterMode === 'low') ? 'block' : 'none';
     }
 
-    let html = '';
-    lowItems.forEach(item => {
-        html += '• ' + item.name + ' (осталось ' + item.qty + ' ' + (item.unit || '') + ')<br>';
-    });
-
-    list.innerHTML = html;
-    block.style.display = 'block';
+    if (outBlock && outList) {
+        if (outItems.length === 0) {
+            outBlock.style.display = 'none';
+            outList.innerHTML = '';
+        } else {
+            outList.innerHTML = outItems.map(item =>
+                '• ' + item.name + ' (0 ' + (item.unit || '') + ')<br>'
+            ).join('');
+            outBlock.style.display = (warehouseFilterMode === 'out') ? 'block' : 'none';
+        }
+    }
 }
 
 function setWarehouseFilter(mode) {
@@ -1269,199 +3623,283 @@ function setWarehouseFilter(mode) {
     renderWarehouse();
 }
 
-
+/* ---------- Добавление материала (ручное) ---------- */
 function addWarehouseManual() {
-    const nameEl = document.getElementById('wh-name');
-    const qtyEl = document.getElementById('wh-qty');
-    const unitEl = document.getElementById('wh-unit');
-    const priceEl = document.getElementById('wh-price');
-    const categoryEl = document.getElementById('wh-category');
+    const el = id => document.getElementById(id);
 
-    const name = nameEl.value.trim();
-    const qty = parseFloat(qtyEl.value) || 0;
-    const unit = unitEl.value;
-    const price = parseFloat(priceEl.value) || 0;
-    const buyPriceEl = document.getElementById('wh-buy-price');
-    const buyPrice = buyPriceEl ? (parseFloat(buyPriceEl.value) || 0) : 0;
+    const name = (el('wh-name') ? el('wh-name').value : '').trim();
+    const qtyEl = el('wh-qty');
+    const qty = qtyEl ? (parseFloat(String(qtyEl.value).replace(',', '.')) || 0) : 0;
+    const unitSel = el('wh-unit');
+    const unit = (unitSel && unitSel.value) ? unitSel.value : 'шт.';
+    const priceEl = el('wh-buy-price');
+    const buyPrice = priceEl ? (parseFloat(String(priceEl.value).replace(',', '.')) || 0) : 0;
+    const catEl = el('wh-category');
+    const category = catEl ? catEl.value : 'Без категории';
 
-    const category = categoryEl ? categoryEl.value : 'Без категории';
+    if (!name) { logStatus('Ошибка: введите название материала'); return; }
 
-    if (!name) { logStatus('Ошибка: Введите название материала'); return; }
-    if (qty <= 0) { logStatus('Ошибка: Количество должно быть больше 0'); return; }
+    try {
+        if (editingWarehouseId !== null) {
+            const current = WhCore.getItem(editingWarehouseId);
 
-    let data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
+            WhCore.updateItemMeta(editingWarehouseId, { name, unit, category });
 
-    if (editingWarehouseId !== null) {
-        // РЕЖИМ РЕДАКТИРОВАНИЯ
-        const index = data.findIndex(i => i.id === editingWarehouseId);
-        if (index !== -1) {
-            data[index] = { ...data[index], name, qty, unit, price, buyPrice, category };
-        }
-        editingWarehouseId = null;
-        const cancelBtn = document.getElementById('cancel-edit-wh-btn');
-        if (cancelBtn) cancelBtn.classList.add('hidden');
-        document.getElementById('add-wh-btn').innerText = "Добавить (Приход)";
-    } else {
-        // РЕЖИМ ДОБАВЛЕНИЯ
-        const existingItem = data.find(i => i.name.toLowerCase() === name.toLowerCase() && i.unit === unit);
-        if (existingItem) {
-            existingItem.qty = (Number(existingItem.qty) || 0) + qty;
-            if (price > 0) existingItem.price = price;
-            if (buyPrice > 0) existingItem.buyPrice = buyPrice;
-            existingItem.category = category;
-            openAccordions.warehouse.add(category);
-            addWhFinanceRecord(name, qty, buyPrice);
+            if (current && Math.abs(qty - Number(current.qty)) > 1e-9) {
+                WhCore.post({
+                    itemId: editingWarehouseId,
+                    type: 'adjust',
+                    counted: qty,
+                    note: 'Правка карточки',
+                    source: 'manual'
+                });
+            }
+
+            editingWarehouseId = null;
+            const cancelBtn = el('cancel-edit-wh-btn');
+            if (cancelBtn) cancelBtn.classList.add('hidden');
+            const addBtn = el('add-wh-btn');
+            if (addBtn) addBtn.innerText = 'Добавить (Приход)';
+
         } else {
-            data.push({
-                id: Date.now(),
-                name: name,
-                category: category,
+            if (qty <= 0) {
+                showWhWarn('Количество должно быть больше нуля. Введите положительное число.');
+                return;
+            }
+
+            let item = WhCore.findByName(name, unit);
+            if (!item) item = WhCore.createItem({ name, unit, category });
+
+            WhCore.post({
+                itemId: item.id,
+                type: 'in',
                 qty: qty,
-                unit: unit,
-                price: price,
-                buyPrice: buyPrice
+                unitCost: buyPrice,
+                paid: true,
+                note: 'Приход',
+                source: 'manual'
             });
-            openAccordions.warehouse.add(category);
-            addWhFinanceRecord(name, qty, buyPrice);
         }
+
+        const setVal = (id, v) => { const e = el(id); if (e) e.value = v; };
+        setVal('wh-name', '');
+        setVal('wh-qty', '');
+        setVal('wh-buy-price', '');
+        setVal('wh-price', '');
+        if (catEl) catEl.selectedIndex = 0;
+
+        logStatus('Проведено');
+        speak('Сохранено');
+
+    } catch (e) {
+        showWhWarn(e.message);
     }
-
-    localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
-
-    nameEl.value = '';
-    qtyEl.value = '';
-    priceEl.value = '';
-    if (categoryEl) categoryEl.selectedIndex = 0;
-
-    logStatus('Сохранено на склад');
-    speak("Сохранено");
 }
 
-// Ждём название новой категории после фразы "создай категорию"
-let awaitingWhCategoryName = false;
+/* ---------- Предупреждение ---------- */
+function showWhWarn(text) {
+    let overlay = document.getElementById('whWarnOverlay');
+    if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'whWarnOverlay';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:99999;';
+        overlay.innerHTML =
+            '<div style="background:#1e1e2e;color:#fff;padding:24px 28px;border-radius:14px;max-width:340px;text-align:center;box-shadow:0 8px 40px rgba(0,0,0,0.5);font-family:inherit;">' +
+            '<div style="font-size:40px;margin-bottom:10px;">⚠️</div>' +
+            '<div id="whWarnText" style="font-size:15px;line-height:1.5;margin-bottom:20px;"></div>' +
+            '<button id="whWarnOk" style="background:#2ea8ff;color:#fff;border:none;padding:10px 32px;border-radius:10px;font-size:15px;font-weight:600;cursor:pointer;">Понятно</button>' +
+            '</div>';
+        document.body.appendChild(overlay);
+        overlay.querySelector('#whWarnOk').addEventListener('click', () => overlay.remove());
+        overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+    }
+    overlay.querySelector('#whWarnText').textContent = text;
+}
 
-let awaitingWhCategory = null;
+/* ---------- Строка фасовки ---------- */
+function addConversionRow() {
+    const list = document.getElementById('conversions-list');
+    if (!list) return;
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:6px;margin-bottom:6px;align-items:center;';
+    row.innerHTML =
+        '<input type="text" class="conv-name" placeholder="Единица (мешок)" style="flex:2;padding:6px;background:#151515;color:#fff;border:1px solid #333;border-radius:6px;font-size:12px;">' +
+        '<input type="number" class="conv-qty" placeholder="= ? базовых" step="0.001" style="flex:1;padding:6px;background:#151515;color:#fff;border:1px solid #333;border-radius:6px;font-size:12px;">' +
+        '<button type="button" onclick="this.parentElement.remove()" style="background:#ff4444;border:none;color:#fff;border-radius:6px;padding:6px 10px;cursor:pointer;font-size:12px;">✕</button>';
+    list.appendChild(row);
+    const convList = document.getElementById('conversions-list');
+    if (convList) {
+        const lastRow = convList.lastElementChild;
+        if (lastRow) {
+            const nameInput = lastRow.querySelector('.conv-name');
+            const qtyInput  = lastRow.querySelector('.conv-qty');
+            if (nameInput) nameInput.addEventListener('input', function () {
+                refreshWhUnitOptions();
+                updateFactorField();
+            });
+            if (qtyInput) qtyInput.addEventListener('input', function () {
+                updateFactorField();
+            });
+        }
+    }
+}
 
+/* ---------- Голосовой парсер склада ---------- */
 function parseWarehouseVoice(lower) {
     statusDiv.innerText = '🔍 Услышано: ' + lower;
 
-    // --- Ждём ответ на вопрос "В какую категорию?" ---
+    /* --- Ожидание категории --- */
     if (awaitingWhCategory) {
         const pending = awaitingWhCategory;
         awaitingWhCategory = null;
         if (lower.includes('отмена') || lower.includes('нет')) {
-            statusDiv.innerText = "❌ Отменено."; speak("Отменено"); return;
+            statusDiv.innerText = '❌ Отменено.'; speak('Отменено'); return;
         }
         const stripped = lower.replace(/^\s*(в|во|из)\s+/, '');
         const cat = findVoiceCategory(stripped);
         const chosen = cat || SYSTEM_CATEGORY;
-        let data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
-        data.push({ id: Date.now(), name: pending.name, category: chosen, qty: pending.qty, unit: pending.unit, price: 0 });
-        localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
-        openAccordions.warehouse.add(chosen);
-        renderWarehouse();
-        logStatus(`✅ Добавлено: ${pending.name} — ${pending.qty} ${pending.unit}, категория: ${chosen}`);
-        speak(cat ? `Категория ${cat}` : "Без категории");
+
+        try {
+            const item = WhCore.findByName(pending.name, pending.unit)
+                || WhCore.createItem({ name: pending.name, unit: pending.unit, category: chosen });
+
+            WhCore.post({
+                itemId: item.id,
+                type: 'in',
+                qty: pending.qty,
+                unitCost: pending.buyPrice || 0,
+                source: 'voice',
+                note: 'Голос'
+            });
+
+            openAccordions.warehouse.add(chosen);
+            logStatus(`✅ Добавлено: ${pending.name} — ${pending.qty} ${pending.unit}, категория: ${chosen}`);
+            speak(cat ? `Категория ${cat}` : 'Без категории');
+        } catch (e) {
+            statusDiv.innerText = '⚠️ ' + e.message;
+            speak('Не получилось');
+        }
         return;
     }
 
+    /* --- Фильтры --- */
     if (lower.includes('покажи все') || lower.includes('все материалы')) {
-        setWarehouseFilter('all'); statusDiv.innerText = 'Показаны все материалы'; speak("Показаны все материалы"); return;
+        setWarehouseFilter('all'); statusDiv.innerText = 'Показаны все материалы'; speak('Показаны все материалы'); return;
     }
     if (lower.includes('покажи заканчивающиеся') || lower.includes('что заканчивается') || lower.includes('мало осталось')) {
-        setWarehouseFilter('low'); statusDiv.innerText = 'Показаны заканчивающиеся материалы'; speak("Показаны заканчивающиеся материалы"); return;
+        setWarehouseFilter('low'); statusDiv.innerText = 'Показаны заканчивающиеся материалы'; speak('Показаны заканчивающиеся материалы'); return;
     }
     if (lower.includes('покажи отсутствующие') || lower.includes('нет в наличии') || lower.includes('что кончилось')) {
-        setWarehouseFilter('out'); statusDiv.innerText = 'Показаны отсутствующие материалы'; speak("Показаны отсутствующие материалы"); return;
+        setWarehouseFilter('out'); statusDiv.innerText = 'Показаны отсутствующие материалы'; speak('Показаны отсутствующие материалы'); return;
     }
 
     let text = lower.replace(/[^а-яё0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
     let words = text.split(' ').filter(w => w.length > 0);
 
-    function getNumber(str) {
-        if (!str) return 0;
-        let arr = str.split(' '); let result = 0; let current = 0;
-        for (let w of arr) {
-            let cleanW = w.replace(/[^а-яё0-9]/g, '');
-            if (!cleanW) continue;
-            if (cleanW.match(/^\d+$/)) { current += parseFloat(cleanW); }
-            else if (NUMBERS_MAP[cleanW] !== undefined) {
-                let val = NUMBERS_MAP[cleanW];
-                if (val >= 1000) { if (current === 0) current = 1; result += current * val; current = 0; }
-                else { current += val; }
-            }
-        }
-        return result + current;
-    }
-
-    let isIncome = lower.includes('добавь') || lower.includes('приход') || lower.includes('купил') || lower.includes('закупи');
-    let isExpense = lower.includes('расход') || lower.includes('спиши') || lower.includes('потратил') || lower.includes('израсходовал');
-
+    const isIncome  = /(добавь|приход|купил|закупи)/.test(lower);
+    const isExpense = /(расход|спиши|спеши|потратил|израсходовал)/.test(lower);
     if (!isIncome && !isExpense) {
-        statusDiv.innerText = "⚠️ Не понял команду. Скажите 'Добавь 5 мешков цемента' или 'Расход 2 кг гвоздей'."; return;
+        statusDiv.innerText = "⚠️ Не понял команду. Скажите 'Добавь 5 мешков цемента по 200' или 'Расход 2 кг гвоздей'.";
+        return;
     }
 
-    // --- Поиск категории в конце фразы (после "в" или "из") ---
+    /* --- Цена закупки: "... по 250" --- */
+    let buyPrice = 0;
+    const poIdx = words.indexOf('по');
+    if (poIdx !== -1 && poIdx + 1 < words.length) {
+        buyPrice = getNumber(words.slice(poIdx + 1).join(' '));
+        if (buyPrice > 0) {
+            text = words.slice(0, poIdx).join(' ');
+            words = text.split(' ').filter(w => w.length > 0);
+        } else {
+            buyPrice = 0;
+        }
+    }
+
+    /* --- Категория "в Электрику" --- */
     let recognizedCategory = null;
     const catMatch = text.match(/(?:^|\s)(в|во|из)\s+([а-яё0-9\s\-]+)$/);
     if (catMatch) {
         recognizedCategory = findVoiceCategory(catMatch[2].trim());
         if (recognizedCategory) {
-            text = text.slice(0, catMatch.index).trim(); // вырезаем категорию из фразы
+            text = text.slice(0, catMatch.index).trim();
             words = text.split(' ').filter(w => w.length > 0);
         }
     }
 
-    let nameWords = []; let qty = 0; let unit = 'шт.';
-    let skipWords = ['добавь', 'приход', 'купил', 'закупи', 'расход', 'спиши', 'потратил', 'израсходовал', 'материал', 'на', 'со', 'склада', 'склад', 'и', 'в', 'во', 'из'];
+    /* --- Разбор количества, единицы и названия --- */
+    const nameWords = [];
+    let qty = 0;
+    let unit = 'шт.';
+    const skipWords = ['добавь','приход','купил','закупи','расход','спиши','потратил','израсходовал','материал','на','со','склада','склад','и','в','во','из'];
 
-    for (let i = 0; i < words.length; i++) {
-        let w = words[i].replace(/[^а-яё0-9]/g, '');
+    for (const word of words) {
+        const w = word.replace(/[^а-яё0-9]/g, '');
         if (!w) continue;
         if (skipWords.includes(w)) continue;
         if (w.match(/^\d+$/) || NUMBERS_MAP[w] !== undefined) { qty += getNumber(w); continue; }
-        if (w === 'мешок' || w === 'мешка' || w === 'мешков' || w === 'меш') { unit = 'меш.'; continue; }
-        if (w === 'кг' || w === 'килограмм' || w === 'килограмма' || w === 'килограммов') { unit = 'кг'; continue; }
-        if (w === 'метр' || w === 'метра' || w === 'метров') { unit = 'м.'; continue; }
-        if (w === 'штука' || w === 'штуки' || w === 'штук') { unit = 'шт.'; continue; }
-        if (w === 'литр' || w === 'литра' || w === 'литров') { unit = 'л.'; continue; }
-        nameWords.push(words[i]);
+        if (['мешок','мешка','мешков','меш'].includes(w))       { unit = 'меш.'; continue; }
+        if (['кг','килограмм','килограмма','килограммов'].includes(w)) { unit = 'кг'; continue; }
+        if (['метр','метра','метров'].includes(w))              { unit = 'м.'; continue; }
+        if (['штука','штуки','штук'].includes(w))               { unit = 'шт.'; continue; }
+        if (['литр','литра','литров'].includes(w))              { unit = 'л.'; continue; }
+        nameWords.push(word);
     }
 
-    let finalName = nameWords.join(" ").trim();
-    if (finalName.length > 0) { finalName = finalName.charAt(0).toUpperCase() + finalName.slice(1); }
-    else { statusDiv.innerText = "⚠️ Не понял название материала."; speak("Не понял название"); return; }
-    if (qty <= 0) { statusDiv.innerText = "⚠️ Не понял количество. Скажите, например: 'Добавь 5 цемента'."; speak("Не понял количество"); return; }
+    let finalName = nameWords.join(' ').trim();
+    if (finalName.length > 0) finalName = finalName.charAt(0).toUpperCase() + finalName.slice(1);
+    else { statusDiv.innerText = '⚠️ Не понял название материала.'; speak('Не понял название'); return; }
+    if (qty <= 0) { statusDiv.innerText = "⚠️ Не понял количество. Скажите, например: 'Добавь 5 цемента'."; speak('Не понял количество'); return; }
 
+    /* --- Применение --- */
     let data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
-    let item = data.find(i => i.name.toLowerCase().includes(finalName.toLowerCase()));
+    const item = data.find(i => i.name.toLowerCase().includes(finalName.toLowerCase()));
 
     if (isIncome) {
         if (item) {
-            item.qty = (Number(item.qty) || 0) + qty;
-            logStatus(`Приход: ${item.name} +${qty} ${unit}. Теперь ${item.qty}`); speak(`Принято ${qty} ${unit} ${item.name}`);
+            const oldQty = Number(item.qty) || 0;
+            const oldBuy = Number(item.buyPrice) || 0;
+            if (buyPrice > 0 && (oldQty + qty) > 0) {
+                item.buyPrice = Math.round(((oldQty * oldBuy) + (qty * buyPrice)) / (oldQty + qty) * 100) / 100;
+            }
+            item.qty = oldQty + qty;
+            logMovement('in', item, qty);
+            if (buyPrice > 0) addWhFinanceRecord(item.name, qty, buyPrice);
+            logStatus(`Приход: ${item.name} +${qty} ${unit}. Теперь ${item.qty}`);
+            speak(`Принято ${qty} ${unit} ${item.name}`);
         } else if (recognizedCategory) {
-            data.push({ id: Date.now(), name: finalName, category: recognizedCategory, qty: qty, unit: unit, price: 0 });
+            const newItem = { id: Date.now(), name: finalName, category: recognizedCategory, qty, unit, price: 0, buyPrice };
+            data.push(newItem);
+            logMovement('in', newItem, qty);
+            if (buyPrice > 0) addWhFinanceRecord(finalName, qty, buyPrice);
             openAccordions.warehouse.add(recognizedCategory);
-            logStatus(`Добавлен новый материал: ${finalName} (${recognizedCategory}) - ${qty} ${unit}`); speak(`Добавлен новый материал ${finalName}`);
+            logStatus(`Добавлен новый материал: ${finalName} (${recognizedCategory}) — ${qty} ${unit}`);
+            speak(`Добавлен новый материал ${finalName}`);
         } else {
-            awaitingWhCategory = { name: finalName, qty: qty, unit: unit };
-            statusDiv.innerText = "📦 В какую категорию добавить? Скажите название категории.";
-            speak("В какую категорию?");
+            awaitingWhCategory = { name: finalName, qty, unit, buyPrice };
+            statusDiv.innerText = '📦 В какую категорию добавить? Скажите название категории.';
+            speak('В какую категорию?');
             return;
         }
     } else if (isExpense) {
-        if (!item) { statusDiv.innerText = `⚠️ Материал "${finalName}" не найден.`; speak("Материал не найден"); return; }
-        if (item.qty < qty) { statusDiv.innerText = `⚠️ На складе только ${item.qty} ${item.unit}. Нельзя списать ${qty}.`; speak(`На складе только ${item.qty}`); return; }
+        if (!item) { statusDiv.innerText = `⚠️ Материал "${finalName}" не найден.`; speak('Материал не найден'); return; }
+        if (item.qty < qty) {
+            statusDiv.innerText = `⚠️ На складе только ${item.qty} ${item.unit}. Нельзя списать ${qty}.`;
+            speak(`На складе только ${item.qty}`);
+            return;
+        }
         item.qty = (Number(item.qty) || 0) - qty;
-        logStatus(`Расход: ${item.name} -${qty} ${unit}. Остаток ${item.qty}`); speak(`Списано ${qty} ${unit} ${item.name}. Остаток ${item.qty}`);
+        logMovement('out', item, qty);
+        logStatus(`Расход: ${item.name} −${qty} ${unit}. Остаток ${item.qty}`);
+        speak(`Списано ${qty} ${unit} ${item.name}. Остаток ${item.qty}`);
     }
+
     localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
     renderWarehouse();
+    if (typeof updateStats === 'function') updateStats();
 }
 
-
-// Парсер денег: принимает число или строку ("1 200", "1 200,50", "1200.50")
+/* ---------- Утилиты денег ---------- */
 function parseMoney(val) {
     if (typeof val === 'number') return isFinite(val) ? val : 0;
     if (typeof val !== 'string') return 0;
@@ -1470,104 +3908,109 @@ function parseMoney(val) {
     return isFinite(n) ? n : 0;
 }
 
-// Единая функция итога склада — используется и в UI, и в PDF
 function getWarehouseTotal(data) {
-    return (data || []).reduce((sum, item) => {
-        return sum + parseMoney(item.qty) * parseMoney(item.price);
-    }, 0);
+    return (data || []).reduce((sum, item) =>
+        sum + parseMoney(item.qty) * parseMoney(item.avgCost || item.buyPrice), 0);
 }
 
-
+/* ---------- PDF склада ---------- */
 function createWarehousePdfHtml() {
     const dateStr = new Date().toLocaleDateString('ru-RU');
-    let rowsHtml = '';
-
     let data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
-    data.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ru'));
+    data = data.filter(i => !i.archived);
+    const groups = {};
+    data.forEach(function (item) {
+        const cat = (item.category || '').trim() || 'Без категории';
+        if (!groups[cat]) groups[cat] = [];
+        groups[cat].push(item);
+    });
 
-    data.forEach((item, index) => {
-        const qty = parseMoney(item.qty);
-        const price = parseMoney(item.price);
-        const sum = qty * price;
+    const categories = Object.keys(groups).sort(function (a, b) {
+        return a.localeCompare(b, 'ru');
+    });
 
-        rowsHtml += `<tr>
-            <td style="border: 1px solid #000; padding: 8px; text-align: center;">${index + 1}</td>
-            <td style="border: 1px solid #000; padding: 8px;">${item.name || ''}</td>
-            <td style="border: 1px solid #000; padding: 8px; text-align: center;">${item.unit || ''}</td>
-            <td style="border: 1px solid #000; padding: 8px; text-align: right;">${qty}</td>
-            <td style="border: 1px solid #000; padding: 8px; text-align: right;">${price.toLocaleString('ru-RU')} ₽</td>
-            <td style="border: 1px solid #000; padding: 8px; text-align: right; font-weight: bold;">${sum.toLocaleString('ru-RU')} ₽</td>
-        </tr>`;
+    let rowsHtml = '';
+    let rowNo = 0;
+
+    categories.forEach(function (cat) {
+        const items = groups[cat].slice().sort(function (a, b) {
+            return (a.name || '').localeCompare(b.name || '', 'ru');
+        });
+
+        let catTotal = 0;
+
+        rowsHtml += '<tr><td colspan="6" style="border:1px solid #000;padding:8px;background:#e6e6e6;font-weight:bold;text-align:left;">' +
+            escapeHtml(cat) + '</td></tr>';
+
+        items.forEach(function (item) {
+            rowNo++;
+
+            const qty = parseMoney(item.qty);
+            const price = parseMoney(item.avgCost || item.buyPrice);
+            const sum = qty * price;
+            catTotal += sum;
+
+            rowsHtml += `<tr>
+                <td style="border:1px solid #000;padding:8px;text-align:center;">${rowNo}</td>
+                <td style="border:1px solid #000;padding:8px;">${escapeHtml(item.name || '')}</td>
+                <td style="border:1px solid #000;padding:8px;text-align:center;">${item.unit || ''}</td>
+                <td style="border:1px solid #000;padding:8px;text-align:right;">${qty}</td>
+                <td style="border:1px solid #000;padding:8px;text-align:right;">${price.toLocaleString('ru-RU')} ${currencySymbol()}</td>
+                <td style="border:1px solid #000;padding:8px;text-align:right;font-weight:bold;">${sum.toLocaleString('ru-RU')} ${currencySymbol()}</td>
+            </tr>`;
+        });
+
+        rowsHtml += '<tr>' +
+            '<td colspan="5" style="border:1px solid #000;padding:8px;text-align:right;font-weight:bold;">Итого по разделу «' +
+                escapeHtml(cat) + '»:</td>' +
+            '<td style="border:1px solid #000;padding:8px;text-align:right;font-weight:bold;">' +
+                catTotal.toLocaleString('ru-RU') + ' ' + currencySymbol() + '</td>' +
+            '</tr>';
     });
 
     const total = getWarehouseTotal(data);
-
     const savedLogo = localStorage.getItem('my_logo');
-    let logoHtml = savedLogo ? `<img src="${savedLogo}" style="max-height: 60px; max-width: 120px; object-fit: contain; margin-bottom: 5px;">` : '';
+    const logoHtml = savedLogo ? `<img src="${savedLogo}" style="max-height:60px;max-width:120px;object-fit:contain;margin-bottom:5px;">` : '';
+    const companyStr = settings.company ? `<b>${settings.company}</b><br>` : '';
+    const phoneStr   = settings.phone   ? `<br>Тел: ${settings.phone}` : '';
 
-    let companyStr = settings.company ? `<b>${settings.company}</b><br>` : '';
-    let phoneStr = settings.phone ? `<br>Тел: ${settings.phone}` : '';
-
-    return `<div style="font-family: 'Times New Roman', Times, serif; color: #000; background: #fff; padding: 30px; width: 800px;">
-        <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px;">
+    return `<div style="font-family:'Times New Roman',Times,serif;color:#000;background:#fff;padding:30px;width:800px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;">
             <div>
-                <h1 style="margin: 0; font-size: 24px; text-transform: uppercase;">Отчет по складу</h1>
-                <p style="margin: 5px 0 0 0; font-size: 14px; color: #555;">Дата: ${dateStr}<br>Объект: ${currentObject}</p>
+                <h1 style="margin:0;font-size:24px;text-transform:uppercase;">Отчет по складу</h1>
+                <p style="margin:5px 0 0 0;font-size:14px;color:#555;">Дата: ${dateStr}<br>Объект: ${currentObject}</p>
             </div>
-            <div style="text-align: right;">
-                ${logoHtml}
-                <p style="margin: 0; font-size: 14px;">${companyStr}Исполнитель${phoneStr}</p>
-            </div>
+            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}Исполнитель${phoneStr}</p></div>
         </div>
-        <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 20px;">
-            <thead>
-                <tr style="background: #eee;">
-                    <th style="border: 1px solid #000; padding: 8px;">№</th>
-                    <th style="border: 1px solid #000; padding: 8px; text-align: left;">Наименование материала</th>
-                    <th style="border: 1px solid #000; padding: 8px;">Ед. изм.</th>
-                    <th style="border: 1px solid #000; padding: 8px;">Кол-во</th>
-                    <th style="border: 1px solid #000; padding: 8px;">Цена</th>
-                    <th style="border: 1px solid #000; padding: 8px;">Сумма</th>
-                </tr>
-            </thead>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px;">
+            <thead><tr style="background:#eee;">
+                <th style="border:1px solid #000;padding:8px;">№</th>
+                <th style="border:1px solid #000;padding:8px;text-align:left;">Наименование материала</th>
+                <th style="border:1px solid #000;padding:8px;">Ед. изм.</th>
+                <th style="border:1px solid #000;padding:8px;">Кол-во</th>
+                <th style="border:1px solid #000;padding:8px;">Цена закупки</th>
+                <th style="border:1px solid #000;padding:8px;">Сумма</th>
+            </tr></thead>
             <tbody>${rowsHtml}</tbody>
         </table>
-        <div style="margin-top: 10px; margin-bottom: 30px; text-align: right;">
-            <div style="display: inline-block; border: 2px solid #000; padding: 10px 24px; font-size: 18px; font-weight: bold;">ИТОГО: ${total.toLocaleString('ru-RU')} ₽</div>
+        <div style="margin-top:10px;margin-bottom:30px;text-align:right;">
+            <div style="display:inline-block;border:2px solid #000;padding:10px 24px;font-size:18px;font-weight:bold;">ИТОГО: ${total.toLocaleString('ru-RU')} ${currencySymbol()}</div>
         </div>
-        <div style="display: flex; justify-content: space-between; margin-top: 30px; font-size: 14px;">
-            <div style="width: 45%;">
-                <p style="margin: 0 0 20px 0;"><b>Сдал (Кладовщик):</b></p>
-                <div style="border-bottom: 1px solid #000; width: 100%; margin-bottom: 5px;"></div>
-                <p style="margin: 0; font-size: 12px; text-align: center; color: #555;">(подпись)</p>
-            </div>
-            <div style="width: 45%;">
-                <p style="margin: 0 0 20px 0;"><b>Принял (Прораб):</b></p>
-                <div style="border-bottom: 1px solid #000; width: 100%; margin-bottom: 5px;"></div>
-                <p style="margin: 0; font-size: 12px; text-align: center; color: #555;">(подпись)</p>
-            </div>
+        <div style="display:flex;justify-content:space-between;margin-top:30px;font-size:14px;">
+            <div style="width:45%;"><p style="margin:0 0 20px 0;"><b>Сдал (Кладовщик):</b></p><div style="border-bottom:1px solid #000;width:100%;margin-bottom:5px;"></div><p style="margin:0;font-size:12px;text-align:center;color:#555;">(подпись)</p></div>
+            <div style="width:45%;"><p style="margin:0 0 20px 0;"><b>Принял (Прораб):</b></p><div style="border-bottom:1px solid #000;width:100%;margin-bottom:5px;"></div><p style="margin:0;font-size:12px;text-align:center;color:#555;">(подпись)</p></div>
         </div>
     </div>`;
 }
 
-
 async function exportWarehousePDF() {
-    if (!window.jspdf || !window.html2canvas) {
-        alert("Библиотеки для PDF не загружены.");
-        return;
-    }
-
+    if (!window.jspdf || !window.html2canvas) { alert('Библиотеки для PDF не загружены.'); return; }
     let pdfData = [];
-    try {
-        pdfData = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
-    } catch (e) {
-        pdfData = [];
-    }
+    try { pdfData = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || []; } catch (e) { pdfData = []; }
     if (!Array.isArray(pdfData)) pdfData = [];
+    pdfData = pdfData.filter(i => !i.archived);
     const pdfTotal = getWarehouseTotal(pdfData);
-
-    // Диагностика: итог пишется в статусную строку ДО генерации
-    logStatus('PDF: материалов ' + pdfData.length + ', итог ' + pdfTotal.toLocaleString('ru-RU') + ' ' + (settings.currency || '₽'));
+    logStatus('PDF: материалов ' + pdfData.length + ', итог ' + pdfTotal.toLocaleString('ru-RU') + ' ' + currencySymbol());
 
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF('p', 'mm', 'a4');
@@ -1585,15 +4028,13 @@ async function exportWarehousePDF() {
     tempDiv.innerHTML = createWarehousePdfHtml();
     document.body.appendChild(tempDiv);
 
-
     try {
         const canvas = await html2canvas(tempDiv, { scale: 2, backgroundColor: '#ffffff' });
         document.body.removeChild(tempDiv);
 
         const pxPerMm = canvas.width / usableWidth;
         const pageContentHeightPx = (pageHeight - margin * 2) * pxPerMm;
-        let renderedHeight = 0;
-        let pageIndex = 0;
+        let renderedHeight = 0, pageIndex = 0;
 
         while (renderedHeight < canvas.height) {
             const sliceHeight = Math.min(pageContentHeightPx, canvas.height - renderedHeight);
@@ -1602,13 +4043,10 @@ async function exportWarehousePDF() {
             sliceCanvas.height = sliceHeight;
             const ctx = sliceCanvas.getContext('2d');
             ctx.drawImage(canvas, 0, renderedHeight, canvas.width, sliceHeight, 0, 0, canvas.width, sliceHeight);
-
             const imgData = sliceCanvas.toDataURL('image/jpeg', 0.95);
             const sliceHeightMm = sliceHeight / pxPerMm;
-
             if (pageIndex > 0) doc.addPage();
             doc.addImage(imgData, 'JPEG', margin, margin, usableWidth, sliceHeightMm);
-
             renderedHeight += sliceHeight;
             pageIndex++;
         }
@@ -1616,56 +4054,101 @@ async function exportWarehousePDF() {
         const pdfBase64 = doc.output('datauristring');
         if (window.AndroidApp && window.AndroidApp.savePdf) {
             window.AndroidApp.savePdf(pdfBase64);
-            logStatus('PDF сохранен! Итог: ' + pdfTotal.toLocaleString('ru-RU') + ' ' + (settings.currency || '₽'));
         } else {
             doc.save(`Склад_${new Date().getTime()}.pdf`);
-            logStatus('PDF сохранен! Итог: ' + pdfTotal.toLocaleString('ru-RU') + ' ' + (settings.currency || '₽'));
         }
+        logStatus('PDF сохранен! Итог: ' + pdfTotal.toLocaleString('ru-RU') + ' ' + currencySymbol());
     } catch (error) {
         logStatus('Ошибка PDF: ' + error.message);
-        alert("Ошибка при создании PDF: " + error.message);
+        alert('Ошибка при создании PDF: ' + error.message);
     }
 }
 
+/* ---------- Журнал движений (совместимость) ---------- */
+function getMovements() {
+    try { return JSON.parse(localStorage.getItem(getStorageKey('movements'))) || []; }
+    catch (e) { return []; }
+}
 
-// ==========================================
-// СМЕТА, ФИНАНСЫ, ДНЕВНИК, НАПОМИНАНИЯ
-// ==========================================
-window.handleLogoUpload = function(event) {
-    const file = event.target.files[0];
-    if (file) {
-        const reader = new FileReader();
-        reader.onload = function(e) {
-            localStorage.setItem('my_logo', e.target.result);
-            updateLogoPreview();
-            statusDiv.innerText = "Логотип сохранен!"; statusDiv.style.color = "lightgreen";
-        };
-        reader.readAsDataURL(file);
+function migrateMovements() {
+    if (window.WhCore) WhCore.migrate();
+}
+
+function logMovement(type, item, qty) {
+    const list = getMovements();
+    list.push({
+        id: Date.now(),
+        type: type,
+        name: item.name,
+        itemId: item.id || null,
+        unit: item.unit || 'шт',
+        qty: Number(qty) || 0,
+        buyPrice: Number(item.buyPrice) || 0,
+        sellPrice: Number(item.price) || 0,
+        objectId: finCurObjectId(),
+        date: new Date().toLocaleDateString('ru-RU')
+    });
+    localStorage.setItem(getStorageKey('movements'), JSON.stringify(list));
+}
+
+function calculateWarehouseEconomy() {
+    return WhCore.economyLegacy();
+}
+
+function updateWarehouseEconomyUI() {
+    const el = id => document.getElementById(id);
+    if (!el('eco-in-qty')) return;
+
+    const s = WhCore.summary();
+    const fmt = n => Number(n || 0).toLocaleString('ru-RU');
+    const cur = currencySymbol();
+
+    el('eco-in-qty').textContent = fmt(s.inCost) + ' ' + cur;
+    el('eco-out-qty').textContent = fmt(s.outCost) + ' ' + cur;
+    el('eco-stock-qty').textContent = fmt(s.stockCost) + ' ' + cur;
+
+    const items = WhCore.getItems();
+    const units = new Set(items.map(i => (i.unit || 'шт.').trim() || 'шт.'));
+
+    const avgEl = el('eco-avg-price');
+    const covEl = el('eco-coverage');
+    const shareEl = el('eco-stock-share');
+
+    if (avgEl) {
+        avgEl.textContent = (units.size === 1 && s.stockQty > 0)
+            ? 'Средняя: ' + fmt(s.stockCost / s.stockQty) + ' ' + cur + '/' + [...units][0]
+            : '';
     }
-};
-
-function updateLogoPreview() {
-    const savedLogo = localStorage.getItem('my_logo'); const previewDiv = document.getElementById('logo-preview');
-    if (previewDiv) {
-        if (savedLogo) { previewDiv.innerHTML = `<img src="${savedLogo}" style="max-height: 50px; max-width: 100px; border-radius: 5px; border: 1px solid #444; background: white; padding: 2px;"><button onclick="removeLogo()" style="background: none; border: none; color: #ff4444; font-size: 12px; cursor: pointer; text-decoration: underline;">Удалить</button>`; }
-        else { previewDiv.innerHTML = '<span style="color: #666; font-size: 12px;">Логотип не выбран</span>'; }
+    if (covEl) {
+        covEl.textContent = 'Списано: ' + (s.inCost > 0 ? Math.round(s.outCost / s.inCost * 100) : 0) + '%';
+    }
+    if (shareEl) {
+        shareEl.textContent = 'Остаток: ' + (s.inCost > 0 ? Math.round(s.stockCost / s.inCost * 100) : 0) + '%';
     }
 }
 
-window.removeLogo = function() { localStorage.removeItem('my_logo'); updateLogoPreview(); };
+function clearMovementsTmp() {
+    if (!confirm('Удалить ВСЕ операции склада, остатки и финансы этого объекта?')) return;
+    WhCore.purgeObject();
+    logStatus('Объект очищен');
+}
 
-let currentEstimate = JSON.parse(localStorage.getItem(getStorageKey('estimate'))) || [];
-currentEstimate = currentEstimate.map((item, index) => { if (!item.date) item.date = new Date().toLocaleDateString('ru-RU'); if (!item.id) item.id = Date.now() + index; return item; });
+function toggleItemType() { /* тип позиции удалён — всё считается материалом */ }
 
+/* ============================================================
+   Часть 6: смета и финансы
+   ============================================================ */
+
+/* ---------- СМЕТА ---------- */
 function toggleAccordion(id, iconId) {
     const c = document.getElementById(id);
     const i = document.getElementById(iconId);
     if (!c) return;
 
     let screen = null;
-    if (id.startsWith('smeta-')) screen = 'smeta';
+    if (id.startsWith('smeta-'))        screen = 'smeta';
     else if (id.startsWith('finance-')) screen = 'finance';
-    else if (id.startsWith('diary-')) screen = 'diary';
+    else if (id.startsWith('diary-'))   screen = 'diary';
 
     const isHidden = c.classList.contains('hidden');
     if (isHidden) {
@@ -1684,18 +4167,19 @@ function renderEstimate() {
     const totalRow = document.getElementById('total-row');
     const totalSumSpan = document.getElementById('total-sum');
     const exportButtons = document.getElementById('export-buttons');
+    if (!listDiv) return;
 
     if (currentEstimate.length === 0) {
-        listDiv.innerHTML = '<p style="color: #666; font-size: 14px; text-align: center;">Смета пока пуста</p>';
-        totalRow.style.display = 'none';
-        exportButtons.style.display = 'none';
+        listDiv.innerHTML = '<p style="color:#666;font-size:14px;text-align:center;">Смета пока пуста</p>';
+        if (totalRow) totalRow.style.display = 'none';
+        if (exportButtons) exportButtons.style.display = 'none';
         return;
     }
 
     let tree = {}; let grandTotal = 0;
     currentEstimate.forEach(item => {
-        let parts = item.date.split('.');
-        let year = parts[2]; let month = parts[1];
+        const parts = item.date.split('.');
+        const year = parts[2], month = parts[1];
         if (!tree[year]) tree[year] = {};
         if (!tree[year][month]) tree[year][month] = {};
         if (!tree[year][month][item.date]) tree[year][month][item.date] = [];
@@ -1704,7 +4188,7 @@ function renderEstimate() {
     });
 
     const state = openAccordions.smeta;
-    let sortedYears = Object.keys(tree).sort((a, b) => parseInt(b) - parseInt(a));
+    const sortedYears = Object.keys(tree).sort((a, b) => parseInt(b) - parseInt(a));
     let fullHtml = '';
 
     sortedYears.forEach(year => {
@@ -1715,214 +4199,68 @@ function renderEstimate() {
         const yearIconId = `smeta-year-icon-${year}`;
         const yearOpen = state.has(yearContentId);
 
-        fullHtml += `<div class="year-group" style="margin-bottom: 15px;">
-            <div class="year-header" onclick="toggleAccordion('${yearContentId}', '${yearIconId}')" style="background: linear-gradient(135deg, #1a2a33, #0d1a20); padding: 15px 18px; border-radius: 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 17px; font-weight: bold; color: #00c2ff; border: 1px solid #00c2ff;">
+        fullHtml += `<div class="year-group" style="margin-bottom:15px;">
+            <div class="year-header" onclick="toggleAccordion('${yearContentId}','${yearIconId}')" style="background:linear-gradient(135deg,#1a2a33,#0d1a20);padding:15px 18px;border-radius:10px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-size:17px;font-weight:bold;color:#00c2ff;border:1px solid #00c2ff;">
                 <span>📅 ${year} год</span>
-                <span style="display: flex; gap: 12px; align-items: center;">
-                    <span style="color: #00ff88; font-size: 15px;">${yearTotal.toLocaleString('ru-RU')} ₽</span>
+                <span style="display:flex;gap:12px;align-items:center;">
+                    <span style="color:#00ff88;font-size:15px;">${yearTotal.toLocaleString('ru-RU')} ${currencySymbol()}</span>
                     <span id="${yearIconId}">${yearOpen ? '▲' : '▼'}</span>
                 </span>
             </div>
-            <div id="${yearContentId}" class="${yearOpen ? '' : 'hidden'}" style="margin-top: 10px; padding-left: 12px; border-left: 2px solid #00c2ff;">`;
+            <div id="${yearContentId}" class="${yearOpen ? '' : 'hidden'}" style="margin-top:10px;padding-left:12px;border-left:2px solid #00c2ff;">`;
 
-        let sortedMonths = Object.keys(tree[year]).sort((a, b) => parseInt(b) - parseInt(a));
-        sortedMonths.forEach(month => {
-            let key = year + '-' + month; let monthTotal = 0;
+        Object.keys(tree[year]).sort((a, b) => parseInt(b) - parseInt(a)).forEach(month => {
+            const key = year + '-' + month;
+            let monthTotal = 0;
             Object.values(tree[year][month]).forEach(d => d.forEach(i => monthTotal += i.total));
 
             const monthContentId = `smeta-month-content-${key}`;
             const monthIconId = `smeta-month-icon-${key}`;
             const monthOpen = state.has(monthContentId);
 
-            fullHtml += `<div class="month-group" style="margin-bottom: 12px;">
-                <div class="month-header" onclick="toggleAccordion('${monthContentId}', '${monthIconId}')" style="background: #222; padding: 12px 16px; border-radius: 8px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-weight: bold; color: #fff; border: 1px solid #444;">
+            fullHtml += `<div class="month-group" style="margin-bottom:12px;">
+                <div class="month-header" onclick="toggleAccordion('${monthContentId}','${monthIconId}')" style="background:#222;padding:12px 16px;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:bold;color:#fff;border:1px solid #444;">
                     <span>📆 ${MONTH_NAMES[month]} ${year}</span>
-                    <span style="display: flex; gap: 12px; align-items: center;">
-                        <span style="color: #00ff88; font-size: 14px;">${monthTotal.toLocaleString('ru-RU')} ₽</span>
+                    <span style="display:flex;gap:12px;align-items:center;">
+                        <span style="color:#00ff88;font-size:14px;">${monthTotal.toLocaleString('ru-RU')} ${currencySymbol()}</span>
                         <span id="${monthIconId}">${monthOpen ? '▲' : '▼'}</span>
                     </span>
                 </div>
-                <div id="${monthContentId}" class="${monthOpen ? '' : 'hidden'}" style="margin-top: 8px; padding-left: 12px; border-left: 2px solid #444;">`;
+                <div id="${monthContentId}" class="${monthOpen ? '' : 'hidden'}" style="margin-top:8px;padding-left:12px;border-left:2px solid #444;">`;
 
-            let sortedDays = Object.keys(tree[year][month]).sort((a, b) => parseInt(b.split('.')[0]) - parseInt(a.split('.')[0]));
-            sortedDays.forEach(date => {
-                let items = tree[year][month][date];
+            Object.keys(tree[year][month]).sort((a, b) => parseInt(b.split('.')[0]) - parseInt(a.split('.')[0])).forEach(date => {
+                const items = tree[year][month][date];
                 let dayTotal = 0;
                 items.forEach(i => dayTotal += i.total);
-                let safeId = date.replace(/\./g, '_');
-
+                const safeId = date.replace(/\./g, '_');
                 const dayContentId = `smeta-day-content-${safeId}`;
                 const dayIconId = `smeta-day-icon-${safeId}`;
                 const dayOpen = state.has(dayContentId);
 
-                fullHtml += `<div class="day-group" style="margin-bottom: 8px;">
-                    <div class="day-header" onclick="toggleAccordion('${dayContentId}', '${dayIconId}')" style="background: #1f1f1f; padding: 10px 14px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-weight: bold; color: #ccc; border-radius: 6px; border: 1px solid #333;">
+                fullHtml += `<div class="day-group" style="margin-bottom:8px;">
+                    <div class="day-header" onclick="toggleAccordion('${dayContentId}','${dayIconId}')" style="background:#1f1f1f;padding:10px 14px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:bold;color:#ccc;border-radius:6px;border:1px solid #333;">
                         <span>📅 ${date}</span>
-                        <span style="display: flex; gap: 12px; align-items: center;">
-                            <span style="color: #00ff88; font-size: 13px;">${dayTotal.toLocaleString('ru-RU')} ₽</span>
+                        <span style="display:flex;gap:12px;align-items:center;">
+                            <span style="color:#00ff88;font-size:13px;">${dayTotal.toLocaleString('ru-RU')} ${currencySymbol()}</span>
                             <span id="${dayIconId}">${dayOpen ? '▲' : '▼'}</span>
                         </span>
                     </div>
-                    <div id="${dayContentId}" class="${dayOpen ? '' : 'hidden'}" style="background: #111; padding: 0 12px; border-radius: 0 0 6px 6px;">`;
+                    <div id="${dayContentId}" class="${dayOpen ? '' : 'hidden'}" style="background:#111;padding:0 12px;border-radius:0 0 6px 6px;">`;
 
                 [...items].sort((a, b) => b.id - a.id).forEach(item => {
-                    fullHtml += `<div class="estimate-item"><div class="item-info"><div class="item-name">${item.name}</div><div class="item-details">${item.qty} ${item.unit} × ${item.price} ₽</div></div><div style="display:flex; align-items:center;"><div class="item-total">${item.total.toLocaleString('ru-RU')} ₽</div><button class="delete-item-btn" onclick="deleteEstimateItem(${item.id})">✕</button></div></div>`;
-                });
-                fullHtml += `</div></div>`;
-            });
-            fullHtml += `</div></div>`;
-        });
-        fullHtml += `</div></div>`;
-    });
-
-    listDiv.innerHTML = fullHtml;
-    totalRow.style.display = 'flex';
-    totalSumSpan.innerText = grandTotal.toLocaleString('ru-RU') + ' ₽';
-    exportButtons.style.display = 'flex';
-
-    logStatus(`Смета обновлена. Открыто блоков: ${openAccordions.smeta.size}`);
-}
-
-function addToEstimate() {
-    const name = document.getElementById('work-name').value;
-    const qty = parseFloat(document.getElementById('work-qty').value);
-    const unit = document.getElementById('work-unit').value;
-    const price = parseFloat(document.getElementById('work-price').value);
-    if (!name || isNaN(qty) || isNaN(price)) { alert("Ошибка: заполните все поля!"); return; }
-    let savedPrices = JSON.parse(localStorage.getItem(getStorageKey('prices'))) || {}; savedPrices[name.trim().toLowerCase()] = price; localStorage.setItem(getStorageKey('prices'), JSON.stringify(savedPrices));
-    currentEstimate.push({ id: Date.now(), name, qty, unit, price, total: qty * price, date: new Date().toLocaleDateString('ru-RU') });
-    localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
-    document.getElementById('work-name').value = ''; document.getElementById('work-qty').value = ''; document.getElementById('work-price').value = '';
-    renderEstimate();
-}
-
-window.deleteEstimateItem = (id) => {
-    currentEstimate = currentEstimate.filter(i => i.id !== id);
-    localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
-    renderEstimate();
-};
-document.getElementById('add-btn').addEventListener('click', addToEstimate);
-
-let financeData = JSON.parse(localStorage.getItem(getStorageKey('finance'))) || [];
-
-window.addFinanceManual = function() {
-    const type = document.getElementById('fin-type').value;
-    const category = document.getElementById('fin-category').value.trim();
-    const amountRaw = document.getElementById('fin-amount').value;
-    const amount = parseFloat(String(amountRaw).replace(',', '.'));
-
-    if (!category || isNaN(amount) || amount <= 0) {
-        alert("Заполните название и сумму!");
-        return;
-    }
-
-    financeData.push({
-        id: Date.now(),
-        type: type,
-        category: category.charAt(0).toUpperCase() + category.slice(1),
-        amount: amount,
-        date: new Date().toLocaleDateString('ru-RU')
-    });
-
-    localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
-
-    document.getElementById('fin-category').value = '';
-    document.getElementById('fin-amount').value = '';
-
-    renderFinance();
-
-    statusDiv.innerText = "✅ Запись добавлена вручную!";
-    statusDiv.style.color = "#00ff88";
-    setTimeout(()=>{statusDiv.innerText='';}, 2000);
-};
-
-function renderFinance() {
-    const listDiv = document.getElementById('finance-list');
-    if (!listDiv) return;
-
-    let tree = {}; let grandTotal = 0;
-    financeData.forEach(item => {
-        let parts = item.date.split('.');
-        let year = parts[2]; let month = parts[1];
-        if (!tree[year]) tree[year] = {};
-        if (!tree[year][month]) tree[year][month] = {};
-        if (!tree[year][month][item.date]) tree[year][month][item.date] = [];
-        tree[year][month][item.date].push(item);
-        grandTotal += (item.type === 'expense' ? -item.amount : item.amount);
-    });
-
-    const state = openAccordions.finance;
-    let sortedYears = Object.keys(tree).sort((a, b) => parseInt(b) - parseInt(a));
-    let fullHtml = '';
-    const totalColor = (t) => t >= 0 ? '#00ff88' : '#ff4444';
-
-    sortedYears.forEach(year => {
-        let yearTotal = 0;
-        Object.values(tree[year]).forEach(m => Object.values(m).forEach(d => d.forEach(i => yearTotal += (i.type === 'expense' ? -i.amount : i.amount))));
-
-        const yearContentId = `finance-year-content-${year}`;
-        const yearIconId = `finance-year-icon-${year}`;
-        const yearOpen = state.has(yearContentId);
-
-        fullHtml += `<div class="year-group" style="margin-bottom: 15px;">
-            <div class="year-header" onclick="toggleAccordion('${yearContentId}', '${yearIconId}')" style="background: linear-gradient(135deg, #1a2a33, #0d1a20); padding: 15px 18px; border-radius: 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 17px; font-weight: bold; color: #00c2ff; border: 1px solid #00c2ff;">
-                <span>📅 ${year} год</span>
-                <span style="display: flex; gap: 12px; align-items: center;">
-                    <span style="color: ${totalColor(yearTotal)}; font-size: 15px;">${yearTotal.toLocaleString('ru-RU')} ₽</span>
-                    <span id="${yearIconId}">${yearOpen ? '▲' : '▼'}</span>
-                </span>
-            </div>
-            <div id="${yearContentId}" class="${yearOpen ? '' : 'hidden'}" style="margin-top: 10px; padding-left: 12px; border-left: 2px solid #00c2ff;">`;
-
-        Object.keys(tree[year]).sort((a, b) => parseInt(b) - parseInt(a)).forEach(month => {
-            let key = year + '-' + month; let monthTotal = 0;
-            Object.values(tree[year][month]).forEach(d => d.forEach(i => monthTotal += (i.type === 'expense' ? -i.amount : i.amount)));
-
-            const monthContentId = `finance-month-content-${key}`;
-            const monthIconId = `finance-month-icon-${key}`;
-            const monthOpen = state.has(monthContentId);
-
-            fullHtml += `<div class="month-group" style="margin-bottom: 12px;">
-                <div class="month-header" onclick="toggleAccordion('${monthContentId}', '${monthIconId}')" style="background: #222; padding: 12px 16px; border-radius: 8px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-weight: bold; color: #fff; border: 1px solid #444;">
-                    <span>📆 ${MONTH_NAMES[month]} ${year}</span>
-                    <span style="display: flex; gap: 12px; align-items: center;">
-                        <span style="color: ${totalColor(monthTotal)}; font-size: 14px;">${monthTotal.toLocaleString('ru-RU')} ₽</span>
-                        <span id="${monthIconId}">${monthOpen ? '▲' : '▼'}</span>
-                    </span>
-                </div>
-                <div id="${monthContentId}" class="${monthOpen ? '' : 'hidden'}" style="margin-top: 8px; padding-left: 12px; border-left: 2px solid #444;">`;
-
-            Object.keys(tree[year][month]).sort((a, b) => parseInt(b.split('.')[0]) - parseInt(a.split('.')[0])).forEach(date => {
-                let items = tree[year][month][date]; let dayTotal = 0;
-                items.forEach(i => dayTotal += (i.type === 'expense' ? -i.amount : i.amount));
-                let safeId = date.replace(/\./g, '_');
-
-                const dayContentId = `finance-day-content-${safeId}`;
-                const dayIconId = `finance-day-icon-${safeId}`;
-                const dayOpen = state.has(dayContentId);
-
-                fullHtml += `<div class="day-group" style="margin-bottom: 8px;">
-                    <div class="day-header" onclick="toggleAccordion('${dayContentId}', '${dayIconId}')" style="background: #1f1f1f; padding: 10px 14px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-weight: bold; color: #ccc; border-radius: 6px; border: 1px solid #333;">
-                        <span>📅 ${date}</span>
-                        <span style="display: flex; gap: 12px; align-items: center;">
-                            <span style="color: ${totalColor(dayTotal)}; font-size: 13px;">${dayTotal.toLocaleString('ru-RU')} ₽</span>
-                            <span id="${dayIconId}">${dayOpen ? '▲' : '▼'}</span>
-                        </span>
-                    </div>
-                    <div id="${dayContentId}" class="${dayOpen ? '' : 'hidden'}" style="background: #111; padding: 0 12px; border-radius: 0 0 6px 6px;">`;
-
-                [...items].sort((a, b) => b.id - a.id).forEach(item => {
-                    const sign  = item.type === 'expense' ? '−' : '+';
-                    const color = item.type === 'expense' ? '#ff4444' : '#00ff88';
-                    const label = item.type === 'expense' ? 'Расход' : 'Приход';
-                    fullHtml += `<div class="finance-item">
+                    const matHtml = (item.materials && item.materials.length)
+                        ? item.materials.map(m =>
+                            `<div style="font-size:12px;color:#888;padding-left:12px;">+ ${m.name}: ${m.qty} шт × ${m.price} ${currencySymbol()} = ${m.total} ${currencySymbol()}</div>`
+                          ).join('')
+                        : '';
+                    fullHtml += `<div class="estimate-item">
                         <div class="item-info">
-                            <div class="item-name">${item.category}</div>
-                            <div class="item-details">${label}</div>
+                            <div class="item-name">${item.name}</div>
+                            <div class="item-details">${item.qty} ${item.unit} × ${item.price} ${currencySymbol()}${matHtml}</div>
                         </div>
-                        <div style="display:flex; align-items:center;">
-                            <div class="item-total" style="color:${color};">${sign}${item.amount.toLocaleString('ru-RU')} ₽</div>
-                            <button class="delete-item-btn" onclick="deleteFinance(${item.id})">✕</button>
+                        <div style="display:flex;align-items:center;">
+                            <div class="item-total">${item.total.toLocaleString('ru-RU')} ${currencySymbol()}</div>
+                            <button class="delete-item-btn" onclick="deleteEstimateItem('${item.id}')">×</button>
                         </div>
                     </div>`;
                 });
@@ -1934,90 +4272,540 @@ function renderFinance() {
     });
 
     listDiv.innerHTML = fullHtml;
-
-    const balanceEl = document.getElementById('finance-balance-sum');
-    if (balanceEl) {
-        let incomeTotal = 0;
-        let expenseTotal = 0;
-        financeData.forEach(item => {
-            if (item.type === 'income') incomeTotal += item.amount;
-            if (item.type === 'expense') expenseTotal += item.amount;
-        });
-        let balance = incomeTotal - expenseTotal;
-        balanceEl.innerText = balance.toLocaleString('ru-RU') + ' ' + (settings.currency || '₽');
-        balanceEl.style.color = balance >= 0 ? '#00ff88' : '#ff4444';
-    }
-
-    logStatus(`Финансы обновлены. Открыто блоков: ${openAccordions.finance.size}`);
+    if (totalRow) totalRow.style.display = 'flex';
+    if (totalSumSpan) totalSumSpan.innerText = grandTotal.toLocaleString('ru-RU') + ' ' + currencySymbol();
+    if (exportButtons) exportButtons.style.display = 'flex';
+    logStatus(`Смета обновлена. Открыто блоков: ${openAccordions.smeta.size}`);
 }
 
+function addToEstimate() {
+    const name  = document.getElementById('work-name').value;
+    const qty   = parseFloat(document.getElementById('work-qty').value);
+    const unit  = document.getElementById('work-unit').value;
+    const price = parseFloat(document.getElementById('work-price').value);
+    if (!name || isNaN(qty) || isNaN(price)) { alert('Ошибка: заполните все поля!'); return; }
+
+    const savedPrices = JSON.parse(localStorage.getItem(getStorageKey('prices'))) || {};
+    savedPrices[name.trim().toLowerCase()] = price;
+    localStorage.setItem(getStorageKey('prices'), JSON.stringify(savedPrices));
+
+    currentEstimate.push({ id: Date.now(), name, qty, unit, price, total: qty * price, date: new Date().toLocaleDateString('ru-RU') });
+    localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
+    updateStats();
+
+    document.getElementById('work-name').value  = '';
+    document.getElementById('work-qty').value   = '';
+    document.getElementById('work-price').value = '';
+    renderEstimate();
+}
+
+window.deleteEstimateItem = (id) => {
+    currentEstimate = currentEstimate.filter(i => String(i.id) !== String(id));
+    localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
+    updateStats();
+    renderEstimate();
+};
+
+/* ---------- Финансы: окна ---------- */
+function computeFinanceWindows(objectId) {
+    const rows = financeData.filter(r => (r.objectId || null) === (objectId || null));
+    let estSum = 0, workIn = 0, matBudget = 0, purchases = 0;
+
+    (currentEstimate || []).forEach(e => {
+        const t = Number(e.total) || ((Number(e.qty) || 0) * (Number(e.price) || 0));
+        if (t > 0) estSum += t;
+    });
+
+    rows.forEach(r => {
+        if (r.voided) return;
+        if (r.type === 'income'  && r.bucket === 'work')      workIn    += Number(r.amount) || 0;
+        if (r.type === 'income'  && r.bucket === 'materials') matBudget += Number(r.amount) || 0;
+        if (r.type === 'expense' && r.bucket === 'materials') purchases += Number(r.amount) || 0;
+    });
+
+        let used = 0;
+        if (window.WhCore) {
+            WhCore.getOps()
+                .filter(o => o.status !== 'voided' &&
+                    (o.type === 'out' || (o.type === 'adjust' && Number(o.qty) < 0)))
+                .forEach(o => {
+                    used += Math.abs(Number(o.qty) || 0) * (Number(o.unitCost) || 0);
+                });
+        }
+
+    return {
+        estSum,
+        workIn,
+        workLeft: estSum - workIn,
+        matBudget,
+        purchases,
+        budgetLeft: matBudget - purchases,
+        used
+    };
+}
+
+function fmtMoney(n) {
+    return (Number(n) || 0).toLocaleString('ru-RU') + ' ' + currencySymbol();
+}
+
+/* ---------- Автозапись закупки со склада в финансы ---------- */
+function addWhFinanceRecord() {
+    /* проводку создаёт WhCore.post(); отдельная запись не нужна */
+}
+
+/* ---------- Финансы: рендер ---------- */
+let financeViewMonth = null;
+let financeFilterMode = 'all';
+
+function financeMonthShift(dir) {
+    let base = financeViewMonth;
+    if (!base) {
+        const n = new Date();
+        base = { year: String(n.getFullYear()), month: String(n.getMonth() + 1).padStart(2, '0') };
+    }
+    let y = parseInt(base.year), m = parseInt(base.month) + dir;
+    if (m < 1)  { m = 12; y--; }
+    if (m > 12) { m = 1;  y++; }
+    financeViewMonth = { year: String(y), month: String(m).padStart(2, '0') };
+    renderFinance();
+}
+
+function getFinanceIcon(cat) {
+    const s = (cat || '').toLowerCase();
+    const map = [
+        ['склад','📦'], ['материал','🧱'], ['цемент','🧱'], ['смесь','🧱'], ['штукатур','🧱'],
+        ['пиво','🍺'], ['кофе','☕'], ['еда','🍽'], ['обед','🍽'], ['продукт','🛒'],
+        ['бензин','⛽'], ['гсм','⛽'], ['такси','🚗'], ['транспорт','🚗'], ['доставка','🚚'],
+        ['зарплат','💼'], ['аванс','💼'], ['выплат','💼'], ['заказчик','💼'],
+        ['инструмент','🔨'], ['электр','⚡'], ['сантех','🚿'], ['оплата','💳'],
+        ['аренда','🏠'], ['налог','🧾']
+    ];
+    for (const [key, icon] of map) if (s.includes(key)) return icon;
+    return '📌';
+}
+
+function findFinanceAddBtn() {
+    return Array.from(document.querySelectorAll('button'))
+        .find(b => (b.getAttribute('onclick') || '').includes('addFinanceManual'));
+}
+
+window.startEditFinance = function (id) {
+    const item = financeData.find(i => i.id === id);
+    if (!item) return;
+
+    editingFinanceId = id;
+    document.getElementById('fin-type').value = item.type;
+    document.getElementById('fin-category').value = item.category;
+    document.getElementById('fin-amount').value = item.amount;
+
+    const commentEl = document.getElementById('fin-comment');
+    if (commentEl) commentEl.value = item.comment || '';
+
+    const bucketEl = document.getElementById('fin-bucket');
+    if (bucketEl) {
+        bucketEl.value = item.bucket === 'materials' ? 'materials' : 'work';
+        if (typeof renderFinanceSubcats === 'function') renderFinanceSubcats();
+    }
+
+    const btn = findFinanceAddBtn();
+    if (btn) btn.innerText = 'Сохранить изменения';
+
+    let cancelBtn = document.getElementById('cancel-edit-fin-btn');
+    if (!cancelBtn && btn) {
+        cancelBtn = document.createElement('button');
+        cancelBtn.id = 'cancel-edit-fin-btn';
+        cancelBtn.innerText = 'Отмена';
+        cancelBtn.style.cssText = 'margin-left:8px;background:#333;border:1px solid #555;color:#aaa;border-radius:8px;padding:10px 14px;cursor:pointer;';
+        cancelBtn.onclick = () => cancelEditFinance();
+        btn.parentNode.insertBefore(cancelBtn, btn.nextSibling);
+    }
+    if (cancelBtn) cancelBtn.style.display = 'inline-block';
+
+    logStatus('✏️ Режим редактирования финансовой записи');
+};
+
+function cancelEditFinance() {
+    editingFinanceId = null;
+    document.getElementById('fin-category').value = '';
+    document.getElementById('fin-amount').value = '';
+
+    const commentEl = document.getElementById('fin-comment');
+    if (commentEl) commentEl.value = '';
+
+    const btn = findFinanceAddBtn();
+    if (btn) btn.innerText = 'Добавить';
+
+    const cancelBtn = document.getElementById('cancel-edit-fin-btn');
+    if (cancelBtn) cancelBtn.style.display = 'none';
+
+    logStatus('Редактирование отменено');
+}
+
+window.setFinanceFilter = function (mode) {
+    financeFilterMode = mode;
+    renderFinance();
+};
+
+window.addFinanceManual = function () {
+    const type = document.getElementById('fin-type').value;
+    const categoryEl = document.getElementById('fin-category');
+    const category = categoryEl.value.trim();
+
+    const commentEl = document.getElementById('fin-comment');
+    const comment = commentEl ? commentEl.value.trim() : '';
+
+    const amountRaw = document.getElementById('fin-amount').value;
+    const amount = parseFloat(String(amountRaw).replace(',', '.'));
+
+    if (!category || isNaN(amount) || amount <= 0) {
+        alert('Заполните название и сумму!');
+        return;
+    }
+
+    const bucket = (document.getElementById('fin-bucket') || {}).value || 'work';
+    const catFixed = normalizeFinanceCategory(category, bucket);
+
+    if (editingFinanceId !== null) {
+        const idx = financeData.findIndex(i => i.id === editingFinanceId);
+        if (idx !== -1) {
+            financeData[idx] = {
+                ...financeData[idx],
+                type,
+                category: catFixed,
+                comment,
+                amount,
+                bucket,
+                objectId: finCurObjectId()
+            };
+        }
+        editingFinanceId = null;
+    } else {
+        financeData.push({
+            id: Date.now(),
+            type,
+            category: catFixed,
+            comment,
+            amount,
+            date: new Date().toISOString(),
+            bucket,
+            objectId: finCurObjectId(),
+            source: 'manual',
+            estimateId: null
+        });
+    }
+
+    localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
+
+    categoryEl.value = '';
+    if (commentEl) commentEl.value = '';
+    document.getElementById('fin-amount').value = '';
+
+    const btn = findFinanceAddBtn();
+    if (btn) btn.innerText = 'Добавить';
+
+    const cancelBtn = document.getElementById('cancel-edit-fin-btn');
+    if (cancelBtn) cancelBtn.style.display = 'none';
+
+    renderFinance();
+    renderFinanceWindows();
+    statusDiv.innerText = '✅ Готово!';
+    statusDiv.style.color = '#00ff88';
+    setTimeout(() => { statusDiv.innerText = ''; }, 2000);
+};
+
 window.deleteFinance = (id) => {
+    const record = financeData.find(i => i.id === id);
+
+    if (record && isWarehouseLinkedFinance(record)) {
+        alert(
+            'Эта запись связана со складской операцией.\n' +
+            'Отмените операцию в истории материала (🕘) — тогда склад и финансы пересчитаются вместе.'
+        );
+        return;
+    }
+
     financeData = financeData.filter(i => i.id !== id);
     localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
     renderFinance();
 };
-window.clearAllFinance = () => { if (confirm("Удалить ВСЕ финансовые записи?")) { financeData = []; localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData)); renderFinance(); } };
 
-let diaryData = JSON.parse(localStorage.getItem(getStorageKey('diary'))) || [];
-function renderDiary() {
-    const listDiv = document.getElementById('diary-list');
+window.clearAllFinance = () => {
+    const hasLinked = financeData.some(isWarehouseLinkedFinance);
+
+    if (hasLinked) {
+        alert(
+            'В финансах есть записи, созданные складом.\n' +
+            'Полная очистка удалит деньги, но оставит склад.\n\n' +
+            'Отмените складские операции в истории материала (🕘) ' +
+            'или используйте «Очистить объект» на складе.'
+        );
+        return;
+    }
+
+    if (!confirm('Удалить ВСЕ финансовые записи?')) return;
+
+    financeData = [];
+    localStorage.setItem(getStorageKey('finance'), '[]');
+    renderFinance();
+};
+
+/* ---------- Движения склада как записи журнала (отключено) ---------- */
+function movementDisplayRecords() {
+    return [];
+}
+
+function renderFinance() {
+    const listDiv = document.getElementById('finance-list');
     if (!listDiv) return;
+    renderFinanceWindows();
 
-    let tree = {};
-    diaryData.forEach(item => {
-        let parts = item.date.split('.');
-        let year = parts[2]; let month = parts[1];
+    const moneyOf = i => i.isMovement ? 0 : (i.type === 'expense' ? -i.amount : i.amount);
+    const matchesFilter = i => {
+        if (financeFilterMode === 'all') return true;
+        if (financeFilterMode === 'income') return i.type === 'income' || i.type === 'whin';
+        return i.type === 'expense' || i.type === 'whout';
+    };
+
+    const tree = {};
+    financeData.forEach(item => {
+        if (item.voided) return;
+        const d = new Date(item.date);
+        if (isNaN(d)) return;
+        const year = String(d.getFullYear());
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
         if (!tree[year]) tree[year] = {};
         if (!tree[year][month]) tree[year][month] = {};
-        if (!tree[year][month][item.date]) tree[year][month][item.date] = [];
-        tree[year][month][item.date].push(item);
+        if (!tree[year][month][day]) tree[year][month][day] = [];
+        tree[year][month][day].push(item);
     });
 
-    const state = openAccordions.diary;
-    let sortedYears = Object.keys(tree).sort((a, b) => parseInt(b) - parseInt(a));
-    let fullHtml = '';
+    movementDisplayRecords().forEach(item => {
+        if (!tree[item.year]) tree[item.year] = {};
+        if (!tree[item.year][item.month]) tree[item.year][item.month] = {};
+        if (!tree[item.year][item.month][item.day]) tree[item.year][item.month][item.day] = [];
+        tree[item.year][item.month][item.day].push(item);
+    });
+
+    const state = openAccordions.finance;
+    const sortedYears = Object.keys(tree).sort((a, b) => parseInt(b) - parseInt(a));
+
+    const chipStyle = active => 'padding:7px 14px;border-radius:18px;font-size:13px;cursor:pointer;border:1px solid ' + (active ? '#00c2ff' : '#444') + ';background:' + (active ? '#0d2a33' : '#151515') + ';color:' + (active ? '#00c2ff' : '#888') + ';';
+    const chipsHtml = '<div style="display:flex;gap:8px;margin-bottom:12px;">' +
+        '<button onclick="setFinanceFilter(\'all\')" style="' + chipStyle(financeFilterMode === 'all') + '">Все</button>' +
+        '<button onclick="setFinanceFilter(\'income\')" style="' + chipStyle(financeFilterMode === 'income') + '">↑ Приход</button>' +
+        '<button onclick="setFinanceFilter(\'expense\')" style="' + chipStyle(financeFilterMode === 'expense') + '">↓ Расход</button>' +
+        '</div>';
+
+    const now = new Date();
+    const sel = financeViewMonth || { year: String(now.getFullYear()), month: String(now.getMonth() + 1).padStart(2, '0') };
+    const monthItems = (tree[sel.year] && tree[sel.year][sel.month]) ? Object.values(tree[sel.year][sel.month]).flat() : [];
+
+    const fmtRub = n => (n < 0 ? '−' : '') + Math.abs(Math.round(n)).toLocaleString('ru-RU') + ' ' + currencySymbol();
+    let monthIncome = 0, monthExpense = 0, monthRevenue = 0, monthCost = 0;
+    const catSums = {};
+    monthItems.forEach(item => {
+        if (item.isMovement) return;
+        if (item.type === 'expense') { monthExpense += item.amount; catSums[item.category] = (catSums[item.category] || 0) + item.amount; }
+        else if (item.type === 'sale') { monthRevenue += item.amount || 0; monthCost += item.cost || 0; }
+        else { monthIncome += item.amount; }
+    });
+
+    const monthNet = monthIncome + monthRevenue - monthExpense;
+    const monthProfit = monthRevenue - monthCost;
+    const margin = monthRevenue > 0 ? Math.round(monthProfit / monthRevenue * 100) : null;
+    const monthPct = monthIncome > 0 ? Math.min(100, Math.round(monthExpense / monthIncome * 100)) : (monthExpense > 0 ? 100 : 0);
+    const barColor = monthPct >= 100 ? '#ff4444' : (monthPct >= 80 ? '#ff9800' : '#00ff88');
+
+    const topCats = Object.entries(catSums).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    const maxCat = topCats.length ? topCats[0][1] : 0;
+
+    const summaryHtml = `
+    <div style="background:linear-gradient(135deg,#1a2a33,#0d1a20);border:1px solid #00c2ff;border-radius:16px;padding:16px;margin-bottom:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+            <button onclick="financeMonthShift(-1)" style="background:#111;border:1px solid #00c2ff;color:#00c2ff;border-radius:8px;padding:4px 10px;cursor:pointer;font-size:12px;">‹</button>
+            <div style="color:#888;font-size:12px;letter-spacing:0.5px;">СВОДКА ЗА ${MONTH_NAMES[sel.month].toUpperCase()} ${sel.year}</div>
+            <button onclick="financeMonthShift(1)" style="background:#111;border:1px solid #00c2ff;color:#00c2ff;border-radius:8px;padding:4px 10px;cursor:pointer;font-size:12px;">›</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+            <div style="background:rgba(0,255,136,0.06);border-radius:12px;padding:10px 12px;">
+                <div style="color:#666;font-size:11px;">Приход (деньги)</div>
+                <div style="color:#00ff88;font-size:17px;font-weight:bold;margin-top:2px;">+${fmtRub(monthIncome)}</div>
+            </div>
+            <div style="background:rgba(255,68,68,0.06);border-radius:12px;padding:10px 12px;">
+                <div style="color:#666;font-size:11px;">Расход (деньги)</div>
+                <div style="color:#ff4444;font-size:17px;font-weight:bold;margin-top:2px;">−${fmtRub(monthExpense)}</div>
+            </div>
+        </div>
+        <div style="background:rgba(0,194,255,0.1);border:1px solid rgba(0,194,255,0.3);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <div>
+                <div style="color:#888;font-size:11px;">ИТОГ ЗА МЕСЯЦ (Денежный поток)</div>
+                <div style="color:${monthNet >= 0 ? '#00ff88' : '#ff4444'};font-size:20px;font-weight:bold;margin-top:2px;">${monthNet >= 0 ? '+' : ''}${fmtRub(monthNet)}</div>
+            </div>
+        </div>
+        <div style="color:#666;font-size:11px;margin:10px 0 4px;">Расход съел ${monthPct}% прихода</div>
+        <div style="background:#111;border-radius:6px;height:8px;overflow:hidden;">
+            <div style="width:${monthPct}%;height:100%;background:${barColor};transition:width 0.3s;"></div>
+        </div>
+        ${topCats.length ? `
+        <div style="margin-top:12px;">
+            ${topCats.map(([cat, sum]) => `
+                <div style="margin-bottom:6px;">
+                    <div style="display:flex;justify-content:space-between;font-size:12px;color:#aaa;">
+                        <span>${getFinanceIcon(cat)} ${cat}</span><span style="color:#ff4444;">−${sum.toLocaleString('ru-RU')} ${currencySymbol()}</span>
+                    </div>
+                    <div style="background:#222;border-radius:4px;height:5px;overflow:hidden;">
+                        <div style="width:${maxCat ? Math.round(sum / maxCat * 100) : 0}%;height:100%;background:#ff4444;opacity:0.7;"></div>
+                    </div>
+                </div>`).join('')}
+        </div>` : ''}
+    </div>`;
+
+    const totalColor = t => t >= 0 ? '#00ff88' : '#ff4444';
+
+    if (sortedYears.length === 0) {
+        listDiv.innerHTML = summaryHtml + chipsHtml + '<p style="color:#666;font-size:14px;text-align:center;padding:20px 0;">Записей пока нет</p>';
+        const balanceEl = document.getElementById('finance-balance-sum');
+        if (balanceEl) balanceEl.innerText = '0 ' + currencySymbol();
+        return;
+    }
+
+    let fullHtml = (function () {
+        const last = financeData
+            .filter(function (i) { return !i.voided; })
+            .sort(function (a, b) {
+                const timeOf = function (x) {
+                    if (x.ts) {
+                        const n = Number(x.ts);
+                        if (!isNaN(n)) return n;
+                    }
+                    if (x.date) {
+                        const d = new Date(x.date).getTime();
+                        if (!isNaN(d)) return d;
+                    }
+                    return Number(x.id) || 0;
+                };
+                return timeOf(b) - timeOf(a);
+            })
+            .slice(0, 5);
+
+        if (!last.length) return '';
+
+        let h = '<div style="background:#111;border:1px solid #333;border-radius:12px;padding:12px;margin-bottom:14px;">';
+        h += '<div style="color:#00c2ff;font-size:12px;font-weight:bold;letter-spacing:0.5px;margin-bottom:6px;">ПОСЛЕДНИЕ ОПЕРАЦИИ</div>';
+
+        last.forEach(function (item) {
+            const exp = item.type === 'expense';
+            const title = escapeHtml(String(item.category || '') +
+                (item.comment ? ' ' + item.comment : ''));
+
+            h += '<div onclick="startEditFinance(' + item.id + ')" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #1a1a1a;cursor:pointer;">' +
+                '<div style="min-width:0;">' +
+                    '<div style="color:#fff;font-size:13px;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + title + '</div>' +
+                    '<div style="color:#666;font-size:11px;">' + (exp ? 'Расход' : 'Приход') + '</div>' +
+                '</div>' +
+                '<div style="color:' + (exp ? '#ff4444' : '#00ff88') + ';font-size:13px;font-weight:bold;white-space:nowrap;">' +
+                    (exp ? '−' : '+') + Number(item.amount || 0).toLocaleString('ru-RU') + ' ' + currencySymbol() +
+                '</div>' +
+            '</div>';
+        });
+
+        return h + '</div>';
+    })();
 
     sortedYears.forEach(year => {
-        const yearContentId = `diary-year-content-${year}`;
-        const yearIconId = `diary-year-icon-${year}`;
+        let yearTotal = 0;
+        Object.values(tree[year]).forEach(m => Object.values(m).forEach(d => d.forEach(i => yearTotal += moneyOf(i))));
+
+        const yearContentId = `finance-year-content-${year}`;
+        const yearIconId = `finance-year-icon-${year}`;
         const yearOpen = state.has(yearContentId);
 
-        fullHtml += `<div class="year-group" style="margin-bottom: 15px;">
-            <div class="year-header" onclick="toggleAccordion('${yearContentId}', '${yearIconId}')" style="background: linear-gradient(135deg, #1a2a33, #0d1a20); padding: 15px 18px; border-radius: 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 17px; font-weight: bold; color: #00c2ff; border: 1px solid #00c2ff;">
+        fullHtml += `<div class="year-group" style="margin-bottom:15px;">
+            <div class="year-header" onclick="toggleAccordion('${yearContentId}','${yearIconId}')" style="background:linear-gradient(135deg,#1a2a33,#0d1a20);padding:15px 18px;border-radius:10px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-size:17px;font-weight:bold;color:#00c2ff;border:1px solid #00c2ff;">
                 <span>📅 ${year} год</span>
-                <span id="${yearIconId}">${yearOpen ? '▲' : '▼'}</span>
+                <span style="display:flex;gap:12px;align-items:center;">
+                    <span style="color:${totalColor(yearTotal)};font-size:15px;">${yearTotal.toLocaleString('ru-RU')} ${currencySymbol()}</span>
+                    <span id="${yearIconId}">${yearOpen ? '▲' : '▼'}</span>
+                </span>
             </div>
-            <div id="${yearContentId}" class="${yearOpen ? '' : 'hidden'}" style="margin-top: 10px; padding-left: 12px; border-left: 2px solid #00c2ff;">`;
+            <div id="${yearContentId}" class="${yearOpen ? '' : 'hidden'}" style="margin-top:10px;padding-left:12px;border-left:2px solid #00c2ff;">`;
 
-        Object.keys(tree[year]).sort((a, b) => parseInt(b) - parseInt(a)).forEach(month => {
-            let key = year + '-' + month;
-            const monthContentId = `diary-month-content-${key}`;
-            const monthIconId = `diary-month-icon-${key}`;
+        let monthKeys = Object.keys(tree[year]).sort((a, b) => parseInt(b) - parseInt(a));
+        if (financeFilterMode !== 'all') {
+            monthKeys = monthKeys.filter(month => Object.values(tree[year][month]).some(d =>
+                d.some(i => matchesFilter(i))));
+        }
+
+        monthKeys.forEach(month => {
+            const key = year + '-' + month;
+            let monthTotal = 0;
+            Object.values(tree[year][month]).forEach(d => d.forEach(i => monthTotal += moneyOf(i)));
+
+            const monthContentId = `finance-month-content-${key}`;
+            const monthIconId = `finance-month-icon-${key}`;
             const monthOpen = state.has(monthContentId);
 
-            fullHtml += `<div class="month-group" style="margin-bottom: 12px;">
-                <div class="month-header" onclick="toggleAccordion('${monthContentId}', '${monthIconId}')" style="background: #222; padding: 12px 16px; border-radius: 8px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-weight: bold; color: #fff; border: 1px solid #444;">
+            fullHtml += `<div class="month-group" style="margin-bottom:12px;">
+                <div class="month-header" onclick="toggleAccordion('${monthContentId}','${monthIconId}')" style="background:#222;padding:12px 16px;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:bold;color:#fff;border:1px solid #444;">
                     <span>📆 ${MONTH_NAMES[month]} ${year}</span>
-                    <span id="${monthIconId}">${monthOpen ? '▲' : '▼'}</span>
+                    <span style="display:flex;gap:12px;align-items:center;">
+                        <span style="color:${totalColor(monthTotal)};font-size:14px;">${monthTotal.toLocaleString('ru-RU')} ${currencySymbol()}</span>
+                        <span id="${monthIconId}">${monthOpen ? '▲' : '▼'}</span>
+                    </span>
                 </div>
-                <div id="${monthContentId}" class="${monthOpen ? '' : 'hidden'}" style="margin-top: 8px; padding-left: 12px; border-left: 2px solid #444;">`;
+                <div id="${monthContentId}" class="${monthOpen ? '' : 'hidden'}" style="margin-top:8px;padding-left:12px;border-left:2px solid #444;">`;
 
-            Object.keys(tree[year][month]).sort((a, b) => parseInt(b.split('.')[0]) - parseInt(a.split('.')[0])).forEach(date => {
-                let items = tree[year][month][date];
-                let safeId = date.replace(/\./g, '_');
-                const dayContentId = `diary-day-content-${safeId}`;
-                const dayIconId = `diary-day-icon-${safeId}`;
+            Object.keys(tree[year][month]).sort((a, b) => parseInt(b) - parseInt(a)).forEach(day => {
+                const items = tree[year][month][day];
+                let dayTotal = 0;
+                items.forEach(i => dayTotal += moneyOf(i));
+                const safeId = `${year}_${month}_${day}`;
+                const dayContentId = `finance-day-content-${safeId}`;
+                const dayIconId = `finance-day-icon-${safeId}`;
                 const dayOpen = state.has(dayContentId);
 
-                fullHtml += `<div class="day-group" style="margin-bottom: 8px;">
-                    <div class="day-header" onclick="toggleAccordion('${dayContentId}', '${dayIconId}')" style="background: #1f1f1f; padding: 10px 14px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-weight: bold; color: #ccc; border-radius: 6px; border: 1px solid #333;">
-                        <span>📅 ${date}</span>
-                        <span id="${dayIconId}">${dayOpen ? '▲' : '▼'}</span>
+                fullHtml += `<div class="day-group" style="margin-bottom:8px;">
+                    <div class="day-header" onclick="toggleAccordion('${dayContentId}','${dayIconId}')" style="background:#1f1f1f;padding:10px 14px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:bold;color:#ccc;border-radius:6px;border:1px solid #333;">
+                        <span>📅 ${day}.${month}.${year}</span>
+                        <span style="display:flex;gap:12px;align-items:center;">
+                            <span style="color:${totalColor(dayTotal)};font-size:13px;">${dayTotal.toLocaleString('ru-RU')} ${currencySymbol()}</span>
+                            <span id="${dayIconId}">${dayOpen ? '▲' : '▼'}</span>
+                        </span>
                     </div>
-                    <div id="${dayContentId}" class="${dayOpen ? '' : 'hidden'}" style="background: #111; padding: 0 12px; border-radius: 0 0 6px 6px;">`;
+                    <div id="${dayContentId}" class="${dayOpen ? '' : 'hidden'}" style="background:#111;padding:0 12px;border-radius:0 0 6px 6px;">`;
 
-                [...items].sort((a, b) => b.id - a.id).forEach(item => {
-                    fullHtml += `<div class="diary-item"><div class="item-info"><div class="item-name">${item.text || item.name || ''}</div></div><button class="delete-item-btn" onclick="deleteDiary(${item.id})">✕</button></div>`;
+                [...items].sort((a, b) => (b.ts || b.id) - (a.ts || a.id)).forEach(item => {
+                    if (!matchesFilter(item)) return;
+
+                    if (item.isMovement) {
+                        const isOut = item.type === 'whout';
+                        const color = isOut ? '#ff9800' : '#4caf50';
+                        fullHtml += `<div class="finance-item" style="display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid #1a1a1a;">
+                            <div style="width:30px;height:30px;border-radius:50%;background:#152030;display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;">📦</div>
+                            <div style="flex:1;min-width:0;">
+                                <div style="color:#fff;font-size:14px;font-weight:bold;">${item.category} 📦</div>
+                                <div style="color:#666;font-size:11px;">Склад: ${isOut ? 'списание' : 'приход'} ${item.qty} ${item.unit} × ${item.unitPrice.toLocaleString('ru-RU')} ${currencySymbol()}</div>
+                            </div>
+                            <div style="color:${color};font-size:13px;font-weight:bold;flex-shrink:0;">${item.amount.toLocaleString('ru-RU')} ${currencySymbol()}</div>
+                        </div>`;
+                        return;
+                    }
+
+                    const isExpense = item.type === 'expense';
+                    const srcTag = item.source === 'warehouse' ? ' (склад)' : '';
+                    fullHtml += `<div class="finance-item" style="display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid #1a1a1a;">
+                        <div style="width:4px;align-self:stretch;border-radius:2px;background:${isExpense ? '#ff4444' : '#00ff88'};flex-shrink:0;"></div>
+                        <div style="flex:1;min-width:0;">
+                            <div style="color:#fff;font-size:14px;font-weight:bold;">${item.category}${item.comment ? ' ' + escapeHtml(item.comment) : ''}${srcTag}</div>
+                            <div style="color:#666;font-size:11px;">${isExpense ? 'Расход' : 'Приход'}</div>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                            <div style="color:${isExpense ? '#ff4444' : '#00ff88'};font-size:14px;font-weight:bold;">${isExpense ? '−' : '+'}${item.amount.toLocaleString('ru-RU')} ${currencySymbol()}</div>
+                            <button class="delete-item-btn" onclick="startEditFinance(${item.id})" title="Редактировать">✏️</button>
+                            <button class="delete-item-btn" onclick="deleteFinance(${item.id})">✕</button>
+                        </div>
+                    </div>`;
                 });
                 fullHtml += `</div></div>`;
             });
@@ -2026,117 +4814,109 @@ function renderDiary() {
         fullHtml += `</div></div>`;
     });
 
-    listDiv.innerHTML = fullHtml;
-    logStatus(`Дневник обновлён. Открыто блоков: ${openAccordions.diary.size}`);
+    listDiv.innerHTML = summaryHtml + chipsHtml + fullHtml;
+
+    const balanceEl = document.getElementById('finance-balance-sum');
+    if (balanceEl) {
+        let incomeTotal = 0, expenseTotal = 0;
+        financeData.forEach(item => {
+            if (item.voided) return;
+            if (item.type === 'income')  incomeTotal  += item.amount;
+            if (item.type === 'expense') expenseTotal += item.amount;
+        });
+        const balance = incomeTotal - expenseTotal;
+        balanceEl.innerText = balance.toLocaleString('ru-RU') + ' ' + currencySymbol();
+        balanceEl.style.color = balance >= 0 ? '#00ff88' : '#ff4444';
+    }
+
+    logStatus(`Финансы обновлены. Открыто блоков: ${openAccordions.finance.size}`);
 }
 
-document.getElementById('add-diary-btn').addEventListener('click', () => {
-    const val = document.getElementById('diary-input').value.trim();
-    if (!val) return;
-    const now = new Date();
-    diaryData.push({
-        id: Date.now(),
-        text: val,
-        date: now.toLocaleDateString('ru-RU'),
-        time: now.toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'})
+/* ---------- Тумблер «Записывать закупки со склада в финансы» ---------- */
+function ensureWarehouseLinkToggle() {
+    const settingsView = document.getElementById('view-settings');
+    if (!settingsView) return;
+    if (document.getElementById('setting-link-wh')) return;
+
+    const autosaveCb = document.getElementById('setting-autosave');
+    if (!autosaveCb) return;
+
+    let card = autosaveCb;
+    while (card && card !== settingsView) {
+        const st = window.getComputedStyle(card);
+        if (st.borderRadius !== '0px' && st.background.includes('rgb') && parseInt(st.paddingTop) >= 10) break;
+        card = card.parentElement;
+    }
+    const cardFinal = (card && card !== settingsView) ? card : autosaveCb.parentElement;
+
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;align-items:center;gap:12px;padding:14px 16px;background:#151515;border:1px solid #333;border-radius:10px;margin-top:12px;';
+    wrap.innerHTML = '<input type="checkbox" id="setting-link-wh" style="width:20px;height:20px;accent-color:#00c2ff;flex-shrink:0;">' +
+        '<label for="setting-link-wh" style="color:#ccc;font-size:14px;cursor:pointer;">Записывать закупки со склада в финансы</label>';
+
+    if (cardFinal.parentNode) cardFinal.parentNode.insertBefore(wrap, cardFinal.nextSibling);
+    else settingsView.appendChild(wrap);
+
+    const cb = document.getElementById('setting-link-wh');
+    cb.checked = settings.linkWarehouseToFinance !== false;
+    cb.addEventListener('change', function () {
+        settings.linkWarehouseToFinance = this.checked;
+        localStorage.setItem('my_settings', JSON.stringify(settings));
+        statusDiv.innerText = this.checked ? '✅ Связка склад → финансы ВКЛ' : '❌ Связка склад → финансы ВЫКЛ';
+        statusDiv.style.color = this.checked ? '#00ff88' : '#ff4444';
+        setTimeout(() => { statusDiv.innerText = ''; }, 2000);
     });
-    localStorage.setItem(getStorageKey('diary'), JSON.stringify(diaryData));
-    document.getElementById('diary-input').value = '';
-    renderDiary();
-});
-window.deleteDiary = (id) => {
-    diaryData = diaryData.filter(i => i.id !== id);
-    localStorage.setItem(getStorageKey('diary'), JSON.stringify(diaryData));
-    renderDiary();
-};
-window.clearAllDiary = () => { if (confirm("Удалить ВСЕ записи дневника?")) { diaryData = []; localStorage.setItem(getStorageKey('diary'), JSON.stringify(diaryData)); renderDiary(); } };
-
-let remindersData = JSON.parse(localStorage.getItem(getStorageKey('reminders'))) || [];
-window.addReminderManual = function() {
-    const textInput = document.getElementById('rem-text').value.trim();
-    const dateInput = document.getElementById('rem-date').value;
-    const timeInput = document.getElementById('rem-time').value;
-    if (!textInput || !dateInput || !timeInput) { alert("Заполните текст, дату и время!"); return; }
-    const targetDate = new Date(dateInput + 'T' + timeInput);
-    const timestamp = targetDate.getTime();
-    if (timestamp < Date.now()) { alert("Нельзя ставить напоминание на прошлое время!"); return; }
-    if (window.AndroidApp && window.AndroidApp.setAlarm) { window.AndroidApp.setAlarm(timestamp, textInput); }
-    remindersData.push({ id: Date.now(), text: textInput, time: timestamp, dateStr: targetDate.toLocaleString('ru-RU') });
-    localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData));
-    renderReminders();
-    document.getElementById('rem-text').value = ''; document.getElementById('rem-date').value = ''; document.getElementById('rem-time').value = '';
-    statusDiv.innerText = "✅ Напоминание добавлено!"; statusDiv.style.color = "#00ff88"; setTimeout(()=>{statusDiv.innerText='';}, 2000);
-};
-// ===== Проверка напоминаний (страховка, если Java-будильник молчит) =====
-function showReminder(rem) {
-    const msg = '⏰ НАПОМИНАНИЕ: ' + (rem.text || 'Без названия');
-    if (window.AndroidApp && window.AndroidApp.showToast) {
-        window.AndroidApp.showToast(msg);
-    } else {
-        alert(msg);
-    }
-    logStatus('Сработало: ' + (rem.text || 'напоминание'));
 }
 
-function startReminderCheck() {
-    if (window._reminderInterval) return; // не запускаем дважды
-    window._reminderInterval = setInterval(() => {
-        const now = Date.now();
-        let triggered = false;
-        remindersData.forEach(rem => {
-            if (rem.time && now >= rem.time) {
-                showReminder(rem);
-                rem.time = null; // чтобы не сработало повторно
-                triggered = true;
-            }
-        });
-        if (triggered) {
-            localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData));
-            renderReminders();
-        }
-    }, 10000);
-}
-
-startReminderCheck();
-
-function renderReminders() {
-    const listDiv = document.getElementById('reminders-list');
-    let active = remindersData.filter(r => r.time > Date.now()).sort((a,b) => a.time - b.time);
-    let past = remindersData.filter(r => r.time <= Date.now()).sort((a,b) => b.time - a.time);
-    if (active.length === 0 && past.length === 0) { listDiv.innerHTML = '<p style="color: #666; font-size: 14px; text-align: center;">Нет напоминаний</p>'; return; }
-    let html = '';
-    if (active.length > 0) {
-        html += '<h4 style="color: #00c2ff; margin-bottom: 10px;">Активные:</h4>';
-        active.forEach(r => {
-            html += `<div class="reminder-item"><div class="reminder-info"><div class="reminder-text">${r.text}</div><div class="reminder-time">⏰ ${r.dateStr}</div></div><button class="delete-item-btn" onclick="deleteReminder(${r.id})">✕</button></div>`;
-        });
-    }
-    if (past.length > 0) {
-        html += '<h4 style="color: #666; margin-top: 20px; margin-bottom: 10px;">Прошедшие:</h4>';
-        past.forEach(r => {
-            html += `<div class="reminder-item" style="opacity: 0.5;"><div class="reminder-info"><div class="reminder-text">${r.text}</div><div class="reminder-time">⏰ ${r.dateStr}</div></div><button class="delete-item-btn" onclick="deleteReminder(${r.id})">✕</button></div>`;
-        });
-    }
-    listDiv.innerHTML = html;
-}
-window.deleteReminder = (id) => { remindersData = remindersData.filter(r => r.id !== id); localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData)); renderReminders(); };
-window.clearAllReminders = () => { if (confirm("Удалить все напоминания?")) { remindersData = []; localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData)); renderReminders(); } };
-
-let warehouseData = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
-
-// Экспорт PDF
+/* ---------- PDF сметы ---------- */
 function createPdfHtml() {
-    const dateStr = new Date().toLocaleDateString('ru-RU'); const docNumber = Math.floor(Date.now() / 1000).toString().slice(-4);
+    const dateStr = new Date().toLocaleDateString('ru-RU');
+    const docNumber = Math.floor(Date.now() / 1000).toString().slice(-4);
     let rowsHtml = ''; let total = 0;
-    currentEstimate.forEach((item, index) => { total += item.total; rowsHtml += `<tr><td style="border: 1px solid #000; padding: 10px; text-align: center;">${index + 1}</td><td style="border: 1px solid #000; padding: 10px;">${item.name}</td><td style="border: 1px solid #000; padding: 10px; text-align: center;">${item.unit}</td><td style="border: 1px solid #000; padding: 10px; text-align: right;">${item.qty}</td><td style="border: 1px solid #000; padding: 10px; text-align: right;">${item.price.toLocaleString('ru-RU')} ₽</td><td style="border: 1px solid #000; padding: 10px; text-align: right; font-weight: bold;">${item.total.toLocaleString('ru-RU')} ₽</td></tr>`; });
+    currentEstimate.forEach((item, index) => {
+        total += item.total;
+        rowsHtml += `<tr>
+            <td style="border:1px solid #000;padding:10px;text-align:center;">${index + 1}</td>
+            <td style="border:1px solid #000;padding:10px;">${item.name}</td>
+            <td style="border:1px solid #000;padding:10px;text-align:center;">${item.unit}</td>
+            <td style="border:1px solid #000;padding:10px;text-align:right;">${item.qty}</td>
+            <td style="border:1px solid #000;padding:10px;text-align:right;">${item.price.toLocaleString('ru-RU')} ${currencySymbol()}</td>
+            <td style="border:1px solid #000;padding:10px;text-align:right;font-weight:bold;">${item.total.toLocaleString('ru-RU')} ${currencySymbol()}</td>
+        </tr>`;
+    });
 
     const savedLogo = localStorage.getItem('my_logo');
-    let logoHtml = savedLogo ? `<img src="${savedLogo}" style="max-height: 80px; max-width: 150px; object-fit: contain; margin-bottom: 10px;">` : '';
+    const logoHtml = savedLogo ? `<img src="${savedLogo}" style="max-height:80px;max-width:150px;object-fit:contain;margin-bottom:10px;">` : '';
+    const companyStr = settings.company ? `<b>${settings.company}</b><br>` : '';
+    const phoneStr   = settings.phone   ? `<br>Тел: ${settings.phone}` : '';
 
-    let companyStr = settings.company ? `<b>${settings.company}</b><br>` : '';
-    let phoneStr = settings.phone ? `<br>Тел: ${settings.phone}` : '';
-
-    return `<div style="font-family: 'Times New Roman', Times, serif; color: #000; background: #fff; padding: 40px; width: 800px;"><div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 30px;"><div><h1 style="margin: 0; font-size: 28px; text-transform: uppercase;">Смета на работы</h1><p style="margin: 5px 0 0 0; font-size: 14px; color: #555;">№ ${docNumber} от ${dateStr}<br>Объект: ${currentObject}</p></div><div style="text-align: right;">${logoHtml}<p style="margin: 0; font-size: 14px;">${companyStr}Исполнитель${phoneStr}</p><p style="margin: 5px 0 0 0; font-size: 14px;">Сформировано в «ALVENIMA»</p></div></div><table style="width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 20px;"><thead><tr style="background: #eee;"><th style="border: 1px solid #000; padding: 10px;">№</th><th style="border: 1px solid #000; padding: 10px; text-align: left;">Наименование работ</th><th style="border: 1px solid #000; padding: 10px;">Ед. изм.</th><th style="border: 1px solid #000; padding: 10px;">Кол-во</th><th style="border: 1px solid #000; padding: 10px;">Цена за ед.</th><th style="border: 1px solid #000; padding: 10px;">Сумма</th></tr></thead><tbody>${rowsHtml}</tbody></table><div style="text-align: right; margin-bottom: 50px;"><h2 style="margin: 0; font-size: 20px; border-bottom: 2px solid #000; display: inline-block; padding-bottom: 5px;">ИТОГО: ${total.toLocaleString('ru-RU')} ₽</h2></div><div style="display: flex; justify-content: space-between; margin-top: 50px; font-size: 14px;"><div style="width: 45%;"><p style="margin: 0 0 20px 0;"><b>Заказчик:</b></p><div style="border-bottom: 1px solid #000; width: 100%; margin-bottom: 5px;"></div><p style="margin: 0; font-size: 12px; text-align: center; color: #555;">(подпись)</p></div><div style="width: 45%;"><p style="margin: 0 0 20px 0;"><b>Исполнитель:</b></p><div style="border-bottom: 1px solid #000; width: 100%; margin-bottom: 5px;"></div><p style="margin: 0; font-size: 12px; text-align: center; color: #555;">(подпись)</p></div></div></div>`;
+    return `<div style="font-family:'Times New Roman',Times,serif;color:#000;background:#fff;padding:40px;width:800px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:30px;">
+            <div>
+                <h1 style="margin:0;font-size:28px;text-transform:uppercase;">Смета на работы</h1>
+                <p style="margin:5px 0 0 0;font-size:14px;color:#555;">№ ${docNumber} от ${dateStr}<br>Объект: ${currentObject}</p>
+            </div>
+            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}Исполнитель${phoneStr}</p></div>
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:20px;">
+            <thead><tr style="background:#eee;">
+                <th style="border:1px solid #000;padding:10px;">№</th>
+                <th style="border:1px solid #000;padding:10px;text-align:left;">Наименование работ</th>
+                <th style="border:1px solid #000;padding:10px;">Ед. изм.</th>
+                <th style="border:1px solid #000;padding:10px;">Кол-во</th>
+                <th style="border:1px solid #000;padding:10px;">Цена за ед.</th>
+                <th style="border:1px solid #000;padding:10px;">Сумма</th>
+            </tr></thead>
+            <tbody>${rowsHtml}</tbody>
+        </table>
+        <div style="text-align:right;margin-bottom:50px;">
+            <h2 style="margin:0;font-size:20px;color:#000;border-bottom:2px solid #000;display:inline-block;padding-bottom:5px;">ИТОГО: ${total.toLocaleString('ru-RU')} ${currencySymbol()}</h2>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-top:50px;font-size:14px;">
+            <div style="width:45%;"><p style="margin:0 0 20px 0;"><b>Заказчик:</b></p><div style="border-bottom:1px solid #000;width:100%;margin-bottom:5px;"></div><p style="margin:0;font-size:12px;text-align:center;color:#555;">(подпись)</p></div>
+            <div style="width:45%;"><p style="margin:0 0 20px 0;"><b>Исполнитель:</b></p><div style="border-bottom:1px solid #000;width:100%;margin-bottom:5px;"></div><p style="margin:0;font-size:12px;text-align:center;color:#555;">(подпись)</p></div>
+        </div>
+    </div>`;
 }
 
 async function generatePdfDoc() {
@@ -2146,17 +4926,20 @@ async function generatePdfDoc() {
     const pageHeight = doc.internal.pageSize.getHeight();
     const margin = 10;
     const usableWidth = pageWidth - margin * 2;
+
     const tempDiv = document.createElement('div');
     tempDiv.style.position = 'absolute';
     tempDiv.style.left = '-9999px';
     tempDiv.innerHTML = createPdfHtml();
     document.body.appendChild(tempDiv);
+
     const canvas = await html2canvas(tempDiv, { scale: 2, backgroundColor: '#ffffff' });
     document.body.removeChild(tempDiv);
+
     const pxPerMm = canvas.width / usableWidth;
     const pageContentHeightPx = (pageHeight - margin * 2) * pxPerMm;
-    let renderedHeight = 0;
-    let pageIndex = 0;
+    let renderedHeight = 0, pageIndex = 0;
+
     while (renderedHeight < canvas.height) {
         const sliceHeight = Math.min(pageContentHeightPx, canvas.height - renderedHeight);
         const sliceCanvas = document.createElement('canvas');
@@ -2177,20 +4960,1060 @@ async function generatePdfDoc() {
 window.downloadPDF = async () => {
     const doc = await generatePdfDoc();
     const pdfBase64 = doc.output('datauristring');
-    if (window.AndroidApp) { window.AndroidApp.savePdf(pdfBase64); } else { doc.save(`Смета_${new Date().getTime()}.pdf`); }
+    if (window.AndroidApp) window.AndroidApp.savePdf(pdfBase64);
+    else doc.save(`Смета_${new Date().getTime()}.pdf`);
 };
 
 window.shareEstimate = async () => {
     const doc = await generatePdfDoc();
     const pdfBase64 = doc.output('datauristring');
-    if (window.AndroidApp) { window.AndroidApp.sharePdf(pdfBase64); } else { alert("Отправка файлов доступна только в приложении."); }
+    if (window.AndroidApp) window.AndroidApp.sharePdf(pdfBase64);
+    else alert('Отправка файлов доступна только в приложении.');
 };
 
-let touchStartX = 0;
-let touchStartY = 0;
-let touchEndX = 0;
-let touchEndY = 0;
+/* ============================================================
+   Часть 7: дневник, напоминания, отчёты, справочники, инициализация
+   ============================================================ */
+
+/* ---------- ДНЕВНИК ---------- */
+function renderDiary() {
+    const listDiv = document.getElementById('diary-list');
+    if (!listDiv) return;
+
+    const tree = {};
+    diaryData.forEach(item => {
+        const parts = item.date.split('.');
+        const year = parts[2], month = parts[1];
+        if (!tree[year]) tree[year] = {};
+        if (!tree[year][month]) tree[year][month] = {};
+        if (!tree[year][month][item.date]) tree[year][month][item.date] = [];
+        tree[year][month][item.date].push(item);
+    });
+
+    const state = openAccordions.diary;
+    const sortedYears = Object.keys(tree).sort((a, b) => parseInt(b) - parseInt(a));
+    let fullHtml = '';
+
+    sortedYears.forEach(year => {
+        const yearContentId = `diary-year-content-${year}`;
+        const yearIconId = `diary-year-icon-${year}`;
+        const yearOpen = state.has(yearContentId);
+
+        fullHtml += `<div class="year-group" style="margin-bottom:15px;">
+            <div class="year-header" onclick="toggleAccordion('${yearContentId}','${yearIconId}')" style="background:linear-gradient(135deg,#1a2a33,#0d1a20);padding:15px 18px;border-radius:10px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-size:17px;font-weight:bold;color:#00c2ff;border:1px solid #00c2ff;">
+                <span>📅 ${year} год</span>
+                <span id="${yearIconId}">${yearOpen ? '▲' : '▼'}</span>
+            </div>
+            <div id="${yearContentId}" class="${yearOpen ? '' : 'hidden'}" style="margin-top:10px;padding-left:12px;border-left:2px solid #00c2ff;">`;
+
+        Object.keys(tree[year]).sort((a, b) => parseInt(b) - parseInt(a)).forEach(month => {
+            const key = year + '-' + month;
+            const monthContentId = `diary-month-content-${key}`;
+            const monthIconId = `diary-month-icon-${key}`;
+            const monthOpen = state.has(monthContentId);
+
+            fullHtml += `<div class="month-group" style="margin-bottom:12px;">
+                <div class="month-header" onclick="toggleAccordion('${monthContentId}','${monthIconId}')" style="background:#222;padding:12px 16px;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:bold;color:#fff;border:1px solid #444;">
+                    <span>📆 ${MONTH_NAMES[month]} ${year}</span>
+                    <span id="${monthIconId}">${monthOpen ? '▲' : '▼'}</span>
+                </div>
+                <div id="${monthContentId}" class="${monthOpen ? '' : 'hidden'}" style="margin-top:8px;padding-left:12px;border-left:2px solid #444;">`;
+
+            Object.keys(tree[year][month]).sort((a, b) => parseInt(b.split('.')[0]) - parseInt(a.split('.')[0])).forEach(date => {
+                const items = tree[year][month][date];
+                const safeId = date.replace(/\./g, '_');
+                const dayContentId = `diary-day-content-${safeId}`;
+                const dayIconId = `diary-day-icon-${safeId}`;
+                const dayOpen = state.has(dayContentId);
+
+                fullHtml += `<div class="day-group" style="margin-bottom:8px;">
+                    <div class="day-header" onclick="toggleAccordion('${dayContentId}','${dayIconId}')" style="background:#1f1f1f;padding:10px 14px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:bold;color:#ccc;border-radius:6px;border:1px solid #333;">
+                        <span>📅 ${date}</span>
+                        <span id="${dayIconId}">${dayOpen ? '▲' : '▼'}</span>
+                    </div>
+                    <div id="${dayContentId}" class="${dayOpen ? '' : 'hidden'}" style="background:#111;padding:0 12px;border-radius:0 0 6px 6px;">`;
+
+                [...items].sort((a, b) => b.id - a.id).forEach(item => {
+                    fullHtml += `<div class="diary-item">
+                        <div class="item-info"><div class="item-name">${item.text || item.name || ''}</div></div>
+                        <button class="delete-item-btn" onclick="deleteDiary(${item.id})">✕</button>
+                    </div>`;
+                });
+                fullHtml += `</div></div>`;
+            });
+            fullHtml += `</div></div>`;
+        });
+        fullHtml += `</div></div>`;
+    });
+
+    listDiv.innerHTML = fullHtml;
+    logStatus(`Дневник обновлён. Открыто блоков: ${openAccordions.diary.size}`);
+}
+
+window.deleteDiary = (id) => {
+    diaryData = diaryData.filter(i => i.id !== id);
+    localStorage.setItem(getStorageKey('diary'), JSON.stringify(diaryData));
+    renderDiary();
+};
+
+window.clearAllDiary = () => {
+    if (!confirm('Удалить ВСЕ записи дневника?')) return;
+    diaryData = [];
+    localStorage.setItem(getStorageKey('diary'), '[]');
+    renderDiary();
+};
+
+/* ---------- НАПОМИНАНИЯ ---------- */
+window.addReminderManual = function () {
+    const textInput = document.getElementById('rem-text').value.trim();
+    const dateInput = document.getElementById('rem-date').value;
+    const timeInput = document.getElementById('rem-time').value;
+    if (!textInput || !dateInput || !timeInput) { alert('Заполните текст, дату и время!'); return; }
+    const targetDate = new Date(dateInput + 'T' + timeInput);
+    const timestamp = targetDate.getTime();
+    if (timestamp < Date.now()) { alert('Нельзя ставить напоминание на прошлое время!'); return; }
+    if (window.AndroidApp && window.AndroidApp.setAlarm) window.AndroidApp.setAlarm(timestamp, textInput);
+    remindersData.push({ id: Date.now(), text: textInput, time: timestamp, dateStr: targetDate.toLocaleString('ru-RU') });
+    localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData));
+    renderReminders();
+    document.getElementById('rem-text').value = '';
+    document.getElementById('rem-date').value = '';
+    document.getElementById('rem-time').value = '';
+    statusDiv.innerText = '✅ Напоминание добавлено!';
+    statusDiv.style.color = '#00ff88';
+    setTimeout(() => { statusDiv.innerText = ''; }, 2000);
+};
+
+function showReminder(rem) {
+    const msg = '⏰ НАПОМИНАНИЕ: ' + (rem.text || 'Без названия');
+    if (window.AndroidApp && window.AndroidApp.showToast) window.AndroidApp.showToast(msg);
+    else alert(msg);
+    logStatus('Сработало: ' + (rem.text || 'напоминание'));
+}
+
+function startReminderCheck() {
+    if (window._reminderInterval) return;
+    window._reminderInterval = setInterval(() => {
+        const now = Date.now();
+        let triggered = false;
+        remindersData.forEach(rem => {
+            if (rem.time && now >= rem.time) {
+                showReminder(rem);
+                rem.time = null;
+                triggered = true;
+            }
+        });
+        if (triggered) {
+            localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData));
+            renderReminders();
+        }
+    }, 10000);
+}
+
+function renderReminders() {
+    const listDiv = document.getElementById('reminders-list');
+    if (!listDiv) return;
+    const active = remindersData.filter(r => r.time > Date.now()).sort((a, b) => a.time - b.time);
+    const past   = remindersData.filter(r => r.time <= Date.now()).sort((a, b) => b.time - a.time);
+    if (active.length === 0 && past.length === 0) {
+        listDiv.innerHTML = '<p style="color:#666;font-size:14px;text-align:center;">Нет напоминаний</p>';
+        return;
+    }
+    let html = '';
+    if (active.length > 0) {
+        html += '<h4 style="color:#00c2ff;margin-bottom:10px;">Активные:</h4>';
+        active.forEach(r => {
+            html += `<div class="reminder-item"><div class="reminder-info"><div class="reminder-text">${r.text}</div><div class="reminder-time">⏰ ${r.dateStr}</div></div><button class="delete-item-btn" onclick="deleteReminder(${r.id})">✕</button></div>`;
+        });
+    }
+    if (past.length > 0) {
+        html += '<h4 style="color:#666;margin-top:20px;margin-bottom:10px;">Прошедшие:</h4>';
+        past.forEach(r => {
+            html += `<div class="reminder-item" style="opacity:0.5;"><div class="reminder-info"><div class="reminder-text">${r.text}</div><div class="reminder-time">⏰ ${r.dateStr}</div></div><button class="delete-item-btn" onclick="deleteReminder(${r.id})">✕</button></div>`;
+        });
+    }
+    listDiv.innerHTML = html;
+}
+
+window.deleteReminder = (id) => {
+    remindersData = remindersData.filter(r => r.id !== id);
+    localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData));
+    renderReminders();
+};
+window.clearAllReminders = () => {
+    if (!confirm('Удалить все напоминания?')) return;
+    remindersData = [];
+    localStorage.setItem(getStorageKey('reminders'), '[]');
+    renderReminders();
+};
+
+/* ---------- ФОТООТЧЁТЫ ---------- */
+function loadReports() {
+    try { reportsData = JSON.parse(localStorage.getItem(getStorageKey('reports'))) || []; }
+    catch (e) { reportsData = []; }
+    if (!Array.isArray(reportsData)) reportsData = [];
+}
+
+function persistReports() {
+    localStorage.setItem(getStorageKey('reports'), JSON.stringify(reportsData));
+    localStorage.setItem('reports_backup', JSON.stringify({ reports: reportsData }));
+}
+
+window.captureMedia = function (type) {
+    const input = document.getElementById('rep-file-input');
+    if (!input) return;
+    input.accept = 'image/*';
+    input.dataset.mediaType = type;
+    if (type === 'camera') input.setAttribute('capture', 'environment');
+    else input.removeAttribute('capture');
+    if (window.AndroidApp && window.AndroidApp.setCaptureMode) AndroidApp.setCaptureMode(type);
+    input.value = '';
+    input.click();
+};
+
+document.getElementById('rep-file-input')?.addEventListener('change', function (e) {
+    const input = e.target;
+    const file = input.files && input.files[0];
+    if (!file) return;
+
+    const initialCaption = (document.getElementById('rep-caption').value || '').trim();
+    const mediaType = input.dataset.mediaType || 'camera';
+
+    const reader = new FileReader();
+    reader.onload = function (ev) {
+        const img = new Image();
+        img.onload = function () {
+            const MAX = 1280;
+            let w = img.width, h = img.height;
+
+            if (Math.max(w, h) > MAX) {
+                const k = MAX / Math.max(w, h);
+                w = Math.round(w * k);
+                h = Math.round(h * k);
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+
+            const compressed = canvas.toDataURL('image/jpeg', 0.8);
+            showReportPreview(compressed, initialCaption, mediaType);
+        };
+        img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+});
+
+function showReportPreview(dataUrl, caption, mediaType) {
+    const old = document.getElementById('rep-preview-overlay');
+    if (old) old.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'rep-preview-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.94);z-index:10001;display:flex;align-items:center;justify-content:center;padding:14px;';
+
+    overlay.innerHTML =
+        '<div style="width:100%;max-width:440px;background:#151515;border:1px solid #333;border-radius:16px;padding:16px;box-sizing:border-box;">' +
+            '<div style="color:#00c2ff;font-size:16px;font-weight:700;margin-bottom:10px;">Предпросмотр фото</div>' +
+            '<img src="' + dataUrl + '" style="width:100%;max-height:48vh;object-fit:contain;border-radius:10px;background:#000;display:block;">' +
+            '<input id="rep-preview-caption" type="text" value="' + escapeHtml(caption) + '" placeholder="Подпись: что сделано на кадре" style="width:100%;margin-top:12px;padding:11px 12px;background:#0f0f0f;border:1px solid #333;border-radius:10px;color:#fff;font-size:14px;box-sizing:border-box;">' +
+            '<div style="display:flex;gap:8px;margin-top:12px;">' +
+                '<button id="rep-preview-cancel" style="flex:1;padding:12px;border-radius:10px;border:1px solid #444;background:#222;color:#aaa;font-size:13px;font-weight:700;cursor:pointer;">Отмена</button>' +
+                '<button id="rep-preview-retake" style="flex:1;padding:12px;border-radius:10px;border:1px solid #00c2ff;background:#12212a;color:#00c2ff;font-size:13px;font-weight:700;cursor:pointer;">' +
+                    (mediaType === 'gallery' ? 'Другое фото' : 'Переснять') +
+                '</button>' +
+                '<button id="rep-preview-save" style="flex:1;padding:12px;border-radius:10px;border:none;background:linear-gradient(135deg,#00c2ff,#0077ff);color:#001018;font-size:13px;font-weight:700;cursor:pointer;">Сохранить</button>' +
+            '</div>' +
+        '</div>';
+
+    document.body.appendChild(overlay);
+
+    const inputEl = overlay.querySelector('#rep-preview-caption');
+    const fileInput = document.getElementById('rep-file-input');
+
+    const close = function () {
+        overlay.remove();
+        if (fileInput) fileInput.value = '';
+    };
+
+    overlay.querySelector('#rep-preview-cancel').addEventListener('click', close);
+
+    overlay.querySelector('#rep-preview-retake').addEventListener('click', function () {
+        overlay.remove();
+        if (fileInput) fileInput.value = '';
+        if (typeof captureMedia === 'function') {
+            captureMedia(mediaType === 'gallery' ? 'gallery' : 'camera');
+        }
+    });
+
+    overlay.querySelector('#rep-preview-save').addEventListener('click', function () {
+        const text = (inputEl.value || '').trim();
+        saveReportItem('photo', dataUrl, text);
+        close();
+    });
+
+    setTimeout(function () {
+        if (inputEl) inputEl.focus();
+    }, 50);
+}
+
+function saveReportItem(type, dataUrl, caption) {
+    const now = new Date();
+    const item = {
+        id: Date.now(), type, data: dataUrl, caption,
+        date: now.toLocaleDateString('ru-RU'),
+        time: now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
+        timestamp: now.getTime()
+    };
+    reportsData.push(item);
+    persistReports();
+    document.getElementById('rep-caption').value = '';
+    renderReports();
+    logStatus('✅ Фото добавлено в отчёт');
+    speak('Сохранено');
+}
+
+function renderReports() {
+    const gallery = document.getElementById('rep-gallery');
+    if (!gallery) return;
+    loadReports();
+
+    const hasPhotos = reportsData.length > 0;
+
+    document.querySelectorAll(
+        'button[onclick="sendPhotosReport()"], button[onclick="exportReportsPDF()"]'
+    ).forEach(function (btn) {
+        btn.disabled = !hasPhotos;
+        btn.style.opacity = hasPhotos ? '1' : '0.45';
+        btn.style.cursor = hasPhotos ? 'pointer' : 'not-allowed';
+    });
+
+    const today = new Date().toLocaleDateString('ru-RU');
+    const photos = reportsData.filter(i => i.type === 'photo').length;
+    const todayCount = reportsData.filter(i => i.date === today).length;
+    const setCnt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setCnt('rep-count-photo', photos);
+    setCnt('rep-count-today', todayCount);
+
+    const badge = document.getElementById('badge-reports');
+    if (badge) badge.textContent = currentObject || 'Не выбран';
+
+    const mode = window.reportsFilterMode || 'all';
+
+    const filterBox = document.getElementById('rep-date-filter');
+    if (filterBox) {
+        const chip = (m, label) =>
+            '<button onclick="setReportsFilter(\'' + m + '\')" style="padding:7px 14px;border-radius:18px;font-size:13px;cursor:pointer;border:1px solid ' +
+            (mode === m ? '#00c2ff' : '#444') + ';background:' +
+            (mode === m ? '#0d2a33' : '#151515') + ';color:' +
+            (mode === m ? '#00c2ff' : '#888') + ';">' + label + '</button>';
+
+        filterBox.innerHTML =
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+                chip('all', 'Все') +
+                chip('today', 'Сегодня') +
+                chip('week', 'Неделя') +
+                chip('month', 'Месяц') +
+            '</div>';
+    }
+
+    const now = Date.now();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
+
+    const filteredReports = reportsData.filter(function (item) {
+        if (mode === 'today') return Number(item.timestamp || 0) >= startOfToday.getTime();
+        if (mode === 'week') return Number(item.timestamp || 0) >= weekAgo;
+
+        if (mode === 'month') {
+            const d = new Date(Number(item.timestamp || 0));
+            const n = new Date();
+            return d.getFullYear() === n.getFullYear() &&
+                   d.getMonth() === n.getMonth();
+        }
+
+        return true;
+    });
+
+    const tree = {};
+    filteredReports.forEach(item => {
+        if (!tree[item.date]) tree[item.date] = [];
+        tree[item.date].push(item);
+    });
+
+    const dates = Object.keys(tree).sort((a, b) => {
+        const p = s => s.split('.').reverse().join('-');
+        return p(b).localeCompare(p(a));
+    });
+
+    if (dates.length === 0) {
+        gallery.innerHTML = reportsData.length === 0
+            ? '<div style="text-align:center;color:#666;padding:30px;font-size:14px;">Отчётов пока нет.<br>Снимите первое фото 📸</div>'
+            : '<div style="text-align:center;color:#666;padding:30px;font-size:14px;">За этот период фото нет.</div>';
+        return;
+    }
+
+    let html = '';
+    dates.forEach(date => {
+        const dayItems = tree[date].sort((a, b) => b.id - a.id);
+        html += '<div style="margin-bottom:18px;">';
+        html += '<div style="color:#00c2ff;font-weight:bold;font-size:14px;margin-bottom:8px;">📅 ' + date + ' <span style="color:#666;font-weight:normal;font-size:12px;">(' + dayItems.length + ')</span></div>';
+        html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">';
+
+        dayItems.forEach(item => {
+            html += '<div onclick="openReportViewer(' + item.id + ')" style="position:relative;border-radius:10px;overflow:hidden;aspect-ratio:1;">';
+            html += '<img src="' + item.data + '" style="width:100%;height:100%;object-fit:cover;pointer-events:none;display:block;">';
+            if (item.caption) {
+                html += '<span style="position:absolute;bottom:0;left:0;right:0;background:linear-gradient(transparent,rgba(0,0,0,0.85));color:#fff;font-size:10px;padding:12px 5px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + item.caption + '</span>';
+            }
+            html += '</div>';
+        });
+
+        html += '</div></div>';
+    });
+
+    gallery.innerHTML = html;
+}
+
+window.setReportsFilter = function (mode) {
+    window.reportsFilterMode = mode || 'all';
+    renderReports();
+};
+
+window.openReportViewer = function (id) {
+    const item = reportsData.find(i => i.id === id);
+    if (!item) return;
+
+    let viewer = document.getElementById('rep-viewer');
+    if (!viewer) {
+        viewer = document.createElement('div');
+        viewer.id = 'rep-viewer';
+        document.body.appendChild(viewer);
+    }
+
+    viewer.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.95);z-index:10000;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:10px;';
+
+    const tiles = Array.prototype.slice.call(
+        document.querySelectorAll('#rep-gallery [onclick^="openReportViewer"]')
+    );
+
+    const list = tiles.map(function (tile) {
+        const m = /openReportViewer\((\d+)\)/.exec(tile.getAttribute('onclick') || '');
+        return m ? Number(m[1]) : null;
+    }).filter(function (v) { return v !== null; });
+
+    if (list.length && list.indexOf(Number(id)) !== -1) {
+        window.__reportViewerList = list;
+        window.__reportViewerIndex = list.indexOf(Number(id));
+    } else {
+        const all = reportsData.slice()
+            .sort(function (a, b) { return b.id - a.id; })
+            .map(function (i) { return i.id; });
+
+        window.__reportViewerList = all;
+        window.__reportViewerIndex = Math.max(0, all.indexOf(Number(id)));
+    }
+
+    if (!viewer.dataset.swipeBound) {
+        viewer.dataset.swipeBound = '1';
+
+        let startX = 0, startY = 0;
+
+        viewer.addEventListener('touchstart', function (e) {
+            const t = e.touches[0];
+            startX = t.clientX;
+            startY = t.clientY;
+        }, { passive: true });
+
+        viewer.addEventListener('touchend', function (e) {
+            const t = e.changedTouches[0];
+            const dx = t.clientX - startX;
+            const dy = t.clientY - startY;
+
+            if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+                showReportOffset(dx < 0 ? 1 : -1);
+            }
+        }, { passive: true });
+    }
+
+    renderReportViewerContent();
+};
+
+function renderReportViewerContent() {
+    const viewer = document.getElementById('rep-viewer');
+    if (!viewer) return;
+
+    const list = window.__reportViewerList || [];
+    const index = window.__reportViewerIndex || 0;
+    const id = list[index];
+    const item = reportsData.find(function (i) { return i.id === id; });
+
+    if (!item) {
+        closeReportViewer();
+        return;
+    }
+
+    const hasPrev = index > 0;
+    const hasNext = index < list.length - 1;
+    const counter = (index + 1) + ' / ' + list.length;
+
+    viewer.style.display = 'flex';
+    viewer.innerHTML =
+        '<div style="position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;">' +
+            '<span style="color:#aaa;font-size:12px;">' +
+                item.date + ' ' + (item.time || '') + ' · ' + counter +
+            '</span>' +
+            '<div style="display:flex;gap:6px;">' +
+                '<button onclick="editReportCaption(' + item.id + ')" style="background:#222;border:1px solid #444;color:#ffd54a;border-radius:8px;padding:8px 10px;font-size:14px;cursor:pointer;">✏️</button>' +
+                '<button onclick="downloadReportMedia(' + item.id + ')" style="background:#222;border:1px solid #444;color:#00c2ff;border-radius:8px;padding:8px 10px;font-size:14px;cursor:pointer;">⬇️</button>' +
+                '<button onclick="deleteReportMedia(' + item.id + ')" style="background:#222;border:1px solid #444;color:#ff4444;border-radius:8px;padding:8px 10px;font-size:14px;cursor:pointer;">🗑</button>' +
+                '<button onclick="closeReportViewer()" style="background:#222;border:1px solid #444;color:#fff;border-radius:8px;padding:8px 10px;font-size:14px;cursor:pointer;">✕</button>' +
+            '</div>' +
+        '</div>' +
+        (hasPrev
+            ? '<button onclick="showReportOffset(-1)" style="position:absolute;left:8px;top:50%;transform:translateY(-50%);width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.55);border:1px solid #444;color:#fff;font-size:22px;line-height:1;cursor:pointer;z-index:3;">‹</button>'
+            : '') +
+        (hasNext
+            ? '<button onclick="showReportOffset(1)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.55);border:1px solid #444;color:#fff;font-size:22px;line-height:1;cursor:pointer;z-index:3;">›</button>'
+            : '') +
+        '<img src="' + item.data + '" style="max-width:100%;max-height:80vh;border-radius:10px;object-fit:contain;">' +
+        (item.caption
+            ? '<div style="color:#ccc;font-size:14px;margin-top:12px;text-align:center;padding:0 15px;">' +
+              escapeHtml(item.caption) + '</div>'
+            : '');
+}
+
+window.showReportOffset = function (dir) {
+    const list = window.__reportViewerList || [];
+    const index = window.__reportViewerIndex || 0;
+    const next = index + dir;
+
+    if (next < 0 || next >= list.length) return;
+
+    window.__reportViewerIndex = next;
+    renderReportViewerContent();
+};
+
+window.editReportCaption = function (id) {
+    const item = reportsData.find(i => i.id === id);
+    if (!item) return;
+
+    const next = prompt('Подпись к фото:', item.caption || '');
+    if (next === null) return;
+
+    item.caption = next.trim();
+    persistReports();
+    closeReportViewer();
+    openReportViewer(id);
+    renderReports();
+    logStatus('Подпись обновлена');
+};
+
+window.closeReportViewer = function () {
+    const viewer = document.getElementById('rep-viewer');
+    if (viewer) { viewer.style.display = 'none'; viewer.innerHTML = ''; }
+};
+
+window.deleteReportMedia = function (id) {
+    if (!confirm('Удалить этот файл из отчёта?')) return;
+    reportsData = reportsData.filter(i => i.id !== id);
+    persistReports();
+    closeReportViewer();
+    renderReports();
+    logStatus('🗑 Удалено из отчёта');
+};
+
+window.downloadReportMedia = function (id) {
+    const item = reportsData.find(i => i.id === id);
+    if (!item) return;
+    const a = document.createElement('a');
+    a.href = item.data;
+    a.download = 'ALVENIMA_' + item.type + '_' + item.id + '.jpg';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+};
+
+function restoreReports() {
+    const backupStr = localStorage.getItem('reports_backup');
+    if (!backupStr) return;
+    try {
+        const backup = JSON.parse(backupStr);
+        if (backup.reports && Array.isArray(backup.reports)) {
+            reportsData = backup.reports;
+            renderReports();
+            logStatus('✅ Отчёты восстановлены из бэкапа');
+        }
+    } catch (e) {
+        alert('Ошибка чтения бэкапа: ' + e.message);
+    }
+}
+
+/* ---------- PDF фотоотчётов ---------- */
+function createReportsPdfHtml() {
+    const dateStr = new Date().toLocaleDateString('ru-RU');
+    const photos = reportsData.filter(i => i.type === 'photo');
+    const tree = {};
+    photos.forEach(p => { if (!tree[p.date]) tree[p.date] = []; tree[p.date].push(p); });
+    const dates = Object.keys(tree).sort((a, b) => {
+        const f = s => s.split('.').reverse().join('-');
+        return f(b).localeCompare(f(a));
+    });
+
+    function card(p, first) {
+        return `<div class="pdf-photo-card"${first ? ' data-pdf-first="1"' : ''} style="page-break-inside:avoid;break-inside:avoid;border:1px solid #bbb;border-radius:4px;padding:6px;background:#fff;box-sizing:border-box;">
+            <div style="height:170px;display:flex;align-items:center;justify-content:center;background:#f5f5f5;overflow:hidden;">
+                <img src="${p.data}" style="max-width:100%;max-height:170px;object-fit:contain;">
+            </div>
+            <div style="font-size:12px;color:#555;margin-top:5px;">🕒 ${p.time || ''}</div>
+            <div style="font-size:13px;font-weight:bold;margin-top:3px;">${p.caption || 'Без подписи'}</div>
+        </div>`;
+    }
+
+    let bodyHtml = '';
+
+    dates.forEach(date => {
+        const items = tree[date].slice().sort((a, b) => a.id - b.id);
+        let rows = '';
+
+        for (let i = 0; i < items.length; i += 2) {
+            const first = i === 0;
+
+            rows += '<tr>';
+            rows += `<td style="width:50%;vertical-align:top;padding:0;">${card(items[i], first)}</td>`;
+            rows += `<td style="width:50%;vertical-align:top;padding:0;">${items[i + 1] ? card(items[i + 1], first) : ''}</td>`;
+            rows += '</tr>';
+        }
+
+        bodyHtml += `<div class="pdf-date-section" style="margin-top:18px;">
+            <div class="pdf-date-header" style="font-size:16px;font-weight:bold;color:#000;border-bottom:2px solid #000;padding-bottom:4px;margin-bottom:8px;">${date}</div>
+            <table class="pdf-photo-table" style="width:100%;border-collapse:separate;border-spacing:6px;table-layout:fixed;">${rows}</table>
+        </div>`;
+    });
+
+    const savedLogo = localStorage.getItem('my_logo');
+    const logoHtml = savedLogo ? `<img src="${savedLogo}" style="max-height:60px;max-width:120px;object-fit:contain;">` : '';
+    const companyStr = settings.company ? `<b>${settings.company}</b><br>` : '';
+    const phoneStr = settings.phone ? `<br>Тел: ${settings.phone}` : '';
+
+    return `<div style="font-family:'Times New Roman',Times,serif;color:#000;background:#fff;padding:30px;width:800px;box-sizing:border-box;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;">
+            <div>
+                <h1 style="margin:0;font-size:24px;text-transform:uppercase;">Фотоотчёт по объекту</h1>
+                <p style="margin:5px 0 0 0;font-size:14px;color:#555;">Дата: ${dateStr}<br>Объект: ${currentObject}</p>
+            </div>
+            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}Исполнитель${phoneStr}</p></div>
+        </div>
+        ${bodyHtml}
+    </div>`;
+}
+
+async function buildReportsPdf() {
+    if (!window.jspdf || !window.html2canvas) {
+        alert('Библиотеки для PDF не загружены.');
+        return null;
+    }
+
+    if (reportsData.length === 0) {
+        alert('Отчёт пуст — сначала добавьте фото.');
+        return null;
+    }
+
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF('p', 'mm', 'a4');
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 10;
+    const usableWidth = doc.internal.pageSize.getWidth() - margin * 2;
+
+    const dateStr = new Date().toLocaleDateString('ru-RU');
+    const photos = reportsData.filter(function (i) { return i.type === 'photo'; });
+    const tree = {};
+
+    photos.forEach(function (p) {
+        if (!tree[p.date]) tree[p.date] = [];
+        tree[p.date].push(p);
+    });
+
+    const dates = Object.keys(tree).sort(function (a, b) {
+        const f = function (s) { return s.split('.').reverse().join('-'); };
+        return f(b).localeCompare(f(a));
+    });
+
+    function photoCard(p, first) {
+        return `<div class="pdf-photo-card"${first ? ' data-pdf-first="1"' : ''} style="page-break-inside:avoid;break-inside:avoid;border:1px solid #bbb;border-radius:4px;padding:6px;background:#fff;box-sizing:border-box;">
+            <div style="height:170px;display:flex;align-items:center;justify-content:center;background:#f5f5f5;overflow:hidden;">
+                <img src="${p.data}" style="max-width:100%;max-height:170px;object-fit:contain;">
+            </div>
+            <div style="font-size:12px;color:#555;margin-top:5px;">🕒 ${p.time || ''}</div>
+            <div style="font-size:13px;font-weight:bold;margin-top:3px;">${p.caption || 'Без подписи'}</div>
+        </div>`;
+    }
+
+    let bodyHtml = '';
+
+    dates.forEach(function (date) {
+        const items = tree[date].slice().sort(function (a, b) { return a.id - b.id; });
+        let rows = '';
+
+        for (let i = 0; i < items.length; i += 2) {
+            const first = i === 0;
+
+            rows += '<tr>';
+            rows += `<td style="width:50%;vertical-align:top;padding:0;">${photoCard(items[i], first)}</td>`;
+            rows += `<td style="width:50%;vertical-align:top;padding:0;">${items[i + 1] ? photoCard(items[i + 1], first) : ''}</td>`;
+            rows += '</tr>';
+        }
+
+        bodyHtml += `<div class="pdf-date-section" style="margin-top:18px;">
+            <div class="pdf-date-header" style="font-size:16px;font-weight:bold;color:#000;border-bottom:2px solid #000;padding-bottom:4px;margin-bottom:8px;">${date}</div>
+            <table class="pdf-photo-table" style="width:100%;border-collapse:separate;border-spacing:6px;table-layout:fixed;">${rows}</table>
+        </div>`;
+    });
+
+    const savedLogo = localStorage.getItem('my_logo');
+    const logoHtml = savedLogo
+        ? `<img src="${savedLogo}" style="max-height:60px;max-width:120px;object-fit:contain;">`
+        : '';
+    const companyStr = settings.company ? `<b>${settings.company}</b><br>` : '';
+    const phoneStr = settings.phone ? `<br>Тел: ${settings.phone}` : '';
+
+    const html = `<div style="font-family:'Times New Roman',Times,serif;color:#000;background:#fff;padding:30px;width:800px;box-sizing:border-box;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;">
+            <div>
+                <h1 style="margin:0;font-size:24px;text-transform:uppercase;">Фотоотчёт по объекту</h1>
+                <p style="margin:5px 0 0 0;font-size:14px;color:#555;">Дата: ${dateStr}<br>Объект: ${currentObject}</p>
+            </div>
+            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}Исполнитель${phoneStr}</p></div>
+        </div>
+        ${bodyHtml}
+    </div>`;
+
+    const tempDiv = document.createElement('div');
+    tempDiv.style.position = 'absolute';
+    tempDiv.style.left = '-9999px';
+    tempDiv.style.top = '0px';
+    tempDiv.style.width = '800px';
+    tempDiv.style.backgroundColor = '#ffffff';
+    tempDiv.innerHTML = html;
+    document.body.appendChild(tempDiv);
+
+    function waitForImages(root) {
+        const imgs = Array.from(root.querySelectorAll('img'));
+
+        return Promise.all(imgs.map(function (img) {
+            if (img.complete) return Promise.resolve();
+
+            return new Promise(function (resolve) {
+                img.onload = resolve;
+                img.onerror = resolve;
+            });
+        }));
+    }
+
+    function findPhotoBlocks(root) {
+        const imgs = Array.from(root.querySelectorAll('img'));
+        const blocks = [];
+        const seen = [];
+
+        imgs.forEach(function (img) {
+            const card = img.closest('.pdf-photo-card');
+            if (!card || card === root || seen.indexOf(card) !== -1) return;
+            seen.push(card);
+
+            let topEl = card;
+
+            if (card.getAttribute('data-pdf-first') === '1') {
+                const section = card.closest('.pdf-date-section');
+                const header = section && section.querySelector('.pdf-date-header');
+                if (header) topEl = header;
+            }
+
+            blocks.push({ card: card, topEl: topEl });
+        });
+
+        return blocks;
+    }
+
+    try {
+        logStatus('PDF: формирую фотоотчёт, ждите...');
+
+        await waitForImages(tempDiv);
+
+        const canvas = await html2canvas(tempDiv, {
+            scale: 2,
+            backgroundColor: '#ffffff'
+        });
+
+        const pxPerMm = canvas.width / usableWidth;
+        const pageContentHeightPx = (pageHeight - margin * 2) * pxPerMm;
+
+        const scaleX = canvas.width / tempDiv.offsetWidth;
+        const rootRect = tempDiv.getBoundingClientRect();
+
+        const blocks = findPhotoBlocks(tempDiv).map(function (item) {
+            const cardRect = item.card.getBoundingClientRect();
+            const topRect = item.topEl.getBoundingClientRect();
+
+            return {
+                top: (topRect.top - rootRect.top) * scaleX,
+                cardTop: (cardRect.top - rootRect.top) * scaleX,
+                bottom: (cardRect.bottom - rootRect.top) * scaleX
+            };
+        }).filter(function (block) {
+            return block.bottom > 0 && block.top < canvas.height;
+        }).sort(function (a, b) {
+            return a.top - b.top;
+        });
+
+        if (tempDiv.parentNode) tempDiv.parentNode.removeChild(tempDiv);
+
+        let renderedHeight = 0;
+        let pageIndex = 0;
+
+        while (renderedHeight < canvas.height - 1) {
+            let sliceHeight = Math.min(pageContentHeightPx, canvas.height - renderedHeight);
+            const pageBottom = renderedHeight + sliceHeight;
+
+            const crossing = blocks.find(function (block) {
+                return block.top < pageBottom - 1 && block.bottom > pageBottom + 1;
+            });
+
+            if (crossing) {
+                let safeBottom = crossing.top - 1;
+
+                if (safeBottom <= renderedHeight + 1) {
+                    safeBottom = crossing.cardTop - 1;
+                }
+
+                if (safeBottom > renderedHeight + 1) {
+                    sliceHeight = safeBottom - renderedHeight;
+                }
+            }
+
+            if (sliceHeight < 1) {
+                sliceHeight = Math.min(pageContentHeightPx, canvas.height - renderedHeight);
+            }
+
+            const sliceCanvas = document.createElement('canvas');
+            sliceCanvas.width = canvas.width;
+            sliceCanvas.height = Math.max(1, Math.round(sliceHeight));
+
+            const ctx = sliceCanvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+            ctx.drawImage(
+                canvas,
+                0,
+                Math.round(renderedHeight),
+                canvas.width,
+                Math.round(sliceHeight),
+                0,
+                0,
+                canvas.width,
+                Math.round(sliceHeight)
+            );
+
+            const imgData = sliceCanvas.toDataURL('image/jpeg', 0.9);
+
+            if (pageIndex > 0) doc.addPage();
+
+            doc.addImage(
+                imgData,
+                'JPEG',
+                margin,
+                margin,
+                usableWidth,
+                sliceHeight / pxPerMm
+            );
+
+            renderedHeight += sliceHeight;
+            pageIndex++;
+        }
+
+        return { base64: doc.output('datauristring'), doc };
+    } catch (error) {
+        console.error('PDF error:', error);
+        alert('Ошибка PDF: ' + (error && error.message ? error.message : error));
+        return null;
+    } finally {
+        if (tempDiv.parentNode) tempDiv.parentNode.removeChild(tempDiv);
+    }
+}
+
+window.exportReportsPDF = async function () {
+    const result = await buildReportsPdf();
+    if (!result) return;
+    if (window.AndroidApp && window.AndroidApp.savePdf) window.AndroidApp.savePdf(result.base64);
+    else result.doc.save('Фотоотчёт_' + Date.now() + '.pdf');
+    logStatus('✅ Фотоотчёт сохранён в PDF');
+    speak('Сохранено');
+};
+
+async function sendPhotosReport() {
+    if (!(window.AndroidApp && window.AndroidApp.sharePdf)) { alert('Отправка фото недоступна'); return; }
+    const result = await buildReportsPdf();
+    if (!result) return;
+    logStatus('📤 Открываю меню отправки фотоотчёта...');
+    window.AndroidApp.sharePdf(result.base64);
+}
+
+/* ---------- Справочник работ ---------- */
+function loadPriceWorks() {
+    priceWorks = JSON.parse(localStorage.getItem(getStorageKey('price_works'))) || [];
+}
+function persistPriceWorks() {
+    localStorage.setItem(getStorageKey('price_works'), JSON.stringify(priceWorks));
+}
+window.addPriceWork = function () {
+    const name  = document.getElementById('pw-name').value.trim();
+    const price = parseFloat(document.getElementById('pw-price').value);
+    const unit  = document.getElementById('pw-unit').value;
+    if (!name) { logStatus('❌ Введите название работы'); return; }
+    if (isNaN(price) || price < 0) { logStatus('❌ Введите корректную цену'); return; }
+    const existing = priceWorks.find(w => w.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+        existing.price = price; existing.unit = unit;
+        logStatus('✅ Цена обновлена');
+    } else {
+        priceWorks.push({ id: 'pw_' + Date.now(), name, price, unit });
+        logStatus('✅ Работа добавлена');
+    }
+    persistPriceWorks();
+    renderPriceWorks();
+    document.getElementById('pw-name').value = '';
+    document.getElementById('pw-price').value = '';
+};
+window.deletePriceWork = function (id) {
+    if (!confirm('Удалить эту работу из базы?')) return;
+    priceWorks = priceWorks.filter(w => w.id !== id);
+    persistPriceWorks();
+    renderPriceWorks();
+    logStatus('🗑 Работа удалена');
+};
+function renderPriceWorks() {
+    const container = document.getElementById('price-works-list');
+    if (!container) return;
+    if (priceWorks.length === 0) {
+        container.innerHTML = '<p style="color:#666;text-align:center;">В базе пока нет работ.</p>';
+        return;
+    }
+    container.innerHTML = priceWorks.map(w =>
+        `<div class="estimate-item" style="margin-bottom:8px;padding:12px;">
+            <div class="item-info">
+                <div class="item-name" style="font-size:14px;">${w.name}</div>
+                <div class="item-details" style="font-size:12px;">${w.price} ${currencySymbol()} / ${w.unit}</div>
+            </div>
+            <button class="delete-item-btn" onclick="deletePriceWork('${w.id}')">✕</button>
+        </div>`
+    ).join('');
+}
+
+/* ---------- Справочник материалов ---------- */
+function loadPriceMaterials() {
+    priceMaterials = JSON.parse(localStorage.getItem(getStorageKey('price_materials'))) || [];
+}
+function persistPriceMaterials() {
+    localStorage.setItem(getStorageKey('price_materials'), JSON.stringify(priceMaterials));
+}
+window.addPriceMaterial = function () {
+    const name  = document.getElementById('pm-name').value.trim();
+    const price = parseFloat(document.getElementById('pm-price').value);
+    const unit  = document.getElementById('pm-unit').value;
+    if (!name) { logStatus('❌ Введите название материала'); return; }
+    if (isNaN(price) || price < 0) { logStatus('❌ Введите корректную цену'); return; }
+    const existing = priceMaterials.find(m => m.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+        existing.price = price; existing.unit = unit;
+        logStatus('✅ Цена обновлена');
+    } else {
+        priceMaterials.push({ id: 'pm_' + Date.now(), name, price, unit });
+        logStatus('✅ Материал добавлен');
+    }
+    persistPriceMaterials();
+    renderPriceMaterials();
+    document.getElementById('pm-name').value = '';
+    document.getElementById('pm-price').value = '';
+};
+window.deletePriceMaterial = function (id) {
+    if (!confirm('Удалить этот материал из базы?')) return;
+    priceMaterials = priceMaterials.filter(m => m.id !== id);
+    persistPriceMaterials();
+    renderPriceMaterials();
+    logStatus('🗑 Материал удален');
+};
+function renderPriceMaterials() {
+    const container = document.getElementById('price-materials-list');
+    if (!container) return;
+    if (priceMaterials.length === 0) {
+        container.innerHTML = '<p style="color:#666;text-align:center;">В базе пока нет материалов.</p>';
+        return;
+    }
+    container.innerHTML = priceMaterials.map(m =>
+        `<div class="estimate-item" style="margin-bottom:8px;padding:12px;">
+            <div class="item-info">
+                <div class="item-name" style="font-size:14px;">${m.name}</div>
+                <div class="item-details" style="font-size:12px;">${m.price} ${currencySymbol()} / ${m.unit}</div>
+            </div>
+            <button class="delete-item-btn" onclick="deletePriceMaterial('${m.id}')">✕</button>
+        </div>`
+    ).join('');
+}
+
+/* ---------- Автоподстановка из базы (смета) ---------- */
+window.onWorkNameInput = function () {
+    const val = document.getElementById('work-name').value.trim().toLowerCase();
+    const dd  = document.getElementById('work-name-suggestions');
+    if (!dd) return;
+    if (val.length < 2) { dd.classList.add('hidden'); return; }
+    const matches = priceWorks.filter(w => w.name.toLowerCase().includes(val)).slice(0, 5);
+    if (matches.length === 0) { dd.classList.add('hidden'); return; }
+    dd.innerHTML = matches.map(w =>
+        `<div onclick="applyWorkFromBase('${w.name.replace(/'/g, "\\'")}', ${w.price}, '${w.unit}')"
+              style="padding:10px 15px;border-bottom:1px solid #222;cursor:pointer;color:#fff;font-size:14px;">
+            ${w.name} <span style="color:#888;font-size:12px;">— ${w.price} ${currencySymbol()}/${w.unit}</span>
+        </div>`
+    ).join('');
+    dd.classList.remove('hidden');
+};
+
+window.applyWorkFromBase = function (name, price, unit) {
+    document.getElementById('work-name').value = name;
+    document.getElementById('work-price').value = price;
+    const unitSelect = document.getElementById('work-unit');
+    for (let i = 0; i < unitSelect.options.length; i++) {
+        if (unitSelect.options[i].value === unit) { unitSelect.selectedIndex = i; break; }
+    }
+    const dd = document.getElementById('work-name-suggestions');
+    if (dd) dd.classList.add('hidden');
+    document.getElementById('work-qty').focus();
+    logStatus(`Выбрано из базы: ${name} (${price} ${currencySymbol()}/${unit})`);
+};
+
+/* ---------- Статистика на главной ---------- */
+function updateStats() {
+    const b = getMainBalances();
+    const formatMoney = n => n.toLocaleString('ru-RU') + ' ' + currencySymbol();
+
+    const set = (id, val, color) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = val;
+        if (color) el.style.color = color;
+    };
+
+    set('stat-plan',        formatMoney(b.work),       b.work < 0 ? '#ff5252' : '#00ff88');
+    set('stat-work-out',    formatMoney(b.outPlan),    b.outPlan < 0 ? '#ff5252' : '#2ea8ff');
+    set('stat-work-profit', formatMoney(b.profitPlan), b.profitPlan < 0 ? '#ff5252' : '#ffd54a');
+    set('stat-mat-in',      formatMoney(b.matIn),      b.matIn < 0 ? '#ff5252' : '#00ff88');
+    set('stat-mat-out',     formatMoney(b.matOut),     b.matOut < 0 ? '#ff5252' : '#2ea8ff');
+    set('stat-mat-profit',  formatMoney(b.matProfit),  b.matProfit < 0 ? '#ff5252' : '#ffd54a');
+}
+
+/* ---------- Свайпы ---------- */
 const swipeViews = ['home', 'smeta', 'finance', 'diary', 'reminders', 'warehouse'];
+let touchStartX = 0, touchStartY = 0, touchEndX = 0, touchEndY = 0;
 
 document.addEventListener('touchstart', e => {
     touchStartX = e.changedTouches[0].screenX;
@@ -2204,17 +6027,17 @@ document.addEventListener('touchend', e => {
 }, { passive: true });
 
 function handleSwipeGesture() {
+    if (dragLock) return;
     if (currentMicMode === 'splash' || currentMicMode === 'objects') return;
     const diffX = touchEndX - touchStartX;
     const diffY = touchEndY - touchStartY;
     if (Math.abs(diffX) > Math.abs(diffY) && Math.abs(diffX) > 50) {
-        let currentIndex = swipeViews.indexOf(currentMicMode);
+        const currentIndex = swipeViews.indexOf(currentMicMode);
         if (currentIndex === -1) return;
-        let targetViewId = null;
-        let animationClass = '';
+        let targetViewId = null, animationClass = '';
         if (diffX > 0) {
             if (currentIndex > 0) { targetViewId = swipeViews[currentIndex - 1]; animationClass = 'slide-in-left'; }
-            else { targetViewId = 'objects'; animationClass = 'slide-in-left'; }
+            else                  { targetViewId = 'objects';                    animationClass = 'slide-in-left'; }
         } else {
             if (currentIndex < swipeViews.length - 1) { targetViewId = swipeViews[currentIndex + 1]; animationClass = 'slide-in-right'; }
         }
@@ -2223,247 +6046,318 @@ function handleSwipeGesture() {
             const newViewElement = document.getElementById('view-' + targetViewId);
             if (newViewElement) {
                 newViewElement.classList.add(animationClass);
-                setTimeout(() => { newViewElement.classList.remove(animationClass); }, 300);
+                setTimeout(() => newViewElement.classList.remove(animationClass), 300);
             }
         }
     }
 }
 
-setTimeout(() => {
-    const autosaveCb = document.getElementById('setting-autosave');
-    if (autosaveCb) {
-        autosaveCb.addEventListener('change', function() {
-            settings.autosave = this.checked;
-            localStorage.setItem('my_settings', JSON.stringify(settings));
-            statusDiv.innerText = this.checked ? "✅ Автосохранение ВКЛ" : "❌ Автосохранение ВЫКЛ";
-            statusDiv.style.color = this.checked ? "#00ff88" : "#ff4444";
-            setTimeout(()=>{statusDiv.innerText='';}, 2000);
+/* ---------- Инициализация ---------- */
+document.addEventListener('DOMContentLoaded', () => {
+    loadSettingsUI();
+    updateCurrencySymbols();
+    startReminderCheck();
+    updateLogoPreview();
+
+    const currencySel = document.getElementById('set-currency');
+    if (currencySel) currencySel.addEventListener('change', () => {
+        settings.currency = currencySel.value;
+        localStorage.setItem('my_settings', JSON.stringify(settings));
+        updateCurrencySymbols();
+    });
+
+    setTimeout(() => {
+        const autosaveCb = document.getElementById('setting-autosave');
+        if (autosaveCb) {
+            autosaveCb.addEventListener('change', function () {
+                settings.autosave = this.checked;
+                localStorage.setItem('my_settings', JSON.stringify(settings));
+                statusDiv.innerText = this.checked ? '✅ Автосохранение ВКЛ' : '❌ Автосохранение ВЫКЛ';
+                statusDiv.style.color = this.checked ? '#00ff88' : '#ff4444';
+                setTimeout(() => { statusDiv.innerText = ''; }, 2000);
+            });
+        }
+    }, 1000);
+
+    const addBtn = document.getElementById('add-btn');
+    if (addBtn) addBtn.addEventListener('click', addToEstimate);
+
+    const addDiaryBtn = document.getElementById('add-diary-btn');
+    if (addDiaryBtn) addDiaryBtn.addEventListener('click', () => {
+        const val = document.getElementById('diary-input').value.trim();
+        if (!val) return;
+        const now = new Date();
+        diaryData.push({
+            id: Date.now(), text: val,
+            date: now.toLocaleDateString('ru-RU'),
+            time: now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+        });
+        localStorage.setItem(getStorageKey('diary'), JSON.stringify(diaryData));
+        document.getElementById('diary-input').value = '';
+        renderDiary();
+    });
+
+    renderSplash();
+    setTimeout(() => {
+        const splash = document.getElementById('view-splash');
+        if (splash) {
+            splash.classList.add('fade-out');
+            setTimeout(() => {
+                splash.style.display = 'none';
+                switchView('objects');
+            }, 600);
+        }
+    }, 2500);
+
+    clearAccordionState('smeta');
+    clearAccordionState('finance');
+    clearAccordionState('diary');
+    renderEstimate();
+    renderFinance();
+    renderDiary();
+    renderReminders();
+    renderWarehouse();
+    renderReports();
+});
+
+/* ---------- Логотип ---------- */
+window.handleLogoUpload = function (event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function (e) {
+        localStorage.setItem('my_logo', e.target.result);
+        updateLogoPreview();
+        statusDiv.innerText = 'Логотип сохранен!';
+        statusDiv.style.color = 'lightgreen';
+    };
+    reader.readAsDataURL(file);
+};
+
+function updateLogoPreview() {
+    const savedLogo = localStorage.getItem('my_logo');
+    const previewDiv = document.getElementById('logo-preview');
+    if (!previewDiv) return;
+    if (savedLogo) {
+        previewDiv.innerHTML = `<img src="${savedLogo}" style="max-height:50px;max-width:100px;border-radius:5px;border:1px solid #444;background:white;padding:2px;"><button onclick="removeLogo()" style="background:none;border:none;color:#ff4444;font-size:12px;cursor:pointer;text-decoration:underline;">Удалить</button>`;
+    } else {
+        previewDiv.innerHTML = '<span style="color:#666;font-size:12px;">Логотип не выбран</span>';
+    }
+}
+
+window.removeLogo = function () {
+    localStorage.removeItem('my_logo');
+    updateLogoPreview();
+};
+
+/* ---------- Ярлык (Android) ---------- */
+function createAppShortcut() {
+    if (window.AndroidApp && window.AndroidApp.createShortcut) window.AndroidApp.createShortcut();
+    else alert('Создание ярлыка доступно только в приложении.');
+}
+
+/* ---------- Финансы: базовые балансы ---------- */
+function getMainBalances() {
+    const s = WhCore.summary();
+    const fin = (typeof financeData !== 'undefined' && Array.isArray(financeData)) ? financeData : [];
+
+    const isWork = r => r.bucket === 'work' || r.category === 'Работы (смета)';
+    let workIn = 0, workOut = 0;
+
+    fin.forEach(r => {
+        if (r.voided) return;
+        const amount = Number(r.amount) || 0;
+        if (!isWork(r)) return;
+        if (r.type === 'income') workIn += amount;
+        else if (r.type === 'expense') workOut += amount;
+    });
+
+    return {
+        work: workIn,
+        outPlan: workOut,
+        profitPlan: workIn - workOut,
+        matIn: s.inCost,
+        matOut: s.outCost,
+        matProfit: s.stockCost,
+        material: s.inCost,
+        total: (workIn - workOut) + s.stockCost
+    };
+}
+
+/* ---------- Финансы: окна ---------- */
+function renderFinanceWindows() {
+    const box = document.getElementById('finance-windows');
+    if (!box) return;
+
+    const w = computeFinanceWindows(finCurObjectId());
+    const b = getMainBalances();
+    const yellowNeg = w.workLeft < 0;
+
+    box.innerHTML = `
+        <div style="background:#3a3005;border:1px solid #ffd54a;border-radius:12px;padding:12px;margin:10px 0">
+            <div style="color:#ffd54a;font-size:12px;opacity:.8">СМЕТА</div>
+            <div style="font-size:13px;color:#ffe9a8">Смета ${fmtMoney(w.estSum)} · Оплачено ${fmtMoney(w.workIn)}</div>
+            <div style="font-size:18px;font-weight:700;color:${yellowNeg ? '#ff5a5a' : '#ffd54a'}">осталось: ${fmtMoney(w.workLeft)}</div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <div style="flex:1;min-width:150px;background:#062033;border:1px solid #2ea8ff;border-radius:12px;padding:12px">
+                <div style="color:#2ea8ff;font-size:12px;opacity:.8">ДЕНЬГИ НА МАТЕРИАЛЫ</div>
+                <div style="font-size:13px;color:#bcd9f5">получено ${fmtMoney(w.matBudget)} · закуплено ${fmtMoney(w.purchases)}</div>
+                <div style="font-size:18px;font-weight:700;color:${w.budgetLeft < 0 ? '#ff5a5a' : '#2ea8ff'}">осталось: ${fmtMoney(w.budgetLeft)}</div>
+            </div>
+            <div style="flex:1;min-width:150px;background:#062033;border:1px solid #2ea8ff;border-radius:12px;padding:12px">
+                <div style="color:#2ea8ff;font-size:12px;opacity:.8">ИЗРАСХОДОВАНО НА ОБЪЕКТ</div>
+                <div style="font-size:18px;font-weight:700;color:#2ea8ff">${fmtMoney(w.used)}</div>
+            </div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+            <div style="flex:1;min-width:150px;background:#062033;border:1px solid #2ea8ff;border-radius:12px;padding:12px">
+                <div style="color:#2ea8ff;font-size:12px;opacity:.8">РАБОТЫ</div>
+                <div style="font-size:18px;font-weight:700;color:${b.profitPlan < 0 ? '#ff5a5a' : '#2ea8ff'}">${fmtMoney(b.profitPlan)}</div>
+            </div>
+            <div style="flex:1;min-width:150px;background:#062033;border:1px solid #2ea8ff;border-radius:12px;padding:12px">
+                <div style="color:#2ea8ff;font-size:12px;opacity:.8">ОСТАТОК СКЛАДА</div>
+                <div style="font-size:18px;font-weight:700;color:${b.matProfit < 0 ? '#ff5a5a' : '#2ea8ff'}">${fmtMoney(b.matProfit)}</div>
+            </div>
+            <div style="flex:1;min-width:150px;background:#062033;border:1px solid #2ea8ff;border-radius:12px;padding:12px">
+                <div style="color:#2ea8ff;font-size:12px;opacity:.8">РАБОТЫ + СКЛАД</div>
+                <div style="font-size:18px;font-weight:700;color:${b.total < 0 ? '#ff5a5a' : '#2ea8ff'}">${fmtMoney(b.total)}</div>
+            </div>
+        </div>`;
+}
+
+/* ---------- Перетаскивание кнопок меню (длинное нажатие) ---------- */
+const MENU_KEY = 'radial_menu_order';
+let dragTile = null, dragStarted = false, dragLock = false;
+
+function applyMenuOrder() {
+    const menu = document.querySelector('.radial-menu');
+    if (!menu) return;
+    let order = [];
+    try { order = JSON.parse(localStorage.getItem(MENU_KEY)) || []; } catch (e) { order = []; }
+    if (!Array.isArray(order)) order = [];
+    const ids = ['settings', 'smeta', 'finance', 'reminders', 'diary', 'warehouse', 'reports'];
+    const full = order.filter(id => ids.includes(id)).concat(ids.filter(id => !order.includes(id)));
+    full.forEach(id => {
+        const btn = menu.querySelector('[data-id="' + id + '"]');
+        if (btn) menu.appendChild(btn);
+    });
+}
+
+function saveMenuOrder() {
+    const order = [];
+    document.querySelectorAll('.radial-menu .radial-btn').forEach(b => {
+        if (b.dataset.id) order.push(b.dataset.id);
+    });
+    localStorage.setItem(MENU_KEY, JSON.stringify(order));
+}
+
+function tileUnderFinger(x, y) {
+    const el = document.elementFromPoint(x, y);
+    return el ? el.closest('.radial-btn') : null;
+}
+
+function onMenuTouchStart(e) {
+    const btn = e.currentTarget;
+    dragTile = btn; dragStarted = false;
+    const t = e.touches[0];
+    const sx = t.clientX, sy = t.clientY;
+    btn._holdTimer = setTimeout(() => {
+        dragStarted = true;
+        const r = btn.getBoundingClientRect();
+        btn._grabX = sx - r.left;
+        btn._grabY = sy - r.top;
+        btn.classList.add('menu-dragging');
+        if (navigator.vibrate) navigator.vibrate(30);
+    }, 500);
+}
+
+function onMenuTouchMove(e) {
+    if (!dragStarted || !dragTile) return;
+    e.preventDefault();
+    const t = e.touches[0];
+    const btn = dragTile;
+
+    const target = tileUnderFinger(t.clientX, t.clientY);
+    if (target && target !== btn && target.dataset.id) {
+        const r = target.getBoundingClientRect();
+        const before = (t.clientY < r.top + r.height / 2) || (t.clientX < r.left + r.width / 2);
+        target.parentNode.insertBefore(btn, before ? target : target.nextSibling);
+    }
+
+    btn.style.transition = 'none';
+    btn.style.transform = 'none';
+    const r = btn.getBoundingClientRect();
+    btn.style.transform = 'translate(' + (t.clientX - btn._grabX - r.left) + 'px, '
+                                      + (t.clientY - btn._grabY - r.top) + 'px) scale(1.08)';
+    requestAnimationFrame(() => { btn.style.transition = ''; });
+}
+
+function onMenuTouchEnd() {
+    if (!dragTile) return;
+    clearTimeout(dragTile._holdTimer);
+    if (dragStarted) {
+        saveMenuOrder();
+        dragLock = true;
+        setTimeout(() => dragLock = false, 350);
+    }
+    dragTile.style.transition = '';
+    dragTile.style.transform = '';
+    dragTile.classList.remove('menu-dragging');
+    dragTile = null; dragStarted = false;
+}
+
+function initMenuDrag() {
+    applyMenuOrder();
+    const menu = document.querySelector('.radial-menu');
+    if (!menu) return;
+    menu.addEventListener('touchmove', onMenuTouchMove, { passive: false });
+    menu.addEventListener('touchend', onMenuTouchEnd);
+    menu.addEventListener('touchcancel', onMenuTouchEnd);
+    menu.querySelectorAll('.radial-btn').forEach(b => {
+        b.addEventListener('touchstart', onMenuTouchStart, { passive: true });
+        b.addEventListener('dragstart', e => e.preventDefault());
+        b.addEventListener('contextmenu', e => e.preventDefault());
+        b.addEventListener('click', e => {
+            if (dragLock) { e.preventDefault(); e.stopPropagation(); }
+        }, true);
+    });
+}
+document.addEventListener('DOMContentLoaded', initMenuDrag);
+
+function updateFactorField() {
+    const sel = document.getElementById('wh-unit');
+    const factorEl = document.getElementById('wh-factor');
+    if (!sel || !factorEl) return;
+    const unit = (sel.value || '').trim().toLowerCase();
+    const buEl = document.getElementById('wh-base-unit');
+    const baseUnit = buEl ? buEl.value.trim().toLowerCase() : '';
+    let factor = 1;
+    if (baseUnit && unit && unit !== baseUnit) {
+        document.querySelectorAll('#conversions-list .conv-name').forEach(n => {
+            const q = n.parentElement.querySelector('.conv-qty');
+            if (q && n.value.trim().toLowerCase() === unit && parseFloat(q.value) > 0) {
+                factor = parseFloat(q.value);
+            }
         });
     }
-}, 1000);
-
-renderSplash();
-
-setTimeout(() => {
-    let splash = document.getElementById('view-splash');
-    if (splash) {
-        splash.classList.add('fade-out');
-        setTimeout(() => {
-            splash.style.display = 'none';
-            switchView('objects');
-        }, 600);
-    }
-}, 2500);
-
-updateLogoPreview();
-
-clearAccordionState('smeta');
-clearAccordionState('finance');
-clearAccordionState('diary');
-renderEstimate();
-renderFinance();
-renderDiary();
-renderReminders();
-renderWarehouse();
-
-function createAppShortcut() {
-    if (window.AndroidApp && window.AndroidApp.createShortcut) {
-        window.AndroidApp.createShortcut();
-    } else {
-        alert("Создание ярлыка доступно только в приложении.");
-    }
-}
-// ==========================================
-// СПРАВОЧНИК РАБОТ (БАЗА ЦЕН)
-// ==========================================
-
-let priceWorks = [];
-
-function loadPriceWorks() {
-    priceWorks = JSON.parse(localStorage.getItem(getStorageKey('price_works'))) || [];
+    factorEl.value = factor;
 }
 
-function persistPriceWorks() {
-    localStorage.setItem(getStorageKey('price_works'), JSON.stringify(priceWorks));
-}
+/* ---------- Автопоказ окна модели после заставки ---------- */
+document.addEventListener('DOMContentLoaded', function () {
+    setTimeout(function () {
+        try {
+            if (!window.AndroidApp || !window.AndroidApp.getComponents) return;
 
-window.addPriceWork = function() {
-    let name = document.getElementById('pw-name').value.trim();
-    let price = parseFloat(document.getElementById('pw-price').value);
-    let unit = document.getElementById('pw-unit').value;
+            const arr = JSON.parse(window.AndroidApp.getComponents() || '[]');
+            const vosk = arr.find(function (x) { return x.id === 'vosk-ru'; });
+            const state = vosk ? vosk.state : 'not_installed';
 
-    if (!name) { logStatus('❌ Введите название работы'); return; }
-    if (isNaN(price) || price < 0) { logStatus('❌ Введите корректную цену'); return; }
+            if (state === 'not_installed' && typeof window.__showModelPrompt === 'function') {
+                window.__showModelPrompt();
+            }
+        } catch (e) {}
+    }, 3500);
+});
 
-    let existing = priceWorks.find(w => w.name.toLowerCase() === name.toLowerCase());
-    if (existing) {
-        existing.price = price;
-        existing.unit = unit;
-        logStatus('✅ Цена обновлена');
-    } else {
-        priceWorks.push({ id: 'pw_' + Date.now(), name: name, price: price, unit: unit });
-        logStatus('✅ Работа добавлена');
-    }
-
-    persistPriceWorks();
-    renderPriceWorks();
-
-    document.getElementById('pw-name').value = '';
-    document.getElementById('pw-price').value = '';
-};
-
-window.deletePriceWork = function(id) {
-    if (!confirm('Удалить эту работу из базы?')) return;
-    priceWorks = priceWorks.filter(w => w.id !== id);
-    persistPriceWorks();
-    renderPriceWorks();
-    logStatus('🗑 Работа удалена');
-};
-
-function renderPriceWorks() {
-    const container = document.getElementById('price-works-list');
-    if (!container) return;
-
-    if (priceWorks.length === 0) {
-        container.innerHTML = '<p style="color: #666; text-align: center;">В базе пока нет работ.</p>';
-        return;
-    }
-
-    let html = '';
-    priceWorks.forEach(w => {
-        html += `
-        <div class="estimate-item" style="margin-bottom: 8px; padding: 12px;">
-            <div class="item-info">
-                <div class="item-name" style="font-size: 14px;">${w.name}</div>
-                <div class="item-details" style="font-size: 12px;">${w.price} ₽ / ${w.unit}</div>
-            </div>
-            <button class="delete-item-btn" onclick="deletePriceWork('${w.id}')">✕</button>
-        </div>`;
-    });
-    container.innerHTML = html;
-}
-
-// Вызовы для загрузки при старте
-loadPriceWorks();
-renderPriceWorks();
-
-
-// ==========================================
-// СПРАВОЧНИК МАТЕРИАЛОВ (БАЗА ЦЕН)
-// ==========================================
-
-let priceMaterials = [];
-
-function loadPriceMaterials() {
-    priceMaterials = JSON.parse(localStorage.getItem(getStorageKey('price_materials'))) || [];
-}
-
-function persistPriceMaterials() {
-    localStorage.setItem(getStorageKey('price_materials'), JSON.stringify(priceMaterials));
-}
-
-window.addPriceMaterial = function() {
-    let name = document.getElementById('pm-name').value.trim();
-    let price = parseFloat(document.getElementById('pm-price').value);
-    let unit = document.getElementById('pm-unit').value;
-
-    if (!name) { logStatus('❌ Введите название материала'); return; }
-    if (isNaN(price) || price < 0) { logStatus('❌ Введите корректную цену'); return; }
-
-    let existing = priceMaterials.find(m => m.name.toLowerCase() === name.toLowerCase());
-    if (existing) {
-        existing.price = price;
-        existing.unit = unit;
-        logStatus('✅ Цена обновлена');
-    } else {
-        priceMaterials.push({ id: 'pm_' + Date.now(), name: name, price: price, unit: unit });
-        logStatus('✅ Материал добавлен');
-    }
-
-    persistPriceMaterials();
-    renderPriceMaterials();
-
-    document.getElementById('pm-name').value = '';
-    document.getElementById('pm-price').value = '';
-};
-
-window.deletePriceMaterial = function(id) {
-    if (!confirm('Удалить этот материал из базы?')) return;
-    priceMaterials = priceMaterials.filter(m => m.id !== id);
-    persistPriceMaterials();
-    renderPriceMaterials();
-    logStatus('🗑 Материал удален');
-};
-
-function renderPriceMaterials() {
-    const container = document.getElementById('price-materials-list');
-    if (!container) return;
-
-    if (priceMaterials.length === 0) {
-        container.innerHTML = '<p style="color: #666; text-align: center;">В базе пока нет материалов.</p>';
-        return;
-    }
-
-    let html = '';
-    priceMaterials.forEach(m => {
-        html += `
-        <div class="estimate-item" style="margin-bottom: 8px; padding: 12px;">
-            <div class="item-info">
-                <div class="item-name" style="font-size: 14px;">${m.name}</div>
-                <div class="item-details" style="font-size: 12px;">${m.price} ₽ / ${m.unit}</div>
-            </div>
-            <button class="delete-item-btn" onclick="deletePriceMaterial('${m.id}')">✕</button>
-        </div>`;
-    });
-    container.innerHTML = html;
-}
-
-// Вызовы для загрузки при старте
-loadPriceMaterials();
-renderPriceMaterials();
-
-// ==========================================
-// АВТОПОДСТАНОВКА ИЗ БАЗЫ (СМЕТА)
-// ==========================================
-
-window.onWorkNameInput = function() {
-    let val = document.getElementById('work-name').value.trim().toLowerCase();
-    let dd = document.getElementById('work-name-suggestions');
-    if (!dd) return;
-
-    if (val.length < 2) { dd.classList.add('hidden'); return; }
-
-    // Ищем в справочнике работ
-    let matches = priceWorks.filter(w => w.name.toLowerCase().includes(val)).slice(0, 5);
-
-    if (matches.length === 0) { dd.classList.add('hidden'); return; }
-
-    let html = '';
-    matches.forEach(w => {
-        html += `<div onclick="applyWorkFromBase('${w.name.replace(/'/g, "\\'")}', ${w.price}, '${w.unit}')"
-                      style="padding: 10px 15px; border-bottom: 1px solid #222; cursor: pointer; color: #fff; font-size: 14px;">
-                    ${w.name} <span style="color: #888; font-size: 12px;">— ${w.price} ₽/${w.unit}</span>
-                 </div>`;
-    });
-    dd.innerHTML = html;
-    dd.classList.remove('hidden');
-};
-
-window.applyWorkFromBase = function(name, price, unit) {
-    document.getElementById('work-name').value = name;
-    document.getElementById('work-price').value = price;
-
-    const unitSelect = document.getElementById('work-unit');
-    for (let i = 0; i < unitSelect.options.length; i++) {
-        if (unitSelect.options[i].value === unit) {
-            unitSelect.selectedIndex = i;
-            break;
-        }
-    }
-
-    let dd = document.getElementById('work-name-suggestions');
-    if (dd) dd.classList.add('hidden');
-
-    document.getElementById('work-qty').focus();
-    logStatus(`Выбрано из базы: ${name} (${price} ₽/${unit})`);
-    };
