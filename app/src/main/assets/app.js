@@ -17,6 +17,66 @@ function currencySymbol() {
     return CURRENCY_LABELS[code] || '₽';
 }
 
+const UNIT_PLURALS = {
+    'мешок': ['мешок', 'мешка', 'мешков'],
+    'рулон': ['рулон', 'рулона', 'рулонов'],
+    'литр': ['литр', 'литра', 'литров'],
+    'тонна': ['тонна', 'тонны', 'тонн'],
+    'упаковка': ['упаковка', 'упаковки', 'упаковок'],
+    'ведро': ['ведро', 'ведра', 'ведер'],
+    'банка': ['банка', 'банки', 'банок']
+};
+
+function detectUnitFromText(text) {
+    const tokens = String(text || '').toLowerCase().replace(/ё/g, 'е')
+        .replace(/[^а-я0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+
+    const has = function (arr) {
+        return tokens.some(function (t) { return arr.indexOf(t) !== -1; });
+    };
+
+    const T_M2 = ['квадрат', 'квадратов', 'квадрата', 'квадратный', 'квадратных', 'квадратную', 'кв', 'кв.', 'кв.м', 'кв.м.', 'м2', 'м²'];
+    const T_MP = ['метр', 'метров', 'метра', 'погонный', 'погонных', 'погон', 'м.п.', 'м.п', 'мп', 'м', 'пг', 'пгм', 'пог', 'пог.м', 'погм'];
+    const T_PCS = ['штук', 'штука', 'штуки', 'штуку', 'шт', 'шт.'];
+    const T_SET = ['комплект', 'комплекта', 'комплектов', 'компл', 'компл.'];
+    const T_BAG = ['мешок', 'мешка', 'мешков', 'мешки', 'мешке', 'мешком'];
+    const T_ROLL = ['рулон', 'рулона', 'рулонов', 'рулоны', 'рулоне'];
+    const T_L = ['литр', 'литра', 'литров', 'литры', 'л'];
+    const T_KG = ['кг', 'килограмм', 'килограмма', 'килограммов', 'кило'];
+    const T_TON = ['тонна', 'тонны', 'тонн', 'тонну'];
+    const T_PACK = ['упаковка', 'упаковки', 'упаковок', 'пачка', 'пачки', 'пачек', 'уп'];
+    const T_BUCKET = ['ведро', 'ведра', 'ведер', 'ведром'];
+    const T_CAN = ['банка', 'банки', 'банок', 'банку'];
+
+    if (has(T_M2)) return 'м²';
+    if (has(T_MP)) return 'м.п.';
+    if (has(T_PCS)) return 'шт.';
+    if (has(T_SET)) return 'компл.';
+    if (has(T_BAG)) return 'мешок';
+    if (has(T_ROLL)) return 'рулон';
+    if (has(T_L)) return 'литр';
+    if (has(T_KG)) return 'кг';
+    if (has(T_TON)) return 'тонна';
+    if (has(T_PACK)) return 'упаковка';
+    if (has(T_BUCKET)) return 'ведро';
+    if (has(T_CAN)) return 'банка';
+    return null;
+}
+
+function unitLabel(unit, qty) {
+    const forms = UNIT_PLURALS[unit];
+    if (!forms) return unit;
+
+    const n = Math.abs(Number(qty) || 0);
+    const a = n % 100;
+    const b = n % 10;
+
+    if (a > 10 && a < 20) return forms[2];
+    if (b > 1 && b < 5) return forms[1];
+    if (b === 1) return forms[0];
+    return forms[2];
+}
+
 function updateCurrencySymbols() {
     const sym = currencySymbol();
     document.querySelectorAll('.cur-symbol').forEach(el => el.textContent = sym);
@@ -343,11 +403,12 @@ function loadSettingsUI() {
 const DEFAULT_COMPONENTS = [
     {
         id: 'vosk-ru',
-        title: 'Русская модель распознавания',
-        description: 'Голосовые команды без интернета',
+        title: 'Русская модель — малая',
+        description: '45 МБ · быстрая, для команд',
         size: 87100000,
-        version: '0.22'
-    }
+        version: '0.22',
+        state: 'builtin'
+    },
 ];
 
 let componentsState = [];
@@ -374,7 +435,7 @@ function loadComponentsState() {
             description: c.description,
             size: c.size,
             version: c.version,
-            state: 'builtin',
+            state: c.state || 'not_installed',
             progress: 0
         };
     });
@@ -392,6 +453,7 @@ function renderComponents() {
     box.innerHTML = componentsState.map(function (c) {
         const state = c.state || 'unknown';
         const downloading = state === 'downloading';
+        const unpacking = state === 'unpacking';
         const installed = state === 'installed' || state === 'builtin';
         const builtin = state === 'builtin';
 
@@ -402,12 +464,13 @@ function renderComponents() {
         else if (state === 'installed') { statusText = 'Установлено'; statusColor = '#00ff88'; }
         else if (state === 'verifying') { statusText = 'Проверка файлов…'; statusColor = '#ffd54a'; }
         else if (downloading) { statusText = 'Скачивание ' + Math.round(Number(c.progress) || 0) + '%'; statusColor = '#00c2ff'; }
+        else if (unpacking) { statusText = 'Распаковка ' + Math.round(Number(c.progress) || 0) + '%'; statusColor = '#00c2ff'; }
         else if (state === 'error') { statusText = c.error || 'Ошибка загрузки'; statusColor = '#ff4444'; }
         else if (state === 'update_available') { statusText = 'Доступно обновление'; statusColor = '#ffd54a'; }
 
         let actions = '';
 
-        if (downloading) {
+        if (downloading || unpacking) {
             actions = '<div style="height:6px;background:#222;border-radius:3px;overflow:hidden;margin-top:8px;">' +
                 '<div style="width:' + Math.max(0, Math.min(100, Number(c.progress) || 0)) + '%;height:100%;background:#00c2ff;"></div></div>';
         } else if (builtin) {
@@ -468,6 +531,22 @@ window.onComponentProgress = function (id, percent) {
     renderComponents();
 };
 
+window.onComponentUnpack = function (id, percent) {
+    const item = componentsState.find(function (c) { return c.id === id; });
+    if (item) {
+        item.state = 'unpacking';
+        item.progress = Number(percent) || 0;
+        renderComponents();
+    }
+
+    if (id === 'vosk-ru') {
+        window.showDownloadStage();
+        setStageProgress(percent);
+        const t = document.getElementById('dl-text');
+        if (t) t.textContent = 'Распаковка модели: ' + Math.round(Number(percent) || 0) + '%';
+    }
+};
+
 window.onComponentState = function (id, state, error) {
     const item = componentsState.find(function (c) { return c.id === id; });
     if (!item) return;
@@ -505,6 +584,7 @@ document.addEventListener('DOMContentLoaded', function () {
             if (window.AndroidApp && window.AndroidApp.getComponents) {
                 const arr = JSON.parse(window.AndroidApp.getComponents() || '[]');
                 const c = arr.find(function (x) { return x.id === 'vosk-ru'; });
+                if (c && (c.state === 'installed' || c.state === 'builtin')) return c.state;
                 if (c && c.state) return c.state;
             }
         } catch (e) {}
@@ -714,13 +794,16 @@ document.addEventListener('DOMContentLoaded', function () {
         setStageProgress(percent);
 
         if (Number(percent) >= 100) {
+            const stageText = document.getElementById('dl-text');
+            if (stageText) stageText.textContent = 'Распаковываю модель… Это может занять несколько минут.';
+
             let tries = 0;
             const waitInstall = setInterval(function () {
                 tries++;
 
                 try {
                     const arr = JSON.parse(window.AndroidApp.getComponents() || '[]');
-                    const vosk = arr.find(function (x) { return x.id === 'vosk-ru'; });
+                    const vosk = arr.find(function (x) { return x.id === id; });
 
                     if (vosk && vosk.state === 'installed') {
                         clearInterval(waitInstall);
@@ -729,7 +812,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     }
                 } catch (e) {}
 
-                if (tries > 120) clearInterval(waitInstall);
+                if (tries > 1800) clearInterval(waitInstall);
             }, 500);
         }
     };
@@ -738,6 +821,15 @@ document.addEventListener('DOMContentLoaded', function () {
     window.onComponentState = function (id, state, error) {
         if (typeof prevState === 'function') prevState(id, state, error);
         if (id !== 'vosk-ru') return;
+
+        if (state === 'unpacking') {
+            window.showDownloadStage();
+            setStageProgress(0);
+            const t = document.getElementById('dl-text');
+            if (t) t.textContent = 'Распаковка модели…';
+            return;
+        }
+
                 if (state === 'builtin') {
                     hideModelPrompt();
                     return;
@@ -1074,8 +1166,31 @@ function renderFinanceSubcats() {
         box.addEventListener('click', function (e) {
             const btn = e.target.closest('button[data-sub]');
             if (!btn) return;
-            input.value = btn.getAttribute('data-sub');
-            renderFinanceSubcats();
+
+            const name = btn.getAttribute('data-sub');
+            input.value = name;
+
+            const b = bucketEl.value === 'materials' ? 'materials' : 'work';
+            const norm = function (v) {
+                return String(v || '').toLowerCase().replace(/ё/g, 'е').trim();
+            };
+
+            const rows = financeData.filter(function (r) {
+                if (!r || r.voided) return false;
+                if ((r.bucket || 'work') !== b) return false;
+                return norm(r.category) === norm(name);
+            }).sort(function (a, c) {
+                const da = new Date(a.date || a.ts || 0).getTime();
+                const dc = new Date(c.date || c.ts || 0).getTime();
+                return da - dc;
+            });
+
+            if (rows.length) {
+                fillFinanceFields(rows[rows.length - 1]);
+            } else {
+                renderFinanceSubcats();
+                statusDiv.innerText = '«' + name + '»: записей пока нет.';
+            }
         });
     }
 }
@@ -1086,7 +1201,7 @@ window.addFinanceSubcat = function () {
     if (!input || !bucketEl) return;
 
     let name = String(input.value || '').trim();
-    if (!name) name = (prompt('Название подкатегории:') || '').trim();
+    if (!name) name = (prompt('Название категории:') || '').trim();
     if (!name) return;
 
     name = name.charAt(0).toUpperCase() + name.slice(1);
@@ -1094,7 +1209,7 @@ window.addFinanceSubcat = function () {
     const data = loadFinanceSubcats();
 
     if (data[bucket].some(function (c) { return c.toLowerCase() === name.toLowerCase(); })) {
-        statusDiv.innerText = 'Такая подкатегория уже есть.';
+        statusDiv.innerText = 'Такая категория уже есть.';
         return;
     }
 
@@ -1102,7 +1217,7 @@ window.addFinanceSubcat = function () {
     saveFinanceSubcats(data);
     input.value = name;
     renderFinanceSubcats();
-    statusDiv.innerText = '✅ Подкатегория добавлена: ' + name;
+    statusDiv.innerText = '✅ Категория добавлена: ' + name;
     speak('Добавлено');
 };
 
@@ -1113,7 +1228,7 @@ window.deleteFinanceSubcat = function () {
 
     const name = String(input.value || '').trim();
     if (!name) {
-        statusDiv.innerText = 'Выберите подкатегорию для удаления.';
+        statusDiv.innerText = 'Выберите категорию для удаления.';
         return;
     }
 
@@ -1124,17 +1239,17 @@ window.deleteFinanceSubcat = function () {
     });
 
     if (idx === -1) {
-        statusDiv.innerText = 'Такой подкатегории нет в списке этого раздела.';
+        statusDiv.innerText = 'Такой категории нет в списке этого раздела.';
         return;
     }
 
-    if (!confirm('Удалить подкатегорию "' + data[bucket][idx] + '" из списка?\nЗаписи и суммы останутся.')) return;
+    if (!confirm('Удалить категорию "' + data[bucket][idx] + '" из списка?\nЗаписи и суммы останутся.')) return;
 
     data[bucket].splice(idx, 1);
     saveFinanceSubcats(data);
     input.value = '';
     renderFinanceSubcats();
-    statusDiv.innerText = '🗑 Подкатегория удалена из списка.';
+    statusDiv.innerText = '🗑 Категория удалена из списка.';
     speak('Удалено');
 };
 
@@ -1223,7 +1338,7 @@ window.switchView = function (viewId) {
     currentMicMode = viewId;
     currentView = viewId;
 
-    if (viewId === 'smeta')      renderEstimate();
+    if (viewId === 'smeta')      { renderEstimate(); renderEstimateSections(); }
     if (viewId === 'finance')    renderFinance();
     if (viewId === 'diary')      renderDiary();
     if (viewId === 'warehouse')  {
@@ -1396,6 +1511,11 @@ function prepareTtsText(text) {
     s = s.replace(/[*_`#]/g, ' ');
     s = s.replace(/[\[\]{}]/g, ' ');
 
+    // Спорные ударения (комбинируемый акут)
+    s = s.replace(/(^|[^а-яёa-z])убрано(?=$|[^а-яёa-z])/gi, '$1у́брано');
+    s = s.replace(/(^|[^а-яёa-z])убрать(?=$|[^а-яёa-z])/gi, '$1убра́ть');
+    s = s.replace(/(^|[^а-яёa-z])убран(?=$|[^а-яёa-z])/gi, '$1у́бран');
+
     // Пробелы и знаки
     s = s.replace(/\s+/g, ' ');
     s = s.replace(/\s+([.,;:!?])/g, '$1');
@@ -1478,6 +1598,56 @@ const UNITS_MAP = {
     "комплект":"компл.","комплектов":"компл."
 };
 
+
+/* ---------- Голосовой словарь (грамматика Vosk) ---------- */
+let voiceGrammarTimer = null;
+
+function scheduleVoiceGrammar() {
+    if (voiceGrammarTimer) clearTimeout(voiceGrammarTimer);
+    voiceGrammarTimer = setTimeout(buildVoiceGrammar, 1200);
+}
+
+function buildVoiceGrammar() {
+    if (window.VOICE_GRAMMAR_ENABLED !== true) return;
+    try {
+        if (!window.AndroidApp || typeof window.AndroidApp.setVoiceGrammar !== 'function') return;
+
+        const words = {};
+        const add = function (value) {
+            String(value || '').toLowerCase().replace(/ё/g, 'е').split(/[^а-я0-9]+/).forEach(function (w) {
+                if (!w) return;
+                if (/^\d+$/.test(w)) return;
+                if (w.length < 2) return;
+                words[w] = 1;
+            });
+        };
+
+        const base = 'добавь удали убери переименуй покажи открой закрой перенеси перемести положи создай новый измени исправь ' +
+            'сколько потратил потратила получил получила расход приход доход аванс зарплата ' +
+            'категория подкатегория раздел работа позиция смета склад финансы отчёт фото ' +
+            'напоминание напомни сохрани сохранить отмена стоп потом цена стоимость количество сумма комментарий ' +
+            'работы материалы электрика демонтаж монтаж черновые отделочные продажа возврат инвентаризация';
+        base.split(' ').forEach(add);
+
+        loadEstimateSections().forEach(add);
+        (currentEstimate || []).forEach(function (i) { add(i.name); add(i.section); });
+
+        const sub = loadFinanceSubcats();
+        sub.work.forEach(add);
+        sub.materials.forEach(add);
+
+        (financeData || []).forEach(function (i) { add(i.category); });
+        (objectsList || []).forEach(add);
+
+        Object.keys(NUMBERS_MAP || {}).forEach(add);
+
+        const list = Object.keys(words).slice(0, 500);
+        list.push('[unk]');
+
+        window.AndroidApp.setVoiceGrammar(JSON.stringify(list));
+    } catch (e) {}
+}
+
 /*---------- Буфер голосового ввода ---------- */
 let voiceBuffer = '';
 let voiceTimer = null;
@@ -1494,6 +1664,12 @@ window.handleVoiceInput = (text) => {
     voiceTimer = setTimeout(() => {
         const finalText = voiceBuffer.trim();
         voiceBuffer = '';
+        try {
+            if (handleFinanceVoiceCommands(finalText.toLowerCase())) return;
+            if (handleSmetaDialogAnswer(finalText)) return;
+        } catch (e) {
+            statusDiv.innerText = '⚠️ Ошибка команды: ' + e.message;
+        }
         processVoiceCommand(finalText);
     }, 1200);
 };
@@ -1547,8 +1723,12 @@ function processVoiceCommand(text) {
         lower = lower.replace(/([а-яё]+|\d+)\s+с\s+половиной/g, function (m, num) {
             return ' ' + (getNumber(num) + 0.5) + ' ';
         });
+        lower = lower.replace(/а\s+част\w*/g, 'очисти')
+                     .replace(/а\s+чест\w*/g, 'очисти')
+                     .replace(/о\s+част\w*/g, 'очисти');
 
     let cleanText = lower.replace(/[^а-яё0-9]/g, ' ').replace(/\s+/g, ' ').trim();
+
 
     /* --- Подтверждение удаления --- */
     if (awaitingConfirm) {
@@ -1663,7 +1843,34 @@ function processVoiceCommand(text) {
         if (settings.voiceGate === true) {
             const gateRe = /^(запиши|записать|добавь|добавить|внеси|внести|приход|расход|купил|купила|закупи|закуп|спиши|списать|продай|продать|верни|вернуть|инвентаризация|пересчитай|покажи|показать|открой|открыть|перейди|зайти|зайди|найди|найти|поиск|истори|архив|стоимость|сколько|отправь|отправить|поделись|перешли|скинь|сохрани|сохранить|скачай|удали|удалить|очисти|очистить|сбрось|создай|сделай|подпись|подпиши|напиши|переименуй|снять|сними|сфот|камера|галерея|закрой|закрыть|да|нет|отмена|стоп|помощь|главная|меню|домой)(\s|$)/;
 
-            if (!gateRe.test(cleanText)) {
+            let gatePass = gateRe.test(cleanText);
+
+            if (!gatePass) {
+                const gateWords = [];
+                try {
+                    loadEstimateSections().forEach(function (x) { gateWords.push(x); });
+                    (currentEstimate || []).forEach(function (i) { gateWords.push(i.name); gateWords.push(i.section); });
+
+                    const sub = loadFinanceSubcats();
+                    sub.work.forEach(function (x) { gateWords.push(x); });
+                    sub.materials.forEach(function (x) { gateWords.push(x); });
+                    (financeData || []).forEach(function (i) { gateWords.push(i.category); });
+                } catch (e) {}
+
+                gatePass = gateWords.some(function (w) {
+                    const v = String(w || '').toLowerCase().replace(/ё/g, 'е').trim();
+                    if (!v) return false;
+
+                    const parts = v.split(/\s+/);
+                    return parts.every(function (part) {
+                        if (part.length < 3) return true;
+                        const stem = part.length >= 4 ? part.slice(0, part.length - 1) : part;
+                        return cleanText.indexOf(stem) !== -1;
+                    });
+                });
+            }
+
+            if (!gatePass) {
                 statusDiv.innerText = '🎙 Фон пропущен';
                 return;
             }
@@ -2282,8 +2489,664 @@ function processVoiceCommand(text) {
 /* ============================================================
    Часть 3: парсеры голоса (смета, финансы, дневник, напоминания)
    ============================================================ */
+   /* ============================================================
+      Голосовой диалог: общий сборщик полей
+      ============================================================ */
+   window.__voiceDialog = null;
+
+   function voiceFieldMissing(field, draft) {
+       const v = draft[field.key];
+       if (v === undefined || v === null || v === '') return true;
+       if (field.positive && !(Number(v) > 0)) return true;
+       return false;
+   }
+
+   function askNextVoiceField(dlg) {
+       if (!dlg || !dlg.spec) return;
+
+       const fields = dlg.spec.fields || [];
+
+       while (dlg.index < fields.length && !voiceFieldMissing(fields[dlg.index], dlg.draft)) {
+           dlg.index++;
+       }
+
+       if (dlg.index >= fields.length) {
+           finishVoiceDialog(dlg);
+           return;
+       }
+
+       const f = fields[dlg.index];
+
+       window.__voiceAsk = {
+           resolver: function (text) {
+               return answerVoiceField(dlg, text);
+           }
+       };
+
+       statusDiv.innerText = '📝 ' + (f.question || '');
+       speak(f.speak || f.question || '');
+   }
+
+   function answerVoiceField(dlg, text) {
+       if (!dlg || !dlg.spec) return false;
+
+       const f = dlg.spec.fields[dlg.index];
+       if (!f) return false;
+
+       let val = null;
+       try {
+           val = f.parse ? f.parse(text) : String(text || '').trim();
+       } catch (e) {
+           val = null;
+       }
+
+       const bad = val === null || val === undefined || val === '' ||
+           (f.positive && !(Number(val) > 0));
+
+       if (bad) {
+           statusDiv.innerText = '📝 ' + (f.retry || f.question || 'Повторите.');
+           speak(f.retrySpeak || f.speak || f.question || 'Повторите');
+           return false;
+       }
+
+       dlg.draft[f.key] = val;
+       dlg.index++;
+       askNextVoiceField(dlg);
+       return false;
+   }
+
+   function finishVoiceDialog(dlg) {
+       window.__voiceAsk = null;
+       window.__voiceDialog = null;
+
+       if (dlg.spec && typeof dlg.spec.onDone === 'function') {
+           dlg.spec.onDone(dlg.draft);
+       }
+   }
+
+   function startVoiceDialog(spec) {
+       const dlg = {
+           spec: spec,
+           draft: spec.draft ? spec.draft : {},
+           index: 0
+       };
+
+       window.__voiceDialog = dlg;
+       askNextVoiceField(dlg);
+   }
+
+
+/* ---------- Смета: управление позициями голосом ---------- */
+function scrollToSmetaForm() {
+    const el = document.getElementById('work-name');
+    if (!el) return;
+    const card = el.closest('.form-card') || el;
+    try {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } catch (e) {
+        try { card.scrollIntoView(); } catch (e2) {}
+    }
+}
+
+function handleSmetaDialogAnswer(text) {
+    if (!window.__voiceAsk || window.__voiceAsk.smetaDialog !== true) return false;
+
+    const t = String(text || '').trim();
+
+    if (/^(отмена|отмени|стоп)$/i.test(t)) {
+        window.__voiceAsk = null;
+        statusDiv.innerText = 'Отменено.';
+        speak('Отменено');
+        return true;
+    }
+
+    const ask = window.__voiceAsk;
+    let answered = false;
+    try { answered = ask.resolver(t) === true; } catch (e) { answered = false; }
+    if (answered && window.__voiceAsk === ask) window.__voiceAsk = null;
+    return true;
+}
+
+function handleSmetaManageCommands(lower) {
+    const txt = String(lower || '').toLowerCase().replace(/ё/g, 'е').trim();
+    const items = currentEstimate || [];
+
+    function norm(v) { return String(v || '').toLowerCase().replace(/ё/g, 'е').trim(); }
+
+    function wordSame(a, b) {
+        if (a === b) return true;
+        const n = Math.min(a.length, b.length);
+        if (n < 4) return false;
+        return a.slice(0, n - 1) === b.slice(0, n - 1);
+    }
+
+    function same(a, b) {
+        const x = norm(a);
+        const y = norm(b);
+        if (!x || !y) return false;
+        if (x === y) return true;
+
+        const xw = x.split(/\s+/);
+        const yw = y.split(/\s+/);
+
+        if (xw.length === yw.length) {
+            let ok = true;
+            for (let i = 0; i < xw.length; i++) {
+                if (!wordSame(xw[i], yw[i])) { ok = false; break; }
+            }
+            if (ok) return true;
+        }
+
+        if (x.indexOf(y) === 0 || y.indexOf(x) === 0) return true;
+
+        const xs = x.replace(/\s+/g, '');
+        const ys = y.replace(/\s+/g, '');
+        if (xs === ys) return true;
+        if (xs.indexOf(ys) === 0 || ys.indexOf(xs) === 0) return true;
+
+        const n = Math.min(xs.length, ys.length);
+        if (n >= 4 && xs.slice(0, n - 1) === ys.slice(0, n - 1)) return true;
+        return false;
+    }
+
+    function extractName(text) {
+        let s = String(text || '').replace(/[«»"]/g, ' ');
+        s = s.replace(/^.*?(работу|работа|работы|позицию|позиция|позиции)\s*/, '');
+        s = s.replace(/^(по|за|на)\s+/, '');
+        return s.trim();
+    }
+
+    function findItem(name) {
+        const n = norm(name);
+        if (!n) return null;
+        let best = null;
+        items.forEach(function (it) {
+            if (same(it.name, n)) {
+                if (!best || norm(it.name).length < norm(best.name).length) best = it;
+            }
+        });
+        return best;
+    }
+
+    function readNum(text) {
+        const t = String(text || '').toLowerCase().replace(/[^а-яё0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!t) return 0;
+        if (/^\d+([.,]\d+)?$/.test(t)) return parseFloat(t.replace(',', '.'));
+        const v = getNumber(t);
+        return v > 0 ? v : 0;
+    }
+
+    function matchSection(name) {
+        const list = loadEstimateSections();
+        const n = norm(name);
+        const found = list.find(function (s) { return same(s, n); });
+        return found || null;
+    }
+
+    if (/(создай|новый|добавь)\s+раздел\s+(.+)$/.test(txt)) {
+        const m = txt.match(/(?:создай|новый|добавь)\s+раздел\s+(.+)$/);
+        let name = String(m[1] || '').replace(/[«»"]/g, '').trim();
+
+        if (name && !/\d/.test(name) && name.split(/\s+/).length <= 5) {
+            name = name.charAt(0).toUpperCase() + name.slice(1);
+            const list = loadEstimateSections();
+
+            if (list.some(function (s) { return s.toLowerCase() === name.toLowerCase(); })) {
+                statusDiv.innerText = 'Раздел «' + name + '» уже есть.';
+                speak('Такой раздел уже есть');
+            } else {
+                list.push(name);
+                saveEstimateSections(list);
+                renderEstimateSections();
+                statusDiv.innerText = '✅ Раздел добавлен: ' + name;
+                speak('Раздел добавлен');
+            }
+            return true;
+        }
+    }
+
+    if (/переименуй\s+раздел/.test(txt)) {
+        const m = txt.match(/переименуй\s+раздел\s+(.+?)\s+в\s+(.+)$/);
+        if (m) {
+            const oldN = m[1].replace(/[«»"]/g, '').trim();
+            let newN = m[2].replace(/[«»"]/g, '').trim();
+            newN = newN.charAt(0).toUpperCase() + newN.slice(1);
+
+            const list = loadEstimateSections();
+            const idx = list.findIndex(function (s) { return s.toLowerCase() === oldN.toLowerCase(); });
+
+            if (idx === -1) {
+                statusDiv.innerText = 'Раздел «' + oldN + '» не найден.';
+                speak('Не найден');
+                return true;
+            }
+
+            list[idx] = newN;
+            saveEstimateSections(list);
+
+            currentEstimate.forEach(function (it) {
+                if (String(it.section || '').toLowerCase() === oldN.toLowerCase()) it.section = newN;
+            });
+            localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
+
+            renderEstimateSections();
+            renderEstimate();
+            statusDiv.innerText = '✏️ Раздел переименован: ' + newN;
+            speak('Переименовано');
+            return true;
+        }
+    }
+
+    if (/(убери|удали)\s+раздел/.test(txt)) {
+        const m = txt.match(/(?:убери|удали)\s+раздел\s+(.+)$/);
+        const name = m ? m[1].replace(/[«»"]/g, '').trim() : '';
+
+        const list = loadEstimateSections();
+        const idx = list.findIndex(function (s) { return s.toLowerCase() === name.toLowerCase(); });
+
+        if (idx === -1) {
+            statusDiv.innerText = 'Раздел «' + name + '» не найден.';
+            speak('Не найден');
+            return true;
+        }
+
+        const canonical = list[idx];
+        const affected = currentEstimate.filter(function (it) {
+            return String(it.section || '').toLowerCase() === name.toLowerCase();
+        }).length;
+
+        window.__voiceAsk = {
+            smetaDialog: true,
+            resolver: function (text) {
+                const t = String(text || '').toLowerCase().trim();
+                if (/^(да|убери|удали|удалить|подтверждаю|верно)$/.test(t)) {
+                    const list2 = loadEstimateSections().filter(function (s) { return s.toLowerCase() !== name.toLowerCase(); });
+                    saveEstimateSections(list2);
+
+                    currentEstimate.forEach(function (it) {
+                        if (String(it.section || '').toLowerCase() === name.toLowerCase()) it.section = '';
+                    });
+                    localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
+
+                    renderEstimateSections();
+                    renderEstimate();
+                    window.__voiceAsk = null;
+                    statusDiv.innerText = '🗑 Раздел убран: ' + canonical + '. Работы — в «Без раздела».';
+                    speak('Раздел убран');
+                    return true;
+                }
+                if (/^(нет|отмена|не надо|стоп)$/.test(t)) {
+                    window.__voiceAsk = null;
+                    statusDiv.innerText = 'Отменено.';
+                    speak('Отменено');
+                    return true;
+                }
+                statusDiv.innerText = 'Убрать раздел «' + canonical + '»? Да или Нет.';
+                speak('Да или нет');
+                return false;
+            }
+        };
+
+        statusDiv.innerText = 'Убрать раздел «' + canonical + '»? Работы (' + affected + ') перейдут в «Без раздела». Да или Нет.';
+        speak('Убрать раздел?');
+        return true;
+    }
+
+    if (/(покажи|открой)\s+раздел/.test(txt)) {
+        const m = txt.match(/(?:покажи|открой)\s+раздел\s*(.*)$/);
+        const name = m ? m[1].replace(/[«»"]/g, '').trim() : '';
+
+        if (!name) {
+            const list = loadEstimateSections();
+            statusDiv.innerText = list.length ? ('Разделы: ' + list.join(', ')) : 'Разделов пока нет.';
+            speak('Разделы');
+            return true;
+        }
+
+        const target = matchSection(name);
+        const secName = target || name;
+        const items = currentEstimate.filter(function (it) {
+            return same(it.section, secName);
+        });
+        const sum = items.reduce(function (a, i) { return a + Number(i.total || 0); }, 0);
+
+        if (!items.length) {
+            const noSec = (currentEstimate || []).filter(function (it) {
+                return !String(it.section || '').trim();
+            }).length;
+            statusDiv.innerText = 'Раздел «' + secName + '»: 0 позиций.' +
+                (noSec ? ' Без раздела: ' + noSec + '.' : '');
+            speak('Раздел пуст');
+            return true;
+        }
+
+        statusDiv.innerText = 'Раздел «' + secName + '»: ' + items.length + ' поз. на ' +
+            sum.toLocaleString('ru-RU') + ' ' + currencySymbol();
+        speak('Раздел ' + secName + ': ' + items.length + ' позиций');
+        return true;
+    }
+
+    if (/^(открой|покажи|измени|редактир)/.test(txt) && !/раздел/.test(txt) && !/работ|позиц/.test(txt)) {
+        const m = txt.match(/^(?:открой|покажи|измени|редактир\w*)\s+(.+)$/);
+        if (m) {
+            const name = m[1].replace(/[«»"]/g, '').trim();
+            const item = findItem(name);
+
+            if (item) {
+                startEstimateEdit(item);
+                return true;
+            }
+
+            statusDiv.innerText = 'Работа «' + name + '» не найдена.';
+            speak('Не найдена');
+            return true;
+        }
+    }
+
+    if (/(перенеси|перемести|положи)\s+(все\s+)?без\s+раздела\s+в\s+(.+)$/.test(txt)) {
+        const m = txt.match(/(?:перенеси|перемести|положи)\s+(?:все\s+)?без\s+раздела\s+в\s+(.+)$/);
+        let secName = String(m[1] || '').replace(/[«»"]/g, '').trim();
+
+        if (secName) {
+            let target = matchSection(secName);
+
+            if (!target) {
+                target = secName.charAt(0).toUpperCase() + secName.slice(1);
+                const list = loadEstimateSections();
+                list.push(target);
+                saveEstimateSections(list);
+                renderEstimateSections();
+            }
+
+            let moved = 0;
+            currentEstimate.forEach(function (it) {
+                if (!String(it.section || '').trim()) { it.section = target; moved++; }
+            });
+
+            localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
+            renderEstimate();
+
+            statusDiv.innerText = '✅ В раздел «' + target + '» перенесено работ: ' + moved;
+            speak('Перенесено ' + moved);
+            return true;
+        }
+    }
+
+    if (/(перенеси|перемести|положи)\s+/.test(txt)) {
+        const m = txt.match(/(?:перенеси|перемести|положи)\s+(?:работу\s+|позицию\s+)?(.+?)\s+в\s+(.+)$/);
+
+        if (m) {
+            const itemName = m[1].replace(/[«»"]/g, '').trim();
+            let secName = m[2].replace(/[«»"]/g, '').trim();
+
+            const item = findItem(itemName);
+
+            if (!item) {
+                statusDiv.innerText = 'Работа «' + itemName + '» не найдена.';
+                speak('Не найдена');
+                return true;
+            }
+
+            let target = matchSection(secName);
+
+            if (!target) {
+                target = secName.charAt(0).toUpperCase() + secName.slice(1);
+                const list = loadEstimateSections();
+                list.push(target);
+                saveEstimateSections(list);
+                renderEstimateSections();
+            }
+
+            item.section = target;
+            localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
+            renderEstimate();
+
+            statusDiv.innerText = '✅ «' + item.name + '» → раздел «' + target + '»';
+            speak('Перенесено в ' + target);
+            return true;
+        }
+    }
+
+    if (/(итого|сколько всего|сумма сметы|сколько в смете)/.test(txt)) {
+        const sum = items.reduce(function (a, i) { return a + Number(i.total || 0); }, 0);
+        statusDiv.innerText = 'Смета: ' + items.length + ' поз. на ' + sum.toLocaleString('ru-RU') + ' ' + currencySymbol();
+        speak('В смете ' + items.length + ' позиций на ' + sum);
+        return true;
+    }
+
+    if (/(удали|удалить|убери)/.test(txt) && /(работ|позиц)/.test(txt)) {
+        const name = extractName(txt);
+        const item = findItem(name);
+
+        if (!item) {
+            statusDiv.innerText = 'Работа «' + name + '» не найдена.';
+            speak('Не найдена');
+            return true;
+        }
+
+        window.__voiceAsk = {
+            smetaDialog: true,
+            resolver: function (text) {
+                const t = String(text || '').toLowerCase().trim();
+                if (/^(да|удали|удалить|подтверждаю|верно)$/.test(t)) {
+                    currentEstimate = currentEstimate.filter(function (i) { return i.id !== item.id; });
+                    localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
+                    renderEstimate();
+                    if (typeof updateStats === 'function') updateStats();
+                    window.__voiceAsk = null;
+                    statusDiv.innerText = '🗑 Удалено: ' + item.name;
+                    speak('Удалено');
+                    return true;
+                }
+                if (/^(нет|отмена|не надо|стоп)$/.test(t)) {
+                    window.__voiceAsk = null;
+                    statusDiv.innerText = 'Отменено.';
+                    speak('Отменено');
+                    return true;
+                }
+                statusDiv.innerText = 'Удалить «' + item.name + '»? Да или Нет.';
+                speak('Да или нет');
+                return false;
+            }
+        };
+        statusDiv.innerText = 'Удалить «' + item.name + '»? Да или Нет.';
+        speak('Удалить?');
+        return true;
+    }
+
+    if (/(покажи|открой|измени|редактир)/.test(txt) && /(работ|позиц)/.test(txt)) {
+        const name = extractName(txt);
+        const item = findItem(name);
+
+        if (!item) {
+            statusDiv.innerText = 'Работа «' + name + '» не найдена.';
+            speak('Не найдена');
+            return true;
+        }
+
+        startEstimateEdit(item);
+        return true;
+    }
+
+    return false;
+}
+
+function startEstimateEdit(item) {
+    const nameEl = document.getElementById('work-name');
+    const qtyEl = document.getElementById('work-qty');
+    const priceEl = document.getElementById('work-price');
+    const unitEl = document.getElementById('work-unit');
+    const sectionEl = document.getElementById('work-section');
+
+    if (nameEl) nameEl.value = item.name || '';
+    if (qtyEl) qtyEl.value = item.qty || '';
+    if (priceEl) priceEl.value = item.price || '';
+    if (unitEl) unitEl.value = item.unit || '';
+    if (sectionEl) sectionEl.value = item.section || '';
+
+    scrollToSmetaForm();
+
+    const draft = {
+        qty: Number(item.qty) || 0,
+        price: Number(item.price) || 0,
+        section: String(item.section || '')
+    };
+
+    function readNum(text) {
+        const t = String(text || '').toLowerCase().replace(/[^а-яё0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!t) return 0;
+        if (/^\d+([.,]\d+)?$/.test(t)) return parseFloat(t.replace(',', '.'));
+        const v = getNumber(t);
+        return v > 0 ? v : 0;
+    }
+
+    function save() {
+        item.qty = draft.qty;
+        item.price = draft.price;
+        item.section = draft.section;
+        item.total = draft.qty * draft.price;
+
+        localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
+        renderEstimate();
+        if (typeof updateStats === 'function') updateStats();
+
+        window.__voiceAsk = null;
+        statusDiv.innerText = '✅ Сохранено: ' + item.name + ' — ' +
+            draft.qty + ' × ' + draft.price.toLocaleString('ru-RU') + ' ' + currencySymbol() +
+            ' = ' + item.total.toLocaleString('ru-RU');
+        speak('Сохранено');
+
+        if (nameEl) nameEl.value = '';
+        if (qtyEl) qtyEl.value = '';
+        if (priceEl) priceEl.value = '';
+        if (sectionEl) sectionEl.value = '';
+    }
+
+    function confirmChange(what) {
+        window.__voiceAsk = {
+            smetaDialog: true,
+            resolver: function (text) {
+                const t = String(text || '').toLowerCase().trim();
+                if (/^(да|сохрани|сохранить|подтверждаю|верно|ага)$/.test(t)) { save(); return true; }
+                if (/^(нет|отмена|не надо|стоп)$/.test(t)) {
+                    window.__voiceAsk = null;
+                    statusDiv.innerText = 'Отменено.';
+                    speak('Отменено');
+                    return true;
+                }
+                statusDiv.innerText = 'Сохранить? Да или Нет.';
+                speak('Да или нет');
+                return false;
+            }
+        };
+        statusDiv.innerText = what + ' Сохранить? Да или Нет.';
+        speak('Сохранить?');
+    }
+
+    function askQty() {
+        window.__voiceAsk = {
+            smetaDialog: true,
+            resolver: function (text) {
+                const v = readNum(text);
+                if (!(v > 0)) {
+                    statusDiv.innerText = 'Какое количество?';
+                    speak('Какое количество?');
+                    return false;
+                }
+                draft.qty = v;
+                if (qtyEl) qtyEl.value = v;
+                confirmChange('Количество: ' + v + '.');
+                return false;
+            }
+        };
+        statusDiv.innerText = 'Какое количество? Сейчас ' + draft.qty + '.';
+        speak('Какое количество?');
+    }
+
+    function askPrice() {
+        window.__voiceAsk = {
+            smetaDialog: true,
+            resolver: function (text) {
+                const v = readNum(text);
+                if (!(v > 0)) {
+                    statusDiv.innerText = 'Какая цена?';
+                    speak('Какая цена?');
+                    return false;
+                }
+                draft.price = v;
+                if (priceEl) priceEl.value = v;
+                confirmChange('Цена: ' + v.toLocaleString('ru-RU') + ' ' + currencySymbol() + '.');
+                return false;
+            }
+        };
+        statusDiv.innerText = 'Какая цена? Сейчас ' + draft.price.toLocaleString('ru-RU') + ' ' + currencySymbol() + '.';
+        speak('Какая цена?');
+    }
+
+    function askSection() {
+        window.__voiceAsk = {
+            smetaDialog: true,
+            resolver: function (text) {
+                let t = String(text || '').trim().replace(/^в\s+/i, '');
+                if (!t) {
+                    statusDiv.innerText = 'В какой раздел?';
+                    speak('В какой раздел?');
+                    return false;
+                }
+
+                const list = loadEstimateSections();
+                const low = t.toLowerCase();
+                let target = list.find(function (s) { return String(s).toLowerCase() === low; });
+
+                if (!target) {
+                    target = list.find(function (s) { return String(s).toLowerCase().indexOf(low) === 0; });
+                }
+
+                if (!target) {
+                    target = t.charAt(0).toUpperCase() + t.slice(1);
+                    list.push(target);
+                    saveEstimateSections(list);
+                    renderEstimateSections();
+                }
+
+                draft.section = target;
+                if (sectionEl) sectionEl.value = target;
+                confirmChange('Раздел: ' + target + '.');
+                return false;
+            }
+        };
+        statusDiv.innerText = 'В какой раздел? Сейчас «' + (draft.section || 'Без раздела') + '».';
+        speak('В какой раздел?');
+    }
+
+    window.__voiceAsk = {
+        smetaDialog: true,
+        resolver: function (text) {
+            const t = String(text || '').toLowerCase();
+            if (/(отмена|стоп|не надо)/.test(t)) {
+                window.__voiceAsk = null;
+                statusDiv.innerText = 'Отменено.';
+                speak('Отменено');
+                return true;
+            }
+            if (/(колич|сколько)/.test(t)) { askQty(); return false; }
+            if (/(цен|стоим)/.test(t)) { askPrice(); return false; }
+            if (/(раздел|работ|материал)/.test(t)) { askSection(); return false; }
+            statusDiv.innerText = 'Что изменить: количество, цену или раздел?';
+            speak('Количество, цену или раздел?');
+            return false;
+        }
+    };
+
+    statusDiv.innerText = '«' + item.name + '»: ' + draft.qty + ' ' + unitLabel(item.unit, draft.qty) +
+        ' по ' + draft.price.toLocaleString('ru-RU') + ' ' + currencySymbol() +
+        '. Что изменить: количество, цену или раздел?';
+    speak('Что изменить: количество, цену или раздел?');
+}
 
 function parseSmetaVoice(lower) {
+    if (handleSmetaManageCommands(lower)) return;
+
     const txt = String(lower || '').toLowerCase().replace(/ё/g, 'е');
     const tokens = txt.replace(/[^а-я0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
 
@@ -2291,6 +3154,7 @@ function parseSmetaVoice(lower) {
     const qtyEl = document.getElementById('work-qty');
     const priceEl = document.getElementById('work-price');
     const unitEl = document.getElementById('work-unit');
+    const sectionEl = document.getElementById('work-section');
 
     function isNumTok(t) {
         return /^\d+([.,]\d+)?$/.test(t) ||
@@ -2372,10 +3236,18 @@ function parseSmetaVoice(lower) {
         qtyGroup = groups[0];
     }
 
-    const T_M2 = ['квадрат', 'квадратов', 'квадрата', 'квадратный', 'квадратных', 'квадратную', 'кв', 'кв.', 'м2', 'м²'];
-    const T_MP = ['метр', 'метров', 'метра', 'погонный', 'погонных', 'погон', 'м.п.', 'м.п', 'мп'];
+    const T_M2 = ['квадрат', 'квадратов', 'квадрата', 'квадратный', 'квадратных', 'квадратную', 'кв', 'кв.', 'кв.м', 'кв.м.', 'м2', 'м²'];
+    const T_MP = ['метр', 'метров', 'метра', 'погонный', 'погонных', 'погон', 'м.п.', 'м.п', 'мп', 'м', 'пг', 'пгм', 'пог', 'пог.м', 'погм'];
     const T_PCS = ['штук', 'штука', 'штуки', 'штуку', 'шт', 'шт.'];
     const T_SET = ['комплект', 'комплекта', 'комплектов', 'компл', 'компл.'];
+    const T_BAG = ['мешок', 'мешка', 'мешков', 'мешки', 'мешке', 'мешком'];
+    const T_ROLL = ['рулон', 'рулона', 'рулонов', 'рулоны', 'рулоне'];
+    const T_L = ['литр', 'литра', 'литров', 'литры', 'л'];
+    const T_KG = ['кг', 'килограмм', 'килограмма', 'килограммов', 'кило'];
+    const T_TON = ['тонна', 'тонны', 'тонн', 'тонну'];
+    const T_PACK = ['упаковка', 'упаковки', 'упаковок', 'пачка', 'пачки', 'пачек', 'уп'];
+    const T_BUCKET = ['ведро', 'ведра', 'ведер', 'ведром'];
+    const T_CAN = ['банка', 'банки', 'банок', 'банку'];
     const hasTok = function (arr) {
         return tokens.some(function (t) { return arr.indexOf(t) !== -1; });
     };
@@ -2385,6 +3257,14 @@ function parseSmetaVoice(lower) {
     else if (hasTok(T_MP)) unit = 'м.п.';
     else if (hasTok(T_PCS)) unit = 'шт.';
     else if (hasTok(T_SET)) unit = 'компл.';
+    else if (hasTok(T_BAG)) unit = 'мешок';
+    else if (hasTok(T_ROLL)) unit = 'рулон';
+    else if (hasTok(T_L)) unit = 'литр';
+    else if (hasTok(T_KG)) unit = 'кг';
+    else if (hasTok(T_TON)) unit = 'тонна';
+    else if (hasTok(T_PACK)) unit = 'упаковка';
+    else if (hasTok(T_BUCKET)) unit = 'ведро';
+    else if (hasTok(T_CAN)) unit = 'банка';
 
     const STOP = ['добавь', 'добавить', 'внеси', 'запиши', 'записать', 'сохрани', 'сохранить',
         'работу', 'работа', 'работы', 'работ', 'в', 'во', 'на', 'смету', 'смета', 'сметы',
@@ -2424,23 +3304,6 @@ function parseSmetaVoice(lower) {
     nameEl.value = finalName;
     if (unit && unitEl) unitEl.value = unit;
 
-    function finishSmeta(q, p) {
-        window.__voiceAsk = null;
-
-        if (q > 0) qtyEl.value = q;
-        if (p > 0) priceEl.value = p;
-
-        if (settings.autosave === true) {
-            const shortSave = finalName.split(' ').slice(0, 3).join(' ');
-            addToEstimate();
-            statusDiv.innerText = '✅ Автосохранено в Смету!';
-            speak(shortSave + ' ' + q + ' по ' + p);
-        } else {
-            statusDiv.innerText = '📝 В поля. Скажите «Сохрани».';
-            speak('Данные вставлены');
-        }
-    }
-
     function readAnswerNumber(text) {
         const t = String(text || '').replace(/[^а-я0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim();
         if (!t) return 0;
@@ -2449,51 +3312,94 @@ function parseSmetaVoice(lower) {
         return v > 0 ? v : 0;
     }
 
-    function askPrice(q) {
-        const usePrice = price > 0 ? price : (savedPrice > 0 ? savedPrice : 0);
+    function finishSmeta(q, p, sec) {
+        if (q > 0) qtyEl.value = q;
+        if (p > 0) priceEl.value = p;
+        if (sec && sectionEl) sectionEl.value = sec;
 
-        if (usePrice > 0) {
-            finishSmeta(q, usePrice);
-            return;
+        if (settings.autosave === true) {
+            const shortSave = finalName.split(' ').slice(0, 3).join(' ');
+            const spokenUnit = unitEl ? unitEl.value : unit;
+            addToEstimate();
+            statusDiv.innerText = '✅ Автосохранено в Смету!';
+            speak(shortSave + ' ' + q + ' ' + (spokenUnit ? unitLabel(spokenUnit, q) : '') + ' по ' + p);
+        } else {
+            statusDiv.innerText = '📝 В поля. Скажите «Сохрани».';
+            speak('Данные вставлены');
         }
-
-        window.__voiceAsk = {
-            resolver: function (text) {
-                const p = readAnswerNumber(text);
-                if (!(p > 0)) {
-                    statusDiv.innerText = '📝 Назовите цену числом.';
-                    speak('Какая цена?');
-                    return false;
-                }
-                finishSmeta(q, p);
-                return false;
-            }
-        };
-
-        statusDiv.innerText = '📝 Осталось назвать цену за единицу.';
-        speak('Какая цена?');
     }
 
-    if (qty <= 0) {
-        window.__voiceAsk = {
-            resolver: function (text) {
-                const q = readAnswerNumber(text);
-                if (!(q > 0)) {
-                    statusDiv.innerText = '📝 Назовите количество числом.';
-                    speak('Сколько?');
-                    return false;
+    startVoiceDialog({
+        screen: 'smeta',
+        fields: [
+            {
+                key: 'qty',
+                required: true,
+                positive: true,
+                question: 'Сколько?',
+                speak: 'Сколько?',
+                retry: 'Назовите количество числом.',
+                retrySpeak: 'Сколько?',
+                parse: function (text) {
+                    const v = readAnswerNumber(text);
+                    if (v > 0 && qtyEl) qtyEl.value = v;
+
+                    const u = detectUnitFromText(text);
+                    if (u && unitEl) unitEl.value = u;
+
+                    return v;
                 }
-                askPrice(q);
-                return false;
+            },
+            {
+                key: 'price',
+                required: true,
+                positive: true,
+                question: 'Какая цена за единицу?',
+                speak: 'Какая цена?',
+                retry: 'Назовите цену числом.',
+                retrySpeak: 'Какая цена?',
+                parse: function (text) {
+                    const v = readAnswerNumber(text);
+                    if (v > 0 && priceEl) priceEl.value = v;
+                    return v;
+                }
+            },
+            {
+                key: 'section',
+                required: true,
+                question: 'В какой раздел?',
+                speak: 'В какой раздел?',
+                retry: 'Назовите раздел.',
+                retrySpeak: 'В какой раздел?',
+                parse: function (text) {
+                    let t = String(text || '').trim().replace(/^в\s+/i, '');
+                    if (!t) return '';
+                    const list = loadEstimateSections();
+                    const low = t.toLowerCase();
+                    const exact = list.find(function (s) { return String(s).toLowerCase() === low; });
+                    if (exact) return exact;
+                    const pref = list.find(function (s) { return String(s).toLowerCase().indexOf(low) === 0; });
+
+                    let result = t.charAt(0).toUpperCase() + t.slice(1);
+                    if (exact) result = exact;
+                    else if (pref) result = pref;
+
+                    if (sectionEl) sectionEl.value = result;
+                    return result;
+                }
             }
-        };
-
-        statusDiv.innerText = '📝 Название вставил. Скажите количество.';
-        speak('Сколько?');
-        return;
-    }
-
-    askPrice(qty);
+        ],
+        draft: {
+            name: finalName,
+            qty: qty,
+            price: price,
+            unit: unit,
+            section: sectionEl ? String(sectionEl.value || '').trim() : ''
+        },
+        onDone: function (d) {
+            finishSmeta(d.qty, d.price, d.section);
+        }
+    });
 }
 
 function isWarehouseLinkedFinance(record) {
@@ -2506,19 +3412,436 @@ function isWarehouseLinkedFinance(record) {
            cat.startsWith('возврат:');
 }
 
-function parseFinanceVoice(lower) {
-    const txt = String(lower || '').toLowerCase().replace(/ё/g, 'е');
-    const tokens = txt.replace(/[^а-я0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
 
-    const catEl = document.getElementById('fin-category');
-    const amtEl = document.getElementById('fin-amount');
-    const typeEl = document.getElementById('fin-type');
+/* ---------- Финансы: цепочка после создания подкатегории ---------- */
+function startFinanceEntryFlow(category, bucket, isNew) {
+    const draft = {
+        category: category,
+        bucket: bucket || 'work',
+        amount: 0,
+        type: '',
+        comment: ''
+    };
 
-    const finRaw = String(lower || '').toLowerCase().replace(/ё/g, 'е');
+    function readMoney(text) {
+        const t = String(text || '').toLowerCase().replace(/[^а-яё0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!t) return 0;
+        if (/^\d+([.,]\d+)?$/.test(t)) return parseFloat(t.replace(',', '.'));
+        const v = getNumber(t);
+        return v > 0 ? v : 0;
+    }
+
+    function setAsk(question, speech, resolver) {
+        window.__voiceAsk = { finDialog: true, resolver: resolver };
+        statusDiv.innerText = question;
+        speak(speech || question);
+    }
+
+    function saveEntry() {
+        window.__voiceAsk = null;
+
+        const typeEl = document.getElementById('fin-type');
+        const catEl = document.getElementById('fin-category');
+        const amtEl = document.getElementById('fin-amount');
+        const comEl = document.getElementById('fin-comment');
+        const bEl = document.getElementById('fin-bucket');
+
+        if (typeEl) typeEl.value = draft.type || 'expense';
+        if (catEl) catEl.value = draft.category;
+        if (amtEl) amtEl.value = draft.amount;
+        if (comEl) comEl.value = draft.comment || '';
+        if (bEl) bEl.value = draft.bucket;
+
+        if (typeof addFinanceManual === 'function') addFinanceManual();
+
+        statusDiv.innerText = '✅ Записано: ' + draft.category + ' — ' +
+            draft.amount.toLocaleString('ru-RU') + ' ' + currencySymbol();
+        speak('Записано');
+    }
+
+    function askConfirm() {
+        const typeLabel = draft.type === 'income' ? 'приход' : 'расход';
+        const commentPart = draft.comment ? ', ' + draft.comment : '';
+        setAsk(
+            draft.category + ', ' + typeLabel + ', ' + draft.amount.toLocaleString('ru-RU') +
+                ' ' + currencySymbol() + commentPart + '. Сохранить? Да или Нет.',
+            'Сохранить?',
+            function (text) {
+                const t = String(text || '').toLowerCase().trim();
+                if (/^(да|сохрани|сохранить|подтверждаю|запиши|верно|ага)$/.test(t)) {
+                    saveEntry();
+                    return true;
+                }
+                if (/^(нет|не надо|отмена|стоп)$/.test(t)) {
+                    window.__voiceAsk = null;
+                    statusDiv.innerText = 'Отменено. Запись не добавлена.';
+                    speak('Отменено');
+                    return true;
+                }
+                statusDiv.innerText = 'Сохранить? Да или Нет.';
+                speak('Да или нет');
+                return false;
+            }
+        );
+    }
+
+    function askComment() {
+        setAsk(
+            'Комментарий? Скажите текст или «Нет».',
+            'Комментарий? Или нет',
+            function (text) {
+                const t = String(text || '').trim();
+                if (/^(нет|не надо|без комментария|пропусти|пропустить|потом)$/i.test(t)) {
+                    draft.comment = '';
+                } else {
+                    draft.comment = t.charAt(0).toUpperCase() + t.slice(1);
+                }
+                const comEl = document.getElementById('fin-comment');
+                if (comEl) comEl.value = draft.comment || '';
+                askConfirm();
+                return false;
+            }
+        );
+    }
+
+    function askType() {
+        if (draft.type) { askComment(); return; }
+        setAsk(
+            'Приход или расход?',
+            'Приход или расход?',
+            function (text) {
+                const t = String(text || '').toLowerCase();
+                if (/(приход|доход|получ|заработ|аванс)/.test(t)) {
+                    draft.type = 'income';
+                    const typeEl = document.getElementById('fin-type');
+                    if (typeEl) typeEl.value = 'income';
+                    askComment();
+                    return false;
+                }
+                if (/(расход|потрат|истрат|куп|оплат|заплат|отдал|выплат)/.test(t)) {
+                    draft.type = 'expense';
+                    const typeEl = document.getElementById('fin-type');
+                    if (typeEl) typeEl.value = 'expense';
+                    askComment();
+                    return false;
+                }
+                statusDiv.innerText = 'Приход или расход?';
+                speak('Приход или расход?');
+                return false;
+            }
+        );
+    }
+
+    function askAmount() {
+        if (typeof switchView === 'function' && currentMicMode !== 'finance') {
+            switchView('finance');
+        }
+
+        const catEl0 = document.getElementById('fin-category');
+        if (catEl0) catEl0.value = draft.category;
+        scrollToFinanceForm();
+
+        setAsk(
+            (isNew ? 'Категория «' + draft.category + '» создана. ' : 'Категория «' + draft.category + '» уже есть. ') +
+                'Назовите сумму или скажите «Потом».',
+            'Сумма? Или потом',
+            function (text) {
+                const t = String(text || '').toLowerCase().replace(/[.!?]+$/, '').trim();
+                if (/(^|\s)(потом|позже|не сейчас)(\s|$)/.test(t) || /^(не надо|нет|отмена|стоп)$/.test(t)) {
+                    window.__voiceAsk = null;
+                    statusDiv.innerText = 'Категория «' + draft.category + '» ' +
+                        (isNew ? 'создана.' : 'уже была.') + ' Запись не добавлял.';
+                    speak('Хорошо');
+                    return true;
+                }
+                const v = readMoney(text);
+                if (!(v > 0)) {
+                    statusDiv.innerText = 'Назовите сумму числом или скажите «Потом».';
+                    speak('Сумма?');
+                    return false;
+                }
+                draft.amount = v;
+                const amtEl = document.getElementById('fin-amount');
+                if (amtEl) amtEl.value = v;
+                askType();
+                return false;
+            }
+        );
+    }
+
+    askAmount();
+}
+
+
+/* ---------- Финансы: показать категорию в форме ---------- */
+function openFinanceCategory(name, bucket) {
+    if (typeof switchView === 'function') switchView('finance');
+
+    const bEl = document.getElementById('fin-bucket');
+    if (bEl) bEl.value = bucket === 'materials' ? 'materials' : 'work';
+
+    if (typeof renderFinanceSubcats === 'function') renderFinanceSubcats();
+
+    const cEl = document.getElementById('fin-category');
+    if (cEl) cEl.value = name;
+
+    scrollToFinanceForm();
+}
+
+/* ---------- Финансы: просмотр и правка категории ---------- */
+function startFinanceCategoryEdit(category, bucket) {
+    const cat = String(category || '').trim();
+    const b = bucket === 'materials' ? 'materials' : 'work';
+
+    function norm(s) { return String(s || '').toLowerCase().replace(/ё/g, 'е').trim(); }
+    function plural(n, one, few, many) {
+        const a = Math.abs(n) % 100;
+        const bb = a % 10;
+        if (a > 10 && a < 20) return many;
+        if (bb > 1 && bb < 5) return few;
+        if (bb === 1) return one;
+        return many;
+    }
+
+    const rows = financeData.filter(function (r) {
+        if (!r || r.voided) return false;
+        if ((r.bucket || 'work') !== b) return false;
+        return norm(r.category) === norm(cat);
+    }).sort(function (a, c) {
+        const da = new Date(a.date || a.ts || 0).getTime();
+        const dc = new Date(c.date || c.ts || 0).getTime();
+        return da - dc;
+    });
+
+    if (!rows.length) {
+        statusDiv.innerText = '«' + cat + '»: записей нет. Назовите сумму или скажите «Отмена».';
+        speak('Записей нет. Сумма?');
+        startFinanceEntryFlow(cat, b, false);
+        return;
+    }
+
+    const rec = rows[rows.length - 1];
+
+    if (typeof isWarehouseLinkedFinance === 'function' && isWarehouseLinkedFinance(rec)) {
+        statusDiv.innerText = '«' + cat + '»: последняя запись связана со складом. Правьте через склад.';
+        speak('Запись связана со складом');
+        return;
+    }
+
+    const draft = {
+        amount: Number(rec.amount || 0),
+        comment: String(rec.comment || ''),
+        type: rec.type === 'income' ? 'income' : 'expense',
+        bucket: rec.bucket === 'materials' ? 'materials' : 'work'
+    };
+
+    fillFinanceFields(rec);
+
+    function readMoney(text) {
+        const t = String(text || '').toLowerCase().replace(/[^а-яё0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!t) return 0;
+        if (/^\d+([.,]\d+)?$/.test(t)) return parseFloat(t.replace(',', '.'));
+        const v = getNumber(t);
+        return v > 0 ? v : 0;
+    }
+
+    function save() {
+        rec.amount = draft.amount;
+        rec.comment = draft.comment;
+        rec.type = draft.type;
+        rec.bucket = draft.bucket;
+
+        localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
+        if (typeof renderFinance === 'function') renderFinance();
+        if (typeof updateStats === 'function') updateStats();
+
+        window.__voiceAsk = null;
+        statusDiv.innerText = '✅ Сохранено: «' + cat + '» — ' +
+            draft.amount.toLocaleString('ru-RU') + ' ' + currencySymbol();
+        speak('Сохранено');
+    }
+
+    function confirmChange(what) {
+        window.__voiceAsk = {
+            finDialog: true,
+            resolver: function (text) {
+                const t = String(text || '').toLowerCase().trim();
+                if (/^(да|сохрани|сохранить|подтверждаю|верно|ага)$/.test(t)) { save(); return true; }
+                if (/^(нет|отмена|не надо|стоп)$/.test(t)) {
+                    window.__voiceAsk = null;
+                    statusDiv.innerText = 'Отменено.';
+                    speak('Отменено');
+                    return true;
+                }
+                statusDiv.innerText = 'Сохранить? Да или Нет.';
+                speak('Да или нет');
+                return false;
+            }
+        };
+        statusDiv.innerText = what + ' Сохранить? Да или Нет.';
+        speak('Сохранить?');
+    }
+
+    function askAmount() {
+        window.__voiceAsk = {
+            finDialog: true,
+            resolver: function (text) {
+                const t = String(text || '').toLowerCase().trim();
+                if (/^(отмена|стоп|не надо)$/.test(t)) {
+                    window.__voiceAsk = null;
+                    statusDiv.innerText = 'Отменено.';
+                    speak('Отменено');
+                    return true;
+                }
+                const v = readMoney(text);
+                if (!(v > 0)) {
+                    statusDiv.innerText = 'Какая сумма?';
+                    speak('Какая сумма?');
+                    return false;
+                }
+                draft.amount = v;
+                confirmChange('Сумма: ' + v.toLocaleString('ru-RU') + ' ' + currencySymbol() + '.');
+                return false;
+            }
+        };
+        statusDiv.innerText = 'Какая сумма? Сейчас ' +
+            draft.amount.toLocaleString('ru-RU') + ' ' + currencySymbol() + '.';
+        speak('Какая сумма?');
+    }
+
+    function askComment() {
+        window.__voiceAsk = {
+            finDialog: true,
+            resolver: function (text) {
+                const t = String(text || '').trim();
+                if (/^(отмена|стоп)$/i.test(t)) {
+                    window.__voiceAsk = null;
+                    statusDiv.innerText = 'Отменено.';
+                    speak('Отменено');
+                    return true;
+                }
+                if (/^(нет|убери|без комментария|очисти)$/i.test(t)) {
+                    draft.comment = '';
+                } else {
+                    draft.comment = t.charAt(0).toUpperCase() + t.slice(1);
+                }
+                confirmChange(draft.comment ? ('Комментарий: «' + draft.comment + '».') : 'Комментарий убран.');
+                return false;
+            }
+        };
+        statusDiv.innerText = 'Какой комментарий? Сейчас: ' + (draft.comment || 'нет') + '.';
+        speak('Какой комментарий?');
+    }
+
+    function askType() {
+        window.__voiceAsk = {
+            finDialog: true,
+            resolver: function (text) {
+                const t = String(text || '').toLowerCase();
+                if (/(приход|доход|получ)/.test(t)) { draft.type = 'income'; confirmChange('Тип: приход.'); return false; }
+                if (/(расход|потрат|истрат)/.test(t)) { draft.type = 'expense'; confirmChange('Тип: расход.'); return false; }
+                statusDiv.innerText = 'Приход или расход?';
+                speak('Приход или расход?');
+                return false;
+            }
+        };
+        statusDiv.innerText = 'Приход или расход?';
+        speak('Приход или расход?');
+    }
+
+    function askSection() {
+        window.__voiceAsk = {
+            finDialog: true,
+            resolver: function (text) {
+                const t = String(text || '').toLowerCase();
+                if (/(работ|смет)/.test(t)) { draft.bucket = 'work'; confirmChange('Раздел: Работы.'); return false; }
+                if (/(материал|закуп)/.test(t)) { draft.bucket = 'materials'; confirmChange('Раздел: Материалы.'); return false; }
+                statusDiv.innerText = 'Работы или материалы?';
+                speak('Работы или материалы?');
+                return false;
+            }
+        };
+        statusDiv.innerText = 'Сейчас раздел: ' + (draft.bucket === 'materials' ? 'Материалы' : 'Работы') +
+            '. Работы или материалы?';
+        speak('Работы или материалы?');
+    }
+
+    function menu() {
+        window.__voiceAsk = {
+            finDialog: true,
+            resolver: function (text) {
+                const t = String(text || '').toLowerCase();
+                if (/(отмена|стоп|не надо|хватит)/.test(t)) {
+                    window.__voiceAsk = null;
+                    statusDiv.innerText = 'Отменено.';
+                    speak('Отменено');
+                    return true;
+                }
+                if (/(сумм|цен|стоим)/.test(t)) { askAmount(); return false; }
+                if (/коммент/.test(t)) { askComment(); return false; }
+                if (/(тип|приход|расход|доход)/.test(t)) {
+                    if (/(приход|доход|получ)/.test(t)) { draft.type = 'income'; confirmChange('Тип: приход.'); return false; }
+                    if (/(расход|потрат|истрат)/.test(t)) { draft.type = 'expense'; confirmChange('Тип: расход.'); return false; }
+                    askType();
+                    return false;
+                }
+                if (/(раздел|работ|материал)/.test(t)) {
+                    if (/(работ|смет)/.test(t)) { draft.bucket = 'work'; confirmChange('Раздел: Работы.'); return false; }
+                    if (/(материал|закуп)/.test(t)) { draft.bucket = 'materials'; confirmChange('Раздел: Материалы.'); return false; }
+                    askSection();
+                    return false;
+                }
+                statusDiv.innerText = 'Что изменить: сумму, комментарий, тип или раздел?';
+                speak('Сумму, комментарий, тип или раздел?');
+                return false;
+            }
+        };
+
+        const typeLabel = draft.type === 'income' ? 'приход' : 'расход';
+        const commentPart = draft.comment ? ', «' + draft.comment + '»' : '';
+        statusDiv.innerText = '«' + cat + '»: ' + rows.length + ' ' +
+            plural(rows.length, 'запись', 'записи', 'записей') +
+            '. Последняя — ' + typeLabel + ' ' + draft.amount.toLocaleString('ru-RU') + ' ' +
+            currencySymbol() + commentPart + '. Что изменить: сумму, комментарий, тип или раздел?';
+        speak('Что изменить: сумму, комментарий, тип или раздел?');
+    }
+
+    menu();
+}
+
+/* ---------- Финансы: команды подкатегорий, комментария и раздела ---------- */
+function handleFinanceVoiceCommands(lower) {
+    if (window.__voiceAsk && window.__voiceAsk.finDialog === true) {
+        const t = String(lower || '').trim();
+        if (/^(отмена|отмени|стоп)$/.test(t)) {
+            window.__voiceAsk = null;
+            statusDiv.innerText = 'Отменено.';
+            speak('Отменено');
+            return true;
+        }
+        if (/^(открой|открыть|перейди|перейти|покажи|показать|главная|меню|назад|смета|финансы|склад|дневник|напоминания|отч[её]ты|настройки)/.test(t)) {
+            window.__voiceAsk = null;
+            return false;
+        }
+        const ask = window.__voiceAsk;
+        let answered = false;
+        try { answered = ask.resolver(t) === true; } catch (e) { answered = false; }
+        if (answered && window.__voiceAsk === ask) window.__voiceAsk = null;
+        return true;
+    }
+
+    const finRaw = String(lower || '').toLowerCase().replace(/ё/g, 'е')
+        .replace(/под\s+категор/g, 'подкатегор')
+        .replace(/пере\s+имен/g, 'переимен');
+
+    if (currentMicMode === 'warehouse' && /категор/.test(finRaw) && !/подкатегор/.test(finRaw)) {
+        return false;
+    }
+    const bucketEl = document.getElementById('fin-bucket');
 
     function finSubName(text) {
         let s = String(text).toLowerCase().replace(/ё/g, 'е');
-        s = s.replace(/^.*?подкатегори[юяи]?\s*/, '');
+        s = s.replace(/^.*?(под)?категори[юяи]?\s*/, '');
         s = s.replace(/\s+в\s+(работах|работы|работу|материалах|материалы)\s*$/, '');
         return s.trim();
     }
@@ -2533,8 +3856,8 @@ function parseFinanceVoice(lower) {
     function finAddSub(name, bucket) {
         const clean = String(name || '').trim();
         if (!clean) {
-            statusDiv.innerText = 'Название подкатегории?';
-            speak('Название подкатегории?');
+            statusDiv.innerText = 'Название категории?';
+            speak('Название категории?');
             return;
         }
 
@@ -2542,9 +3865,9 @@ function parseFinanceVoice(lower) {
         const data = loadFinanceSubcats();
 
         if (data[bucket].some(function (c) { return c.toLowerCase() === nice.toLowerCase(); })) {
-            statusDiv.innerText = 'Такая подкатегория уже есть';
+            statusDiv.innerText = 'Такая категория уже есть';
             speak('Уже есть');
-            return;
+            return { name: nice, created: false };
         }
 
         data[bucket].push(nice);
@@ -2556,8 +3879,79 @@ function parseFinanceVoice(lower) {
         const cEl = document.getElementById('fin-category');
         if (cEl) cEl.value = nice;
 
-        statusDiv.innerText = '✅ Подкатегория добавлена: ' + nice;
+        statusDiv.innerText = '✅ Категория добавлена: ' + nice;
         speak('Добавлено');
+        return { name: nice, created: true };
+    }
+
+    if (/сколько/.test(finRaw) && /(потрат|истрат|расход|доход|приход|заработ|получ)/.test(finRaw)) {
+        const now = new Date();
+        let start = null;
+        let end = null;
+        let label = 'за всё время';
+
+        if (/сегодня/.test(finRaw)) {
+            start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            label = 'за сегодня';
+        } else if (/вчера/.test(finRaw)) {
+            start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+            end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            label = 'за вчера';
+        } else if (/недел/.test(finRaw)) {
+            start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+            label = 'за неделю';
+        } else if (/месяц/.test(finRaw)) {
+            start = new Date(now.getFullYear(), now.getMonth(), 1);
+            label = 'за месяц';
+        } else if (/год/.test(finRaw)) {
+            start = new Date(now.getFullYear(), 0, 1);
+            label = 'за год';
+        }
+
+        const wantIncome = /(доход|приход|заработ|получ)/.test(finRaw) &&
+            !/(потрат|истрат|расход)/.test(finRaw);
+
+        function plural(n, one, few, many) {
+            const a = Math.abs(n) % 100;
+            const b = a % 10;
+            if (a > 10 && a < 20) return many;
+            if (b > 1 && b < 5) return few;
+            if (b === 1) return one;
+            return many;
+        }
+
+        function calc(type) {
+            let sum = 0;
+            let count = 0;
+            financeData.forEach(function (r) {
+                if (!r || r.voided) return;
+                if ((r.type || 'expense') !== type) return;
+                const d = new Date(r.date || r.ts || 0);
+                if (isNaN(d.getTime())) return;
+                if (start && d < start) return;
+                if (end && d >= end) return;
+                sum += Number(r.amount || 0);
+                count++;
+            });
+            return { sum: sum, count: count };
+        }
+
+        const exp = calc('expense');
+        const inc = calc('income');
+        const main = wantIncome ? inc : exp;
+        const other = wantIncome ? exp : inc;
+
+        const mainPhrase = (wantIncome ? 'Получено ' : 'Потрачено ') + label + ': ' +
+            main.sum.toLocaleString('ru-RU') + ' ' + currencySymbol() +
+            ' (' + main.count + ' ' + plural(main.count, 'запись', 'записи', 'записей') + ')';
+
+        const otherPhrase = (wantIncome ? 'Расходы: ' : 'Доходы: ') +
+            other.sum.toLocaleString('ru-RU') + ' ' + currencySymbol() +
+            ' (' + other.count + ' ' + plural(other.count, 'запись', 'записи', 'записей') + ')';
+
+        statusDiv.innerText = (wantIncome ? '💰 ' : '💸 ') + mainPhrase + ' · ' + otherPhrase;
+        speak(mainPhrase);
+        return true;
     }
 
     if (/(комментари|коммент)/.test(finRaw) &&
@@ -2568,93 +3962,276 @@ function parseFinanceVoice(lower) {
         if (el) el.value = text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
         statusDiv.innerText = text ? '📝 Комментарий добавлен' : 'Что написать в комментарии?';
         speak(text ? 'Комментарий добавлен' : 'Что написать в комментарии');
-        return;
+        return true;
     }
 
-    if (/переименуй/.test(finRaw) && /подкатегор/.test(finRaw)) {
-        const m = finRaw.match(/переименуй\s+подкатегори[юя]?\s+(.+?)\s+в\s+(.+)$/);
+    if (/(покажи|открой|выбери|выбрать|перейди)/.test(finRaw) && /категор/.test(finRaw)) {
+        function catLike(a, b) {
+            const x = String(a || '').toLowerCase().replace(/ё/g, 'е').trim();
+            const y = String(b || '').toLowerCase().replace(/ё/g, 'е').trim();
+            if (!x || !y) return false;
+            if (x === y) return true;
+            if (x.indexOf(y) === 0 || y.indexOf(x) === 0) return true;
+
+            const xs = x.replace(/\s+/g, '');
+            const ys = y.replace(/\s+/g, '');
+            if (xs === ys) return true;
+            if (xs.indexOf(ys) === 0 || ys.indexOf(xs) === 0) return true;
+
+            const n = Math.min(xs.length, ys.length);
+            if (n >= 4 && xs.slice(0, n - 1) === ys.slice(0, n - 1)) return true;
+            return false;
+        }
+
+        const asked = finSubName(finRaw);
+        const data = loadFinanceSubcats();
+
+        if (asked) {
+            const w = data.work.find(function (c) { return catLike(c, asked); });
+            const m = data.materials.find(function (c) { return catLike(c, asked); });
+
+            if (w && m) {
+                window.__voiceAsk = {
+                    finDialog: true,
+                    resolver: function (text) {
+                        const t = String(text || '').toLowerCase();
+                        if (/работ|смет/.test(t)) {
+                            openFinanceCategory(w, 'work');
+                            startFinanceCategoryEdit(w, 'work');
+                            return true;
+                        }
+                        if (/материал|закуп/.test(t)) {
+                            openFinanceCategory(m, 'materials');
+                            startFinanceCategoryEdit(m, 'materials');
+                            return true;
+                        }
+                        statusDiv.innerText = 'Работы или материалы?';
+                        speak('Работы или материалы?');
+                        return false;
+                    }
+                };
+                statusDiv.innerText = '«' + w + '» есть в обоих разделах. Открыть в Работах или Материалах?';
+                speak('Работы или материалы?');
+                return true;
+            }
+
+            const found = w || m;
+
+            if (found) {
+                const b = w ? 'work' : 'materials';
+                openFinanceCategory(found, b);
+                startFinanceCategoryEdit(found, b);
+                return true;
+            }
+
+            statusDiv.innerText = 'Категория «' + asked + '» не найдена.';
+            speak('Не найдена');
+            return true;
+        }
+
+        let tries = 0;
+
+        function findCat(nm) {
+            const d = loadFinanceSubcats();
+            const w = d.work.find(function (c) { return catLike(c, nm); });
+            const m = d.materials.find(function (c) { return catLike(c, nm); });
+            if (w) return { name: w, bucket: 'work' };
+            if (m) return { name: m, bucket: 'materials' };
+            return null;
+        }
+
+        function showCat(found) {
+            if (typeof switchView === 'function') switchView('finance');
+            const bEl = document.getElementById('fin-bucket');
+            if (bEl) bEl.value = found.bucket;
+            renderFinanceSubcats();
+            const cEl = document.getElementById('fin-category');
+            if (cEl) cEl.value = found.name;
+        }
+
+        window.__voiceAsk = {
+            finDialog: true,
+            resolver: function (text) {
+                const nm = finSubName(text) || String(text).trim();
+                const found = nm ? findCat(nm) : null;
+
+                if (found) {
+                    showCat(found);
+                    startFinanceCategoryEdit(found.name, found.bucket);
+                    return true;
+                }
+
+                tries++;
+
+                if (tries >= 2) {
+                    window.__voiceAsk = null;
+                    if (typeof switchView === 'function') switchView('finance');
+                    const cEl = document.getElementById('fin-category');
+                    if (cEl) {
+                        cEl.value = '';
+                        try { cEl.focus(); } catch (e) {}
+                    }
+                    statusDiv.innerText = 'Введи категорию вручную.';
+                    speak('Введи вручную');
+                    return true;
+                }
+
+                statusDiv.innerText = 'Не расслышал. Назови категорию ещё раз.';
+                speak('Не расслышал');
+                return false;
+            }
+        };
+        statusDiv.innerText = 'Назови категорию.';
+        speak('Назови категорию');
+        return true;
+    }
+
+    if (/категор/.test(finRaw) && /(имен|назв|смен)/.test(finRaw)) {
+        const rest = finRaw
+            .replace(/[«»"]/g, '')
+            .replace(/^.*?(под)?категори[юяи]?\s*/, '')
+            .trim();
+        const m = rest.match(/^(.+?)\s+(?:в|на)\s+(.+)$/);
         if (m) {
             const oldName = m[1].trim();
             const newName = m[2].trim();
             const curBucket = (bucketEl && bucketEl.value === 'materials') ? 'materials' : 'work';
+            const otherBucket = curBucket === 'work' ? 'materials' : 'work';
             const data = loadFinanceSubcats();
-            const idx = data[curBucket].findIndex(function (c) {
+
+            let useBucket = curBucket;
+            let idx = data[curBucket].findIndex(function (c) {
                 return c.toLowerCase() === oldName.toLowerCase();
             });
 
+            if (idx === -1) {
+                idx = data[otherBucket].findIndex(function (c) {
+                    return c.toLowerCase() === oldName.toLowerCase();
+                });
+                if (idx !== -1) useBucket = otherBucket;
+            }
+
             if (idx !== -1) {
                 const nice = newName.charAt(0).toUpperCase() + newName.slice(1);
-                data[curBucket][idx] = nice;
+                data[useBucket][idx] = nice;
                 saveFinanceSubcats(data);
 
                 financeData.forEach(function (r) {
-                    if ((r.bucket || 'work') === curBucket &&
+                    if ((r.bucket || 'work') === useBucket &&
                         String(r.category || '').toLowerCase() === oldName.toLowerCase()) {
                         r.category = nice;
                     }
                 });
                 localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
 
+                if (bucketEl) bucketEl.value = useBucket;
                 renderFinance();
                 renderFinanceSubcats();
                 statusDiv.innerText = '✏️ Переименовано: ' + nice;
                 speak('Переименовано');
-                return;
+                return true;
             }
+
+            statusDiv.innerText = 'Категория «' + oldName + '» не найдена';
+            speak('Не найдено');
+            return true;
         }
     }
 
-    if (/подкатегор/.test(finRaw) && /(удали|убери|удалить)/.test(finRaw)) {
+    if (/категор/.test(finRaw) && /(удали|убери|удалить)/.test(finRaw)) {
         const name = finSubName(finRaw);
         const curBucket = (bucketEl && bucketEl.value === 'materials') ? 'materials' : 'work';
+        const otherBucket = curBucket === 'work' ? 'materials' : 'work';
         const data = loadFinanceSubcats();
-        const idx = data[curBucket].findIndex(function (c) {
+
+        let useBucket = curBucket;
+        let idx = data[curBucket].findIndex(function (c) {
             return c.toLowerCase() === name.toLowerCase();
         });
 
         if (idx === -1) {
-            statusDiv.innerText = 'Подкатегория не найдена';
-            speak('Не найдено');
-            return;
+            idx = data[otherBucket].findIndex(function (c) {
+                return c.toLowerCase() === name.toLowerCase();
+            });
+            if (idx !== -1) useBucket = otherBucket;
         }
 
-        data[curBucket].splice(idx, 1);
+        if (idx === -1) {
+            statusDiv.innerText = 'Категория «' + name + '» не найдена';
+            speak('Не найдено');
+            return true;
+        }
+
+        data[useBucket].splice(idx, 1);
         saveFinanceSubcats(data);
+        if (bucketEl) bucketEl.value = useBucket;
         renderFinanceSubcats();
-        statusDiv.innerText = '🗑 Подкатегория удалена из списка';
+        statusDiv.innerText = '🗑 Категория удалена из списка';
         speak('Удалено');
-        return;
+        return true;
     }
 
-    if (/подкатегор/.test(finRaw) && /(добавь|создай|сделай|новая|новую)/.test(finRaw)) {
+    if (/категор/.test(finRaw) && /(добавь|создай|сделай|новая|новую)/.test(finRaw)) {
         const name = finSubName(finRaw);
         const curBucket = (bucketEl && bucketEl.value === 'materials') ? 'materials' : 'work';
         const bucket = finSubBucket(finRaw, curBucket);
 
         if (!name) {
             window.__voiceAsk = {
+                finDialog: true,
                 resolver: function (text) {
-                    finAddSub(finSubName(text) || String(text).trim(), bucket);
-                    return false;
+                    const nm = finSubName(text) || String(text).trim();
+                    const made = finAddSub(nm, bucket);
+                    if (made) {
+                        if (made.created) {
+                            startFinanceEntryFlow(made.name, bucket, true);
+                        } else {
+                            openFinanceCategory(made.name, bucket);
+                            statusDiv.innerText = 'Такая категория уже существует. Показана в форме.';
+                            speak('Такая категория существует');
+                        }
+                    }
+                    return true;
                 }
             };
-            statusDiv.innerText = 'Название подкатегории?';
-            speak('Название подкатегории?');
-            return;
+            statusDiv.innerText = 'Название категории?';
+            speak('Название категории?');
+            return true;
         }
 
-        finAddSub(name, bucket);
-        return;
+        const made = finAddSub(name, bucket);
+        if (made) {
+            if (made.created) {
+                startFinanceEntryFlow(made.name, bucket, true);
+            } else {
+                openFinanceCategory(made.name, bucket);
+                statusDiv.innerText = 'Такая категория уже существует. Показана в форме.';
+                speak('Такая категория существует');
+            }
+        }
+        return true;
     }
 
-    if (/(раздел|куда отнести|отнеси)/.test(finRaw) && /(работ|материал)/.test(finRaw)) {
+    if (/(раздел|куда отнести|отнеси|перенеси|перемести)/.test(finRaw) && /(работ|материал)/.test(finRaw)) {
         const b = /материал/.test(finRaw) ? 'materials' : 'work';
         if (bucketEl) bucketEl.value = b;
         renderFinanceSubcats();
         statusDiv.innerText = b === 'materials' ? 'Раздел: Материалы' : 'Раздел: Работы';
         speak(b === 'materials' ? 'Материалы' : 'Работы');
-        return;
+        return true;
     }
+
+    return false;
+}
+
+function parseFinanceVoice(lower) {
+    const txt = String(lower || '').toLowerCase().replace(/ё/g, 'е');
+    const tokens = txt.replace(/[^а-я0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+
+    const catEl = document.getElementById('fin-category');
+    const amtEl = document.getElementById('fin-amount');
+    const typeEl = document.getElementById('fin-type');
+    const bucketEl = document.getElementById('fin-bucket');
 
     function isNumTok(t) {
         return /^\d+([.,]\d+)?$/.test(t) ||
@@ -2697,6 +4274,13 @@ function parseFinanceVoice(lower) {
             statusDiv.innerText = '⚠️ Сначала назовите сумму и на что.';
             speak('Не хватает данных');
         }
+        return;
+    }
+
+    if (/^(потом|позже|не сейчас|отмена|отмени|стоп)$/.test(txt.replace(/[.!?]+$/, '').trim())) {
+        window.__voiceAsk = null;
+        statusDiv.innerText = 'Хорошо.';
+        speak('Хорошо');
         return;
     }
 
@@ -4162,6 +5746,179 @@ function toggleAccordion(id, iconId) {
     }
 }
 
+/* ---------- Смета: разделы работ ---------- */
+const ESTIMATE_EXAMPLE_SECTIONS = ['Демонтаж', 'Монтаж', 'Электрика', 'Черновые', 'Отделочные'];
+
+function loadEstimateSections() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(getStorageKey('estimate_sections'))) || [];
+        if (!Array.isArray(raw)) return [];
+        return raw.filter(function (s) { return typeof s === 'string' && s.trim(); });
+    } catch (e) {
+        return [];
+    }
+}
+
+function saveEstimateSections(list) {
+    localStorage.setItem(getStorageKey('estimate_sections'), JSON.stringify(list));
+}
+
+function renderEstimateSections() {
+    const input = document.getElementById('work-section');
+    const dl = document.getElementById('work-sections');
+    const box = document.getElementById('work-sections-list');
+    if (!input) return;
+
+    const list = loadEstimateSections();
+
+    const seedBtn = document.getElementById('seed-sections-btn');
+    if (seedBtn) {
+        const allExamples = ESTIMATE_EXAMPLE_SECTIONS.every(function (d) {
+            return list.some(function (x) { return x.toLowerCase() === d.toLowerCase(); });
+        });
+        seedBtn.innerText = allExamples ? '− Убрать пример' : '＋ Взять пример';
+    }
+
+    if (dl) {
+        dl.innerHTML = list.map(function (c) {
+            return '<option value="' + String(c).replace(/"/g, '&quot;') + '"></option>';
+        }).join('');
+    }
+
+    if (box) {
+        if (!list.length) {
+            box.innerHTML = '<span style="color:#666;font-size:12px;">Разделов пока нет — впишите название или нажмите «Взять пример».</span>';
+        } else {
+            const current = String(input.value || '').trim().toLowerCase();
+            box.innerHTML = list.map(function (c) {
+                const safe = String(c)
+                    .replace(/&/g, '&amp;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
+                const active = String(c).toLowerCase() === current;
+                return '<button type="button" data-sec="' + safe + '" style="padding:6px 12px;border-radius:16px;font-size:12px;cursor:pointer;' +
+                    'border:1px solid ' + (active ? '#00c2ff' : '#444') + ';' +
+                    'background:' + (active ? '#0d2a33' : '#151515') + ';' +
+                    'color:' + (active ? '#00c2ff' : '#aaa') + ';">' + safe + '</button>';
+            }).join('');
+        }
+
+        if (box.dataset.bound !== '1') {
+            box.dataset.bound = '1';
+            let pressTimer = null;
+            let longPressed = false;
+
+            const startPress = function (e) {
+                const btn = e.target.closest('button[data-sec]');
+                if (!btn) return;
+
+                longPressed = false;
+                if (pressTimer) clearTimeout(pressTimer);
+
+                pressTimer = setTimeout(function () {
+                    longPressed = true;
+                    try { if (navigator.vibrate) navigator.vibrate(30); } catch (err) {}
+                    deleteEstimateSection(btn.getAttribute('data-sec'));
+                }, 650);
+            };
+
+            const cancelPress = function () {
+                if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+            };
+
+            box.addEventListener('pointerdown', startPress);
+            box.addEventListener('pointerup', cancelPress);
+            box.addEventListener('pointercancel', cancelPress);
+            box.addEventListener('pointerleave', cancelPress);
+            box.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+            box.addEventListener('click', function (e) {
+                if (longPressed) { longPressed = false; return; }
+
+                const btn = e.target.closest('button[data-sec]');
+                if (!btn) return;
+                input.value = btn.getAttribute('data-sec');
+                renderEstimateSections();
+            });
+        }
+    }
+
+    scheduleVoiceGrammar();
+}
+
+function deleteEstimateSection(name) {
+    const list = loadEstimateSections();
+    const found = list.find(function (s) { return s.toLowerCase() === String(name || '').toLowerCase(); });
+    if (!found) return;
+
+    const affected = (currentEstimate || []).filter(function (it) {
+        return String(it.section || '').toLowerCase() === found.toLowerCase();
+    }).length;
+
+    if (!confirm('Убрать раздел «' + found + '»?\nРаботы (' + affected + ') перейдут в «Без раздела».')) return;
+
+    const next = list.filter(function (s) { return s.toLowerCase() !== found.toLowerCase(); });
+    saveEstimateSections(next);
+
+    (currentEstimate || []).forEach(function (it) {
+        if (String(it.section || '').toLowerCase() === found.toLowerCase()) it.section = '';
+    });
+    localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
+
+    renderEstimateSections();
+    renderEstimate();
+    statusDiv.innerText = '🗑 Раздел убран: ' + found;
+    speak('Раздел убран');
+}
+
+function seedEstimateSections() {
+    const defaults = ESTIMATE_EXAMPLE_SECTIONS;
+    const list = loadEstimateSections();
+
+    const allPresent = defaults.every(function (d) {
+        return list.some(function (x) { return x.toLowerCase() === d.toLowerCase(); });
+    });
+
+    if (allPresent) {
+        const affected = (currentEstimate || []).filter(function (it) {
+            return defaults.some(function (d) {
+                return String(it.section || '').toLowerCase() === d.toLowerCase();
+            });
+        }).length;
+
+        if (!confirm('Убрать примерные разделы?\nРаботы (' + affected + ') перейдут в «Без раздела».')) return;
+
+        const next = list.filter(function (s) {
+            return !defaults.some(function (d) { return s.toLowerCase() === d.toLowerCase(); });
+        });
+        saveEstimateSections(next);
+
+        (currentEstimate || []).forEach(function (it) {
+            if (defaults.some(function (d) {
+                return String(it.section || '').toLowerCase() === d.toLowerCase();
+            })) {
+                it.section = '';
+            }
+        });
+        localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
+
+        renderEstimateSections();
+        renderEstimate();
+        statusDiv.innerText = 'Примерные разделы убраны.';
+        speak('Разделы убраны');
+        return;
+    }
+
+    defaults.forEach(function (d) {
+        if (!list.some(function (x) { return x.toLowerCase() === d.toLowerCase(); })) list.push(d);
+    });
+
+    saveEstimateSections(list);
+    renderEstimateSections();
+    statusDiv.innerText = 'Примерные разделы добавлены.';
+    speak('Разделы добавлены');
+}
+
 function renderEstimate() {
     const listDiv = document.getElementById('estimate-list');
     const totalRow = document.getElementById('total-row');
@@ -4176,128 +5933,152 @@ function renderEstimate() {
         return;
     }
 
-    let tree = {}; let grandTotal = 0;
-    currentEstimate.forEach(item => {
-        const parts = item.date.split('.');
-        const year = parts[2], month = parts[1];
-        if (!tree[year]) tree[year] = {};
-        if (!tree[year][month]) tree[year][month] = {};
-        if (!tree[year][month][item.date]) tree[year][month][item.date] = [];
-        tree[year][month][item.date].push(item);
-        grandTotal += item.total;
+    const state = openAccordions.smeta;
+    let grandTotal = 0;
+    const groups = {};
+
+    currentEstimate.forEach(function (item) {
+        const sec = String(item.section || '').trim() || 'Без раздела';
+        if (!groups[sec]) groups[sec] = [];
+        groups[sec].push(item);
+        grandTotal += Number(item.total || 0);
     });
 
-    const state = openAccordions.smeta;
-    const sortedYears = Object.keys(tree).sort((a, b) => parseInt(b) - parseInt(a));
+    const stored = loadEstimateSections();
+    const order = [];
+
+    stored.forEach(function (s) {
+        if (groups[s]) order.push(s);
+    });
+
+    Object.keys(groups).forEach(function (s) {
+        if (s !== 'Без раздела' && order.indexOf(s) === -1) order.push(s);
+    });
+
+    if (groups['Без раздела']) order.push('Без раздела');
+
     let fullHtml = '';
 
-    sortedYears.forEach(year => {
-        let yearTotal = 0;
-        Object.values(tree[year]).forEach(m => Object.values(m).forEach(d => d.forEach(i => yearTotal += i.total)));
+    order.forEach(function (sec, idx) {
+        const items = groups[sec];
+        if (!items || !items.length) return;
 
-        const yearContentId = `smeta-year-content-${year}`;
-        const yearIconId = `smeta-year-icon-${year}`;
-        const yearOpen = state.has(yearContentId);
+        const secTotal = items.reduce(function (a, i) { return a + Number(i.total || 0); }, 0);
+        const cid = 'smeta-sec-' + idx;
+        const iid = 'smeta-sec-icon-' + idx;
+        const open = state.has(cid);
 
-        fullHtml += `<div class="year-group" style="margin-bottom:15px;">
-            <div class="year-header" onclick="toggleAccordion('${yearContentId}','${yearIconId}')" style="background:linear-gradient(135deg,#1a2a33,#0d1a20);padding:15px 18px;border-radius:10px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-size:17px;font-weight:bold;color:#00c2ff;border:1px solid #00c2ff;">
-                <span>📅 ${year} год</span>
-                <span style="display:flex;gap:12px;align-items:center;">
-                    <span style="color:#00ff88;font-size:15px;">${yearTotal.toLocaleString('ru-RU')} ${currencySymbol()}</span>
-                    <span id="${yearIconId}">${yearOpen ? '▲' : '▼'}</span>
-                </span>
-            </div>
-            <div id="${yearContentId}" class="${yearOpen ? '' : 'hidden'}" style="margin-top:10px;padding-left:12px;border-left:2px solid #00c2ff;">`;
+        fullHtml += '<div class="year-group" style="margin-bottom:15px;">' +
+            '<div class="year-header" onclick="toggleAccordion(\'' + cid + '\',\'' + iid + '\')" ' +
+                'style="background:linear-gradient(135deg,#1a2a33,#0d1a20);padding:14px 16px;border-radius:10px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-size:16px;font-weight:bold;color:#00c2ff;border:1px solid #00c2ff;">' +
+                '<span>📂 ' + escapeHtml(sec) + '</span>' +
+                '<span style="display:flex;gap:12px;align-items:center;">' +
+                    '<span style="color:#00ff88;font-size:14px;">' + secTotal.toLocaleString('ru-RU') + ' ' + currencySymbol() + '</span>' +
+                    '<span id="' + iid + '">' + (open ? '▲' : '▼') + '</span>' +
+                '</span>' +
+            '</div>' +
+            '<div id="' + cid + '" class="' + (open ? '' : 'hidden') + '" style="margin-top:8px;padding-left:12px;border-left:2px solid #00c2ff;">';
 
-        Object.keys(tree[year]).sort((a, b) => parseInt(b) - parseInt(a)).forEach(month => {
-            const key = year + '-' + month;
-            let monthTotal = 0;
-            Object.values(tree[year][month]).forEach(d => d.forEach(i => monthTotal += i.total));
+        items.slice().sort(function (a, b) {
+            return Number(b.id || 0) - Number(a.id || 0);
+        }).forEach(function (item) {
+            const matHtml = (item.materials && item.materials.length)
+                ? item.materials.map(function (m) {
+                    return '<div style="font-size:12px;color:#888;padding-left:12px;">+ ' + escapeHtml(m.name) +
+                        ': ' + m.qty + ' шт × ' + m.price + ' ' + currencySymbol() + ' = ' + m.total + ' ' + currencySymbol() + '</div>';
+                }).join('')
+                : '';
 
-            const monthContentId = `smeta-month-content-${key}`;
-            const monthIconId = `smeta-month-icon-${key}`;
-            const monthOpen = state.has(monthContentId);
-
-            fullHtml += `<div class="month-group" style="margin-bottom:12px;">
-                <div class="month-header" onclick="toggleAccordion('${monthContentId}','${monthIconId}')" style="background:#222;padding:12px 16px;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:bold;color:#fff;border:1px solid #444;">
-                    <span>📆 ${MONTH_NAMES[month]} ${year}</span>
-                    <span style="display:flex;gap:12px;align-items:center;">
-                        <span style="color:#00ff88;font-size:14px;">${monthTotal.toLocaleString('ru-RU')} ${currencySymbol()}</span>
-                        <span id="${monthIconId}">${monthOpen ? '▲' : '▼'}</span>
-                    </span>
-                </div>
-                <div id="${monthContentId}" class="${monthOpen ? '' : 'hidden'}" style="margin-top:8px;padding-left:12px;border-left:2px solid #444;">`;
-
-            Object.keys(tree[year][month]).sort((a, b) => parseInt(b.split('.')[0]) - parseInt(a.split('.')[0])).forEach(date => {
-                const items = tree[year][month][date];
-                let dayTotal = 0;
-                items.forEach(i => dayTotal += i.total);
-                const safeId = date.replace(/\./g, '_');
-                const dayContentId = `smeta-day-content-${safeId}`;
-                const dayIconId = `smeta-day-icon-${safeId}`;
-                const dayOpen = state.has(dayContentId);
-
-                fullHtml += `<div class="day-group" style="margin-bottom:8px;">
-                    <div class="day-header" onclick="toggleAccordion('${dayContentId}','${dayIconId}')" style="background:#1f1f1f;padding:10px 14px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:bold;color:#ccc;border-radius:6px;border:1px solid #333;">
-                        <span>📅 ${date}</span>
-                        <span style="display:flex;gap:12px;align-items:center;">
-                            <span style="color:#00ff88;font-size:13px;">${dayTotal.toLocaleString('ru-RU')} ${currencySymbol()}</span>
-                            <span id="${dayIconId}">${dayOpen ? '▲' : '▼'}</span>
-                        </span>
-                    </div>
-                    <div id="${dayContentId}" class="${dayOpen ? '' : 'hidden'}" style="background:#111;padding:0 12px;border-radius:0 0 6px 6px;">`;
-
-                [...items].sort((a, b) => b.id - a.id).forEach(item => {
-                    const matHtml = (item.materials && item.materials.length)
-                        ? item.materials.map(m =>
-                            `<div style="font-size:12px;color:#888;padding-left:12px;">+ ${m.name}: ${m.qty} шт × ${m.price} ${currencySymbol()} = ${m.total} ${currencySymbol()}</div>`
-                          ).join('')
-                        : '';
-                    fullHtml += `<div class="estimate-item">
-                        <div class="item-info">
-                            <div class="item-name">${item.name}</div>
-                            <div class="item-details">${item.qty} ${item.unit} × ${item.price} ${currencySymbol()}${matHtml}</div>
-                        </div>
-                        <div style="display:flex;align-items:center;">
-                            <div class="item-total">${item.total.toLocaleString('ru-RU')} ${currencySymbol()}</div>
-                            <button class="delete-item-btn" onclick="deleteEstimateItem('${item.id}')">×</button>
-                        </div>
-                    </div>`;
-                });
-                fullHtml += `</div></div>`;
-            });
-            fullHtml += `</div></div>`;
+            fullHtml += '<div class="estimate-item">' +
+                '<div class="item-info">' +
+                    '<div class="item-name">' + escapeHtml(item.name) + '</div>' +
+                    '<div class="item-details">' + item.qty + ' ' + unitLabel(item.unit, item.qty) + ' × ' + item.price + ' ' + currencySymbol() +
+                        (item.date ? ' · ' + item.date : '') + matHtml + '</div>' +
+                '</div>' +
+                '<div style="display:flex;align-items:center;">' +
+                    '<div class="item-total">' + Number(item.total || 0).toLocaleString('ru-RU') + ' ' + currencySymbol() + '</div>' +
+                    '<button class="delete-item-btn" onclick="startEditEstimateById(\'' + item.id + '\')" title="Редактировать">✏️</button>' +
+                    '<button class="delete-item-btn" onclick="deleteEstimateItem(\'' + item.id + '\')">×</button>' +
+                '</div>' +
+            '</div>';
         });
-        fullHtml += `</div></div>`;
+
+        fullHtml += '</div></div>';
     });
 
     listDiv.innerHTML = fullHtml;
     if (totalRow) totalRow.style.display = 'flex';
     if (totalSumSpan) totalSumSpan.innerText = grandTotal.toLocaleString('ru-RU') + ' ' + currencySymbol();
     if (exportButtons) exportButtons.style.display = 'flex';
-    logStatus(`Смета обновлена. Открыто блоков: ${openAccordions.smeta.size}`);
+
+    logStatus('Смета обновлена. Разделов: ' + order.length);
+    scheduleVoiceGrammar();
 }
+
 
 function addToEstimate() {
     const name  = document.getElementById('work-name').value;
     const qty   = parseFloat(document.getElementById('work-qty').value);
     const unit  = document.getElementById('work-unit').value;
     const price = parseFloat(document.getElementById('work-price').value);
+
+    const sectionEl = document.getElementById('work-section');
+    const section = sectionEl ? String(sectionEl.value || '').trim() : '';
+
+    if (!section) {
+        statusDiv.innerText = '⚠️ Укажите раздел работы.';
+        speak('Укажите раздел');
+        if (sectionEl) {
+            try { sectionEl.focus(); } catch (e) {}
+        }
+        return;
+    }
+
     if (!name || isNaN(qty) || isNaN(price)) { alert('Ошибка: заполните все поля!'); return; }
+
+    const sections = loadEstimateSections();
+    if (!sections.some(function (s) { return s.toLowerCase() === section.toLowerCase(); })) {
+        sections.push(section);
+        saveEstimateSections(sections);
+        renderEstimateSections();
+    }
 
     const savedPrices = JSON.parse(localStorage.getItem(getStorageKey('prices'))) || {};
     savedPrices[name.trim().toLowerCase()] = price;
     localStorage.setItem(getStorageKey('prices'), JSON.stringify(savedPrices));
 
-    currentEstimate.push({ id: Date.now(), name, qty, unit, price, total: qty * price, date: new Date().toLocaleDateString('ru-RU') });
+    currentEstimate.push({
+        id: Date.now(),
+        name: name,
+        section: section,
+        qty: qty,
+        unit: unit,
+        price: price,
+        total: qty * price,
+        date: new Date().toLocaleDateString('ru-RU')
+    });
+
     localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
     updateStats();
 
     document.getElementById('work-name').value  = '';
     document.getElementById('work-qty').value   = '';
     document.getElementById('work-price').value = '';
+
+    const secEl = document.getElementById('work-section');
+    if (secEl) secEl.value = '';
+
     renderEstimate();
 }
+
+
+window.startEditEstimateById = function (id) {
+    const item = (currentEstimate || []).find(function (i) {
+        return String(i.id) === String(id);
+    });
+    if (!item) return;
+    startEstimateEdit(item);
+};
 
 window.deleteEstimateItem = (id) => {
     currentEstimate = currentEstimate.filter(i => String(i.id) !== String(id));
@@ -4389,6 +6170,40 @@ function findFinanceAddBtn() {
         .find(b => (b.getAttribute('onclick') || '').includes('addFinanceManual'));
 }
 
+/* ---------- Финансы: прокрутка к форме и заполнение полей ---------- */
+function scrollToFinanceForm() {
+    const cat = document.getElementById('fin-category');
+    if (!cat) return;
+    const card = cat.closest('.form-card') || cat;
+    try {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } catch (e) {
+        try { card.scrollIntoView(); } catch (e2) {}
+    }
+}
+
+function fillFinanceFields(rec) {
+    if (!rec) return;
+
+    const typeEl = document.getElementById('fin-type');
+    if (typeEl) typeEl.value = rec.type === 'income' ? 'income' : 'expense';
+
+    const bEl = document.getElementById('fin-bucket');
+    if (bEl) bEl.value = rec.bucket === 'materials' ? 'materials' : 'work';
+    if (typeof renderFinanceSubcats === 'function') renderFinanceSubcats();
+
+    const catEl = document.getElementById('fin-category');
+    if (catEl) catEl.value = rec.category || '';
+
+    const amtEl = document.getElementById('fin-amount');
+    if (amtEl) amtEl.value = rec.amount || '';
+
+    const comEl = document.getElementById('fin-comment');
+    if (comEl) comEl.value = rec.comment || '';
+
+    scrollToFinanceForm();
+}
+
 window.startEditFinance = function (id) {
     const item = financeData.find(i => i.id === id);
     if (!item) return;
@@ -4421,6 +6236,7 @@ window.startEditFinance = function (id) {
     }
     if (cancelBtn) cancelBtn.style.display = 'inline-block';
 
+    scrollToFinanceForm();
     logStatus('✏️ Режим редактирования финансовой записи');
 };
 
@@ -4696,13 +6512,14 @@ function renderFinance() {
 
         last.forEach(function (item) {
             const exp = item.type === 'expense';
-            const title = escapeHtml(String(item.category || '') +
-                (item.comment ? ' ' + item.comment : ''));
+            const title = escapeHtml(String(item.category || '')) +
+                (item.comment ? ' <span style="color:#8a8a8a;font-weight:400;">«' + escapeHtml(item.comment) + '»</span>' : '');
 
             h += '<div onclick="startEditFinance(' + item.id + ')" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #1a1a1a;cursor:pointer;">' +
                 '<div style="min-width:0;">' +
                     '<div style="color:#fff;font-size:13px;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + title + '</div>' +
-                    '<div style="color:#666;font-size:11px;">' + (exp ? 'Расход' : 'Приход') + '</div>' +
+                    '<div style="color:#666;font-size:11px;">' + (exp ? 'Расход' : 'Приход') + ' · ' +
+                        (item.bucket === 'materials' ? 'Материалы' : 'Работы') + '</div>' +
                 '</div>' +
                 '<div style="color:' + (exp ? '#ff4444' : '#00ff88') + ';font-size:13px;font-weight:bold;white-space:nowrap;">' +
                     (exp ? '−' : '+') + Number(item.amount || 0).toLocaleString('ru-RU') + ' ' + currencySymbol() +
@@ -4797,8 +6614,8 @@ function renderFinance() {
                     fullHtml += `<div class="finance-item" style="display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid #1a1a1a;">
                         <div style="width:4px;align-self:stretch;border-radius:2px;background:${isExpense ? '#ff4444' : '#00ff88'};flex-shrink:0;"></div>
                         <div style="flex:1;min-width:0;">
-                            <div style="color:#fff;font-size:14px;font-weight:bold;">${item.category}${item.comment ? ' ' + escapeHtml(item.comment) : ''}${srcTag}</div>
-                            <div style="color:#666;font-size:11px;">${isExpense ? 'Расход' : 'Приход'}</div>
+                            <div style="color:#fff;font-size:14px;font-weight:bold;">${escapeHtml(String(item.category || ''))}${item.comment ? ' <span style="color:#8a8a8a;font-weight:400;">«' + escapeHtml(item.comment) + '»</span>' : ''}${srcTag}</div>
+                            <div style="color:#666;font-size:11px;">${isExpense ? 'Расход' : 'Приход'} · ${item.bucket === 'materials' ? 'Материалы' : 'Работы'}</div>
                         </div>
                         <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
                             <div style="color:${isExpense ? '#ff4444' : '#00ff88'};font-size:14px;font-weight:bold;">${isExpense ? '−' : '+'}${item.amount.toLocaleString('ru-RU')} ${currencySymbol()}</div>
@@ -4830,6 +6647,7 @@ function renderFinance() {
     }
 
     logStatus(`Финансы обновлены. Открыто блоков: ${openAccordions.finance.size}`);
+    scheduleVoiceGrammar();
 }
 
 /* ---------- Тумблер «Записывать закупки со склада в финансы» ---------- */
@@ -4872,17 +6690,56 @@ function ensureWarehouseLinkToggle() {
 function createPdfHtml() {
     const dateStr = new Date().toLocaleDateString('ru-RU');
     const docNumber = Math.floor(Date.now() / 1000).toString().slice(-4);
-    let rowsHtml = ''; let total = 0;
-    currentEstimate.forEach((item, index) => {
-        total += item.total;
-        rowsHtml += `<tr>
-            <td style="border:1px solid #000;padding:10px;text-align:center;">${index + 1}</td>
-            <td style="border:1px solid #000;padding:10px;">${item.name}</td>
-            <td style="border:1px solid #000;padding:10px;text-align:center;">${item.unit}</td>
-            <td style="border:1px solid #000;padding:10px;text-align:right;">${item.qty}</td>
-            <td style="border:1px solid #000;padding:10px;text-align:right;">${item.price.toLocaleString('ru-RU')} ${currencySymbol()}</td>
-            <td style="border:1px solid #000;padding:10px;text-align:right;font-weight:bold;">${item.total.toLocaleString('ru-RU')} ${currencySymbol()}</td>
-        </tr>`;
+
+    let rowsHtml = '';
+    let total = 0;
+    let counter = 0;
+
+    const groups = {};
+    currentEstimate.forEach(function (item) {
+        const sec = String(item.section || '').trim() || 'Без раздела';
+        if (!groups[sec]) groups[sec] = [];
+        groups[sec].push(item);
+    });
+
+    const stored = loadEstimateSections();
+    const order = [];
+
+    stored.forEach(function (s) {
+        if (groups[s]) order.push(s);
+    });
+
+    Object.keys(groups).forEach(function (s) {
+        if (s !== 'Без раздела' && order.indexOf(s) === -1) order.push(s);
+    });
+
+    if (groups['Без раздела']) order.push('Без раздела');
+
+    order.forEach(function (sec) {
+        const items = groups[sec];
+        const secSum = items.reduce(function (a, i) { return a + Number(i.total || 0); }, 0);
+
+        rowsHtml += '<tr><td colspan="6" style="border:1px solid #000;background:#e9e9e9;padding:8px 10px;font-weight:bold;">' +
+            escapeHtml(sec) + '</td></tr>';
+
+        items.forEach(function (item) {
+            total += Number(item.total || 0);
+            counter++;
+
+            rowsHtml += '<tr>' +
+                '<td style="border:1px solid #000;padding:8px;text-align:center;">' + counter + '</td>' +
+                '<td style="border:1px solid #000;padding:8px;">' + escapeHtml(item.name) + '</td>' +
+                '<td style="border:1px solid #000;padding:8px;text-align:center;">' + escapeHtml(unitLabel(item.unit, item.qty)) + '</td>' +
+                '<td style="border:1px solid #000;padding:8px;text-align:right;">' + item.qty + '</td>' +
+                '<td style="border:1px solid #000;padding:8px;text-align:right;">' + Number(item.price || 0).toLocaleString('ru-RU') + ' ' + currencySymbol() + '</td>' +
+                '<td style="border:1px solid #000;padding:8px;text-align:right;font-weight:bold;">' + Number(item.total || 0).toLocaleString('ru-RU') + ' ' + currencySymbol() + '</td>' +
+            '</tr>';
+        });
+
+        rowsHtml += '<tr>' +
+            '<td colspan="5" style="border:1px solid #000;padding:8px;text-align:right;font-weight:bold;">Итого по разделу:</td>' +
+            '<td style="border:1px solid #000;padding:8px;text-align:right;font-weight:bold;">' + secSum.toLocaleString('ru-RU') + ' ' + currencySymbol() + '</td>' +
+        '</tr>';
     });
 
     const savedLogo = localStorage.getItem('my_logo');
@@ -4918,6 +6775,7 @@ function createPdfHtml() {
         </div>
     </div>`;
 }
+
 
 async function generatePdfDoc() {
     const { jsPDF } = window.jspdf;
@@ -6360,4 +8218,3 @@ document.addEventListener('DOMContentLoaded', function () {
         } catch (e) {}
     }, 3500);
 });
-

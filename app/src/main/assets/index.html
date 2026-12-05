@@ -7,7 +7,6 @@
 
     <script src="jspdf.umd.min.js"></script>
     <script src="html2canvas.min.js"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
 
     <link rel="stylesheet" href="style.css">
 </head>
@@ -366,20 +365,20 @@
                 </select>
                 <label class="label-always-up">Категория</label>
                 <div style="display: flex; gap: 10px; align-items: flex-end;">
-                <div class="input-wrapper" style="flex: 2;">
-                    <input type="number" id="wh-qty" placeholder=" ">
-                    <label>Кол-во</label>
-                </div>
-                <div class="input-wrapper" style="flex: 1;">
-                    <select id="wh-unit">
-                        <option value="шт." selected>шт.</option>
-                        <option value="кг">кг</option>
-                        <option value="м.">м.</option>
-                        <option value="м2">м2</option>
-                        <option value="меш.">меш.</option>
-                        <option value="пг.м">пг.м</option>
-                    </select>
-                </div>
+                    <div class="input-wrapper" style="flex: 2;">
+                        <input type="number" id="wh-qty" placeholder=" ">
+                        <label>Кол-во</label>
+                    </div>
+                    <div class="input-wrapper" style="flex: 1;">
+                        <select id="wh-unit">
+                            <option value="шт." selected>шт.</option>
+                            <option value="кг">кг</option>
+                            <option value="м.">м.</option>
+                            <option value="м2">м2</option>
+                            <option value="меш.">меш.</option>
+                            <option value="пг.м">пг.м</option>
+                        </select>
+                    </div>
                 </div>
             </div>
 
@@ -443,6 +442,15 @@
 
         <div class="form-card">
             <div class="input-wrapper">
+                <input type="text" id="work-section" list="work-sections" placeholder=" " autocomplete="off">
+                <datalist id="work-sections"></datalist>
+                <label>Раздел</label>
+            </div>
+            <div id="work-sections-list" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; margin-bottom:10px;"></div>
+            <div style="margin-bottom:14px;">
+                <button type="button" id="seed-sections-btn" onclick="seedEstimateSections()" style="padding:8px 12px; border-radius:10px; background:#151515; border:1px solid #444; color:#00c2ff; font-size:12px; cursor:pointer;">＋ Взять пример</button>
+            </div>
+            <div class="input-wrapper">
                 <input type="text" id="work-name" placeholder=" " autocomplete="off" oninput="onWorkNameInput()" onblur="setTimeout(() => { let dd = document.getElementById('work-name-suggestions'); if(dd) dd.classList.add('hidden'); }, 200)">
                 <label>Название работы</label>
             </div>
@@ -459,6 +467,14 @@
                         <option value="м.п.">м.п.</option>
                         <option value="шт.">шт.</option>
                         <option value="компл.">компл.</option>
+                        <option value="мешок">мешок</option>
+                        <option value="рулон">рулон</option>
+                        <option value="литр">литр</option>
+                        <option value="кг">кг</option>
+                        <option value="тонна">тонна</option>
+                        <option value="упаковка">упаковка</option>
+                        <option value="ведро">ведро</option>
+                        <option value="банка">банка</option>
                     </select>
                     <label>Ед. изм.</label>
                 </div>
@@ -512,13 +528,13 @@
             <div class="input-wrapper">
                 <input type="text" id="fin-category" list="fin-subcats" placeholder=" " autocomplete="off">
                 <datalist id="fin-subcats"></datalist>
-                <label>Подкатегория</label>
+                <label>Категория</label>
             </div>
 
             <div style="display: flex; gap: 8px; margin-top: 10px; margin-bottom: 12px;">
                 <button type="button" onclick="addFinanceSubcat()"
                         style="flex: 1; padding: 10px; background: #151515; border: 1px solid #444; color: #00c2ff; border-radius: 10px; font-size: 13px; font-weight: bold; cursor: pointer;">
-                    ＋ Новая подкатегория
+                    ＋ Новая категория
                 </button>
                 <button type="button" onclick="deleteFinanceSubcat()"
                         style="padding: 10px 14px; background: #151515; border: 1px solid #444; color: #ff6b6b; border-radius: 10px; font-size: 13px; font-weight: bold; cursor: pointer;">
