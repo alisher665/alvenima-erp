@@ -3,6 +3,7 @@ package ru.alvenima.smetchik;
 import android.util.Log;
 import android.Manifest;
 import android.app.AlarmManager;
+import android.app.Dialog;
 import android.app.PendingIntent;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -12,6 +13,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -25,16 +29,26 @@ import android.provider.MediaStore;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
+import android.text.InputType;
 import android.util.Base64;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -51,6 +65,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.util.Locale;
+import java.util.function.Consumer;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -305,6 +320,29 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
+            public boolean onJsAlert(WebView view, String url, String message, final JsResult result) {
+                showStyledDialog("Сметчик", message, "ОК", null, false, null, value -> result.confirm());
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, final JsResult result) {
+                showStyledDialog("Сметчик", message, "ОК", "Отмена", false, null, value -> {
+                    if (value != null) result.confirm(); else result.cancel();
+                });
+                return true;
+            }
+
+            @Override
+            public boolean onJsPrompt(WebView view, String url, String message, String defaultValue,
+                                      final JsPromptResult result) {
+                showStyledDialog("Сметчик", message, "ОК", "Отмена", true, defaultValue, value -> {
+                    if (value != null) result.confirm(value); else result.cancel();
+                });
+                return true;
+            }
+
+            @Override
             public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
                 // Если предыдущий запрос ещё активен — отменяем его
                 if (mFilePathCallback != null) {
@@ -363,6 +401,155 @@ public class MainActivity extends AppCompatActivity {
         webView.setWebViewClient(new WebViewClient());
         setContentView(webView);
         webView.loadUrl("file:///android_asset/index.html");
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (webView == null) {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    return;
+                }
+
+                webView.evaluateJavascript(
+                        "(function(){ return window.handleAndroidBack ? window.handleAndroidBack() : false; })();",
+                        value -> {
+                            if (!"true".equals(value)) {
+                                setEnabled(false);
+                                getOnBackPressedDispatcher().onBackPressed();
+                            }
+                        }
+                );
+            }
+        });
+    }
+
+    /**
+     * Единый стиль для alert/confirm/prompt из WebView:
+     * тёмная карточка, скруглённые углы, голубой акцент — как в приложении.
+     */
+    private void showStyledDialog(String title, String message, String positive,
+                                  String negative, boolean prompt, String defaultValue,
+                                  final Consumer<String> onResult) {
+        int pad = dp(22);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, dp(14));
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#151515"));
+        bg.setCornerRadius(dp(20));
+        bg.setStroke(dp(1), Color.parseColor("#2e2e35"));
+        box.setBackground(bg);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title.toUpperCase());
+        titleView.setTextColor(Color.parseColor("#00c2ff"));
+        titleView.setTextSize(12);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setLetterSpacing(0.12f);
+        box.addView(titleView);
+
+        TextView msg = new TextView(this);
+        msg.setText(message == null ? "" : message);
+        msg.setTextColor(Color.parseColor("#e8e8e8"));
+        msg.setTextSize(16);
+        msg.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mp.topMargin = dp(12);
+        box.addView(msg, mp);
+
+        final EditText input;
+        if (prompt) {
+            input = new EditText(this);
+            input.setText(defaultValue == null ? "" : defaultValue);
+            input.setSingleLine(true);
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            input.setTextColor(Color.parseColor("#e8e8e8"));
+            input.setHintTextColor(Color.parseColor("#9ea7b3"));
+            input.setTextSize(16);
+
+            GradientDrawable inputBg = new GradientDrawable();
+            inputBg.setColor(Color.parseColor("#1e1e1e"));
+            inputBg.setCornerRadius(dp(12));
+            inputBg.setStroke(dp(1), Color.parseColor("#2e2e35"));
+            input.setBackground(inputBg);
+            input.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ip.topMargin = dp(16);
+            box.addView(input, ip);
+        } else {
+            input = null;
+        }
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.END);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bp.topMargin = dp(18);
+        box.addView(buttons, bp);
+
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        if (negative != null) {
+            TextView cancel = new TextView(this);
+            cancel.setText(negative);
+            cancel.setTextColor(Color.parseColor("#9ea7b3"));
+            cancel.setTextSize(15);
+            cancel.setPadding(dp(14), dp(10), dp(14), dp(10));
+            cancel.setOnClickListener(v -> {
+                dialog.dismiss();
+                onResult.accept(null);
+            });
+            buttons.addView(cancel);
+        }
+
+        TextView ok = new TextView(this);
+        ok.setText(positive);
+        ok.setTextColor(Color.parseColor("#00c2ff"));
+        ok.setTextSize(15);
+        ok.setTypeface(Typeface.DEFAULT_BOLD);
+        ok.setPadding(dp(14), dp(10), dp(14), dp(10));
+        ok.setOnClickListener(v -> {
+            String value = (prompt && input != null) ? input.getText().toString() : positive;
+            dialog.dismiss();
+            onResult.accept(value);
+        });
+        buttons.addView(ok);
+
+        dialog.setContentView(box);
+        dialog.setCancelable(false);
+
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            WindowManager.LayoutParams lp = dialog.getWindow().getAttributes();
+            lp.dimAmount = 0.65f;
+            dialog.getWindow().setAttributes(lp);
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            if (prompt) {
+                dialog.getWindow().setSoftInputMode(
+                        WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            }
+        }
+
+        dialog.show();
+
+        if (dialog.getWindow() != null) {
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+
+        if (input != null) input.requestFocus();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     // Создаёт временный файл в кэше приложения: cache/camera/JPEG_дата_время.jpg
@@ -399,26 +586,6 @@ public class MainActivity extends AppCompatActivity {
         } else {
             super.onActivityResult(requestCode, resultCode, data);
         }
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (webView == null) {
-            super.onBackPressed();
-            return;
-        }
-
-        webView.evaluateJavascript(
-                "(function(){ return window.handleAndroidBack ? window.handleAndroidBack() : false; })();",
-                new ValueCallback<String>() {
-                    @Override
-                    public void onReceiveValue(String value) {
-                        if (!"true".equals(value)) {
-                            MainActivity.super.onBackPressed();
-                        }
-                    }
-                }
-        );
     }
 
     public class WebAppInterface {

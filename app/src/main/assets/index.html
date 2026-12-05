@@ -270,12 +270,6 @@
 
         <div id="components-space" style="text-align: center; font-size: 12px; color: #666; margin-bottom: 20px;"></div>
 
-        <div class="divider" style="margin-top: 30px;">БАЗЫ ЦЕН</div>
-        <div style="padding: 0 20px;">
-            <button class="btn-add" onclick="switchView('price-works')" style="background: #1a1c23; color: #00c2ff; box-shadow: none; margin-bottom: 10px;">📚 Справочник работ</button>
-            <button class="btn-add" onclick="switchView('price-materials')" style="background: #1a1c23; color: #00c2ff; box-shadow: none; margin-bottom: 20px;">📦 Справочник материалов</button>
-        </div>
-
         <button class="btn-add" onclick="saveSettings()">Сохранить настройки</button>
 
         <div class="divider" style="margin-top: 30px;">ДАННЫЕ СОХРАНЯЮТСЯ В ПАМЯТИ ТЕЛЕФОНА</div>
@@ -348,9 +342,12 @@
             </div>
         </div>
 
-        <div class="divider" style="display: flex; justify-content: space-between; align-items: center;">
+        <div class="divider" style="display: flex; justify-content: space-between; align-items: center; gap:8px;">
             <span>ДОБАВИТЬ МАТЕРИАЛ</span>
-            <button onclick="openCategoryManager()" style="background: #222; color: #00c2ff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; white-space: nowrap;">добавить Категорию</button>
+            <div style="display:flex; gap:8px; align-items:center;">
+                <button onclick="openMaterialsRef()" title="Справочник материалов" style="background:#222; color:#00c2ff; border-radius:8px; padding:6px 12px; cursor:pointer; font-size:13px; white-space:nowrap;">📚</button>
+                <button onclick="openCategoryManager()" style="background: #222; color: #00c2ff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; white-space: nowrap;">добавить Категорию</button>
+            </div>
         </div>
 
         <div class="form-card" id="wh-form-card">
@@ -373,10 +370,20 @@
                         <select id="wh-unit">
                             <option value="шт." selected>шт.</option>
                             <option value="кг">кг</option>
+                            <option value="г">г</option>
+                            <option value="т">тонна</option>
                             <option value="м.">м.</option>
-                            <option value="м2">м2</option>
-                            <option value="меш.">меш.</option>
-                            <option value="пг.м">пг.м</option>
+                            <option value="м2">м²</option>
+                            <option value="м3">м³</option>
+                            <option value="пг.м">пог. м</option>
+                            <option value="меш.">мешок</option>
+                            <option value="рул.">рулон</option>
+                            <option value="л.">литр</option>
+                            <option value="уп.">упаковка</option>
+                            <option value="компл.">компл.</option>
+                            <option value="ведро">ведро</option>
+                            <option value="банка">банка</option>
+                            <option value="лист">лист</option>
                         </select>
                     </div>
                 </div>
@@ -438,7 +445,20 @@
         <div class="global-object-badge" id="badge-smeta">Загрузка...</div>
     </div>
     <div class="container" id="form-container">
-        <h2>Добавить работу</h2><div class="divider">ИЛИ ВВЕДИТЕ ВРУЧНУЮ</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+            <h2 style="margin:0;">Добавить работу</h2>
+            <div style="display:flex; align-items:center; gap:8px;">
+                <button type="button" onclick="openWorksRef()" title="Справочник работ" style="background:#151515; border:1px solid #333; color:#00c2ff; border-radius:10px; width:40px; height:40px; font-size:18px; cursor:pointer;">📚</button>
+                <div style="position:relative;">
+                    <button type="button" onclick="toggleSmetaMenu(event)" style="background:#151515; border:1px solid #333; color:#fff; border-radius:10px; width:40px; height:40px; font-size:20px; cursor:pointer;">⋮</button>
+                    <div id="smeta-menu" class="hidden" style="position:absolute; right:0; top:46px; background:#1a1a1a; border:1px solid #333; border-radius:12px; padding:6px; z-index:60; min-width:220px; box-shadow:0 8px 24px rgba(0,0,0,0.6);">
+                        <button type="button" onclick="openWorksRef()" style="display:block; width:100%; text-align:left; background:none; border:none; color:#fff; padding:10px 12px; font-size:14px; cursor:pointer;">📚 Справочник работ</button>
+                        <button type="button" onclick="clearWorkForm()" style="display:block; width:100%; text-align:left; background:none; border:none; color:#9ea7b3; padding:10px 12px; font-size:14px; cursor:pointer;">🧹 Очистить форму</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="divider">ИЛИ ВВЕДИТЕ ВРУЧНУЮ</div>
 
         <div class="form-card">
             <div class="input-wrapper">
@@ -466,15 +486,6 @@
                         <option value="м²">м²</option>
                         <option value="м.п.">м.п.</option>
                         <option value="шт.">шт.</option>
-                        <option value="компл.">компл.</option>
-                        <option value="мешок">мешок</option>
-                        <option value="рулон">рулон</option>
-                        <option value="литр">литр</option>
-                        <option value="кг">кг</option>
-                        <option value="тонна">тонна</option>
-                        <option value="упаковка">упаковка</option>
-                        <option value="ведро">ведро</option>
-                        <option value="банка">банка</option>
                     </select>
                     <label>Ед. изм.</label>
                 </div>
@@ -607,16 +618,20 @@
     </div>
 </div>
 
-<!-- ================= СПРАВОЧНИК МАТЕРИАЛОВ ================= -->
-<div id="view-price-materials" class="hidden" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
-    <div style="width: 100%; max-width: 500px; margin-bottom: 10px;">
-        <button class="back-btn" onclick="switchView('settings')">← Назад</button>
-    </div>
-    <div class="container">
-        <h2>Справочник материалов</h2>
-        <div class="divider">БАЗА ЗАКУПОЧНЫХ ЦЕН</div>
+<!-- ================= СПРАВОЧНИК МАТЕРИАЛОВ (МОДАЛКА) ================= -->
+<div id="materials-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:9999; justify-content:center; align-items:flex-end;">
+    <div style="background:#151515; border:1px solid #2e2e35; border-radius:20px 20px 0 0; width:100%; max-width:560px; max-height:88vh; overflow-y:auto; padding:18px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <h3 style="margin:0; color:#00c2ff; font-size:18px;">Справочник материалов</h3>
+            <button onclick="closeMaterialsRef()" style="background:none; border:none; color:#ff4444; font-size:22px; cursor:pointer;">✕</button>
+        </div>
 
-        <div class="form-card">
+        <div class="input-wrapper" style="margin-bottom:12px;">
+            <input type="text" id="materials-ref-search" placeholder=" " oninput="filterMaterialsRef(this.value)">
+            <label>🔍 Поиск</label>
+        </div>
+
+        <div class="form-card" style="padding:14px;">
             <div class="input-wrapper">
                 <input type="text" id="pm-name" placeholder=" ">
                 <label>Название материала</label>
@@ -629,11 +644,21 @@
                 <div class="input-wrapper" style="flex: 1;">
                     <select id="pm-unit">
                         <option value="шт.">шт.</option>
-                        <option value="меш.">меш.</option>
                         <option value="кг">кг</option>
+                        <option value="г">г</option>
+                        <option value="т">тонна</option>
                         <option value="м.">м.</option>
-                        <option value="м²">м²</option>
-                        <option value="л">л</option>
+                        <option value="м2">м²</option>
+                        <option value="м3">м³</option>
+                        <option value="пг.м">пог. м</option>
+                        <option value="меш.">мешок</option>
+                        <option value="рул.">рулон</option>
+                        <option value="л.">литр</option>
+                        <option value="уп.">упаковка</option>
+                        <option value="компл.">компл.</option>
+                        <option value="ведро">ведро</option>
+                        <option value="банка">банка</option>
+                        <option value="лист">лист</option>
                     </select>
                     <label class="label-always-up">Ед. изм.</label>
                 </div>
@@ -641,23 +666,24 @@
             <button class="btn-add" onclick="addPriceMaterial()" style="margin-top: 10px;">Добавить в базу</button>
         </div>
 
-        <div class="list-container" style="background: #111; padding: 15px; margin-top: 20px;">
-            <h3 class="list-header">Список материалов</h3>
-            <div id="price-materials-list"></div>
-        </div>
+        <div id="price-materials-list" style="margin-top:12px;"></div>
     </div>
 </div>
 
-<!-- ================= СПРАВОЧНИК РАБОТ ================= -->
-<div id="view-price-works" class="hidden" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
-    <div style="width: 100%; max-width: 500px; margin-bottom: 10px;">
-        <button class="back-btn" onclick="switchView('settings')">← Назад</button>
-    </div>
-    <div class="container">
-        <h2>Справочник работ</h2>
-        <div class="divider">БАЗА ЦЕН НА РАБОТЫ</div>
+<!-- ================= СПРАВОЧНИК РАБОТ (МОДАЛКА) ================= -->
+<div id="works-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:9999; justify-content:center; align-items:flex-end;">
+    <div style="background:#151515; border:1px solid #2e2e35; border-radius:20px 20px 0 0; width:100%; max-width:560px; max-height:88vh; overflow-y:auto; padding:18px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <h3 style="margin:0; color:#00c2ff; font-size:18px;">Справочник работ</h3>
+            <button onclick="closeWorksRef()" style="background:none; border:none; color:#ff4444; font-size:22px; cursor:pointer;">✕</button>
+        </div>
 
-        <div class="form-card">
+        <div class="input-wrapper" style="margin-bottom:12px;">
+            <input type="text" id="works-ref-search" placeholder=" " oninput="filterWorksRef(this.value)">
+            <label>🔍 Поиск</label>
+        </div>
+
+        <div class="form-card" style="padding:14px;">
             <div class="input-wrapper">
                 <input type="text" id="pw-name" placeholder=" ">
                 <label>Название работы</label>
@@ -672,7 +698,6 @@
                         <option value="м²">м²</option>
                         <option value="м.п.">м.п.</option>
                         <option value="шт.">шт.</option>
-                        <option value="компл.">компл.</option>
                     </select>
                     <label class="label-always-up">Ед. изм.</label>
                 </div>
@@ -680,10 +705,7 @@
             <button class="btn-add" onclick="addPriceWork()" style="margin-top: 10px;">Добавить в базу</button>
         </div>
 
-        <div class="list-container" style="background: #111; padding: 15px; margin-top: 20px;">
-            <h3 class="list-header">Список работ</h3>
-            <div id="price-works-list"></div>
-        </div>
+        <div id="price-works-list" style="margin-top:12px;"></div>
     </div>
 </div>
 

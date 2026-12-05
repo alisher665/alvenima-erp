@@ -27,6 +27,25 @@ const UNIT_PLURALS = {
     'банка': ['банка', 'банки', 'банок']
 };
 
+const TTS_UNIT_PATTERNS = [
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:меш\.?|мешок|мешка|мешков)(?=$|[^а-яёa-z])/gi, forms: ['мешок', 'мешка', 'мешков'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:рул\.?|рулон|рулона|рулонов)(?=$|[^а-яёa-z])/gi, forms: ['рулон', 'рулона', 'рулонов'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:л\.|литр|литра|литров)(?=$|[^а-яёa-z])/gi, forms: ['литр', 'литра', 'литров'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:уп\.|упаковка|упаковки|упаковок)(?=$|[^а-яёa-z])/gi, forms: ['упаковка', 'упаковки', 'упаковок'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:кг|килограмм|килограмма|килограммов)(?=$|[^а-яёa-z])/gi, forms: ['килограмм', 'килограмма', 'килограммов'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:г|грамм|грамма|граммов)(?=$|[^а-яёa-z])/gi, forms: ['грамм', 'грамма', 'граммов'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:т|тонна|тонны|тонн)(?=$|[^а-яёa-z])/gi, forms: ['тонна', 'тонны', 'тонн'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:шт\.?|штука|штуки|штук)(?=$|[^а-яёa-z])/gi, forms: ['штука', 'штуки', 'штук'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:компл\.?|комплект|комплекта|комплектов)(?=$|[^а-яёa-z])/gi, forms: ['комплект', 'комплекта', 'комплектов'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:лист|листа|листов)(?=$|[^а-яёa-z])/gi, forms: ['лист', 'листа', 'листов'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:ведро|ведра|ведер)(?=$|[^а-яёa-z])/gi, forms: ['ведро', 'ведра', 'ведер'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:банка|банки|банок)(?=$|[^а-яёa-z])/gi, forms: ['банка', 'банки', 'банок'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:м2|м²|кв\.?\s*м\.?)(?=$|[^а-яёa-z])/gi, forms: ['квадратный метр', 'квадратных метра', 'квадратных метров'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:м3|м³)(?=$|[^а-яёa-z])/gi, forms: ['кубический метр', 'кубических метра', 'кубических метров'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*(?:м\.\s*п\.?|пог\.?\s*м\.?|пг\.м)(?=$|[^а-яёa-z])/gi, forms: ['погонный метр', 'погонных метра', 'погонных метров'] },
+    { re: /(\d+(?:[.,]\d+)?)\s*м\.(?=$|[^а-яёa-z])/gi, forms: ['метр', 'метра', 'метров'] }
+];
+
 function detectUnitFromText(text) {
     const tokens = String(text || '').toLowerCase().replace(/ё/g, 'е')
         .replace(/[^а-я0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
@@ -63,10 +82,7 @@ function detectUnitFromText(text) {
     return null;
 }
 
-function unitLabel(unit, qty) {
-    const forms = UNIT_PLURALS[unit];
-    if (!forms) return unit;
-
+function ruPlural(qty, forms) {
     const n = Math.abs(Number(qty) || 0);
     const a = n % 100;
     const b = n % 10;
@@ -75,6 +91,26 @@ function unitLabel(unit, qty) {
     if (b > 1 && b < 5) return forms[1];
     if (b === 1) return forms[0];
     return forms[2];
+}
+
+function unitLabel(unit, qty) {
+    const forms = UNIT_PLURALS[unit];
+    if (!forms) return unit;
+    return ruPlural(qty, forms);
+}
+
+const ESTIMATE_UNITS = ['м²', 'м.п.', 'шт.'];
+
+function setEstimateUnit(select, unit) {
+    if (!select || !unit) return;
+    const value = String(unit);
+    if (!select.querySelector('option[value="' + value.replace(/"/g, '\\"') + '"]')) {
+        const opt = document.createElement('option');
+        opt.value = value;
+        opt.textContent = value;
+        select.appendChild(opt);
+    }
+    select.value = value;
 }
 
 function updateCurrencySymbols() {
@@ -101,6 +137,8 @@ document.querySelectorAll('[id^="view-"] [id^="view-"]').forEach(function (neste
 /* ---------- DOM / состояние ---------- */
 const statusDiv = document.getElementById('status');
 let isRecording = false;
+let worksRefQuery = '';
+let materialsRefQuery = '';
 let currentMicMode = 'splash';
 let awaitingConfirm = false;
 let pendingDeleteAction = null;
@@ -1482,7 +1520,22 @@ function prepareTtsText(text) {
     s = s.replace(/→/g, ', ');
     s = s.replace(/[•·]/g, ', ');
 
-    // Единицы
+    // Единицы: сначала с числом и правильным падежом
+    TTS_UNIT_PATTERNS.forEach(function (item) {
+        s = s.replace(item.re, function (match, num) {
+            return num + ' ' + ruPlural(parseFloat(String(num).replace(',', '.')), item.forms);
+        });
+    });
+
+    // Единицы без числа
+    s = s.replace(/(^|[\s(])меш\.?(?=$|[\s.,;:!?)])/gi, '$1мешок ');
+    s = s.replace(/(^|[\s(])рул\.?(?=$|[\s.,;:!?)])/gi, '$1рулон ');
+    s = s.replace(/(^|[\s(])уп\.?(?=$|[\s.,;:!?)])/gi, '$1упаковка ');
+    s = s.replace(/(^|[\s(])л\.(?=$|[\s.,;:!?)])/gi, '$1литр ');
+    s = s.replace(/(^|[\s(])кг(?=$|[\s.,;:!?)])/gi, '$1килограмм ');
+    s = s.replace(/(^|[\s(])пг\.м(?=$|[\s.,;:!?)])/gi, '$1погонных метров ');
+
+    // Единицы площади и объёма
     s = s.replace(/м²/gi, ' квадратных метров ');
     s = s.replace(/м2/gi, ' квадратных метров ');
     s = s.replace(/м³/gi, ' кубических метров ');
@@ -2983,7 +3036,7 @@ function startEstimateEdit(item) {
     if (nameEl) nameEl.value = item.name || '';
     if (qtyEl) qtyEl.value = item.qty || '';
     if (priceEl) priceEl.value = item.price || '';
-    if (unitEl) unitEl.value = item.unit || '';
+    if (unitEl) setEstimateUnit(unitEl, item.unit || '');
     if (sectionEl) sectionEl.value = item.section || '';
 
     scrollToSmetaForm();
@@ -3306,7 +3359,8 @@ function parseSmetaVoice(lower) {
     if (!price && savedPrice) price = savedPrice;
 
     nameEl.value = finalName;
-    if (unit && unitEl) unitEl.value = unit;
+    if (unit && ESTIMATE_UNITS.indexOf(unit) === -1) unit = null;
+    if (unit && unitEl) setEstimateUnit(unitEl, unit);
 
     function readAnswerNumber(text) {
         const t = String(text || '').replace(/[^а-я0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -3349,7 +3403,7 @@ function parseSmetaVoice(lower) {
                     if (v > 0 && qtyEl) qtyEl.value = v;
 
                     const u = detectUnitFromText(text);
-                    if (u && unitEl) unitEl.value = u;
+                    if (u && ESTIMATE_UNITS.indexOf(u) !== -1 && unitEl) setEstimateUnit(unitEl, u);
 
                     return v;
                 }
@@ -6374,6 +6428,41 @@ function movementDisplayRecords() {
     return [];
 }
 
+function financeNorm(value) {
+    return String(value == null ? '' : value)
+        .toLowerCase()
+        .replace(/ё/g, 'е')
+        .replace(/[«»"'`]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function financeSourceTag(item) {
+    const low = financeNorm(item.category);
+
+    if (item.source === 'warehouse' || item.opId || low.indexOf('склад:') === 0) {
+        return low.indexOf('склад:') === 0 ? '' : ' (склад)';
+    }
+
+    if (item.source === 'estimate' || item.estimateId || low.indexOf('смета:') === 0) {
+        return low.indexOf('смета:') === 0 ? '' : ' (смета)';
+    }
+
+    return '';
+}
+
+function financeCommentTag(item) {
+    const cat = financeNorm(item.category);
+    const comment = String(item.comment || '').trim();
+
+    if (!comment) return '';
+    const com = financeNorm(comment);
+    if (!com) return '';
+    if (com === cat || cat.indexOf(com) !== -1) return '';
+
+    return ' <span style="color:#8a8a8a;font-weight:400;">«' + escapeHtml(comment) + '»</span>';
+}
+
 function renderFinance() {
     const listDiv = document.getElementById('finance-list');
     if (!listDiv) return;
@@ -6517,7 +6606,7 @@ function renderFinance() {
         last.forEach(function (item) {
             const exp = item.type === 'expense';
             const title = escapeHtml(String(item.category || '')) +
-                (item.comment ? ' <span style="color:#8a8a8a;font-weight:400;">«' + escapeHtml(item.comment) + '»</span>' : '');
+                financeCommentTag(item) + financeSourceTag(item);
 
             h += '<div onclick="startEditFinance(' + item.id + ')" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #1a1a1a;cursor:pointer;">' +
                 '<div style="min-width:0;">' +
@@ -6614,11 +6703,10 @@ function renderFinance() {
                     }
 
                     const isExpense = item.type === 'expense';
-                    const srcTag = item.source === 'warehouse' ? ' (склад)' : '';
                     fullHtml += `<div class="finance-item" style="display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid #1a1a1a;">
                         <div style="width:4px;align-self:stretch;border-radius:2px;background:${isExpense ? '#ff4444' : '#00ff88'};flex-shrink:0;"></div>
                         <div style="flex:1;min-width:0;">
-                            <div style="color:#fff;font-size:14px;font-weight:bold;">${escapeHtml(String(item.category || ''))}${item.comment ? ' <span style="color:#8a8a8a;font-weight:400;">«' + escapeHtml(item.comment) + '»</span>' : ''}${srcTag}</div>
+                            <div style="color:#fff;font-size:14px;font-weight:bold;">${escapeHtml(String(item.category || ''))}${financeCommentTag(item)}${financeSourceTag(item)}</div>
                             <div style="color:#666;font-size:11px;">${isExpense ? 'Расход' : 'Приход'} · ${item.bucket === 'materials' ? 'Материалы' : 'Работы'}</div>
                         </div>
                         <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
@@ -7754,22 +7842,52 @@ window.deletePriceWork = function (id) {
     renderPriceWorks();
     logStatus('🗑 Работа удалена');
 };
+window.openWorksRef = function () {
+    const modal = document.getElementById('works-modal');
+    if (!modal) return;
+    worksRefQuery = '';
+    const search = document.getElementById('works-ref-search');
+    if (search) search.value = '';
+    modal.style.display = 'flex';
+    renderPriceWorks();
+    setTimeout(function () { if (search) search.focus(); }, 150);
+};
+
+window.closeWorksRef = function () {
+    const modal = document.getElementById('works-modal');
+    if (modal) modal.style.display = 'none';
+};
+
+window.filterWorksRef = function (value) {
+    worksRefQuery = String(value || '').trim().toLowerCase();
+    renderPriceWorks();
+};
+
 function renderPriceWorks() {
     const container = document.getElementById('price-works-list');
     if (!container) return;
-    if (priceWorks.length === 0) {
-        container.innerHTML = '<p style="color:#666;text-align:center;">В базе пока нет работ.</p>';
+
+    const q = worksRefQuery;
+    const list = q
+        ? priceWorks.filter(function (w) { return String(w.name || '').toLowerCase().indexOf(q) !== -1; })
+        : priceWorks;
+
+    if (list.length === 0) {
+        container.innerHTML = '<p style="color:#666;text-align:center;">' +
+            (q ? 'Ничего не найдено.' : 'В базе пока нет работ.') + '</p>';
         return;
     }
-    container.innerHTML = priceWorks.map(w =>
-        `<div class="estimate-item" style="margin-bottom:8px;padding:12px;">
+
+    container.innerHTML = list.map(function (w) {
+        const nameArg = String(w.name || '').replace(/'/g, "\\'");
+        return `<div class="estimate-item" style="margin-bottom:8px;padding:12px;cursor:pointer;" onclick="applyWorkFromBase('${nameArg}', ${Number(w.price) || 0}, '${w.unit}')">
             <div class="item-info">
                 <div class="item-name" style="font-size:14px;">${w.name}</div>
                 <div class="item-details" style="font-size:12px;">${w.price} ${currencySymbol()} / ${w.unit}</div>
             </div>
-            <button class="delete-item-btn" onclick="deletePriceWork('${w.id}')">✕</button>
-        </div>`
-    ).join('');
+            <button class="delete-item-btn" onclick="event.stopPropagation(); deletePriceWork('${w.id}')">✕</button>
+        </div>`;
+    }).join('');
 }
 
 /* ---------- Справочник материалов ---------- */
@@ -7805,23 +7923,78 @@ window.deletePriceMaterial = function (id) {
     renderPriceMaterials();
     logStatus('🗑 Материал удален');
 };
+window.openMaterialsRef = function () {
+    const modal = document.getElementById('materials-modal');
+    if (!modal) return;
+    materialsRefQuery = '';
+    const search = document.getElementById('materials-ref-search');
+    if (search) search.value = '';
+    modal.style.display = 'flex';
+    renderPriceMaterials();
+    setTimeout(function () { if (search) search.focus(); }, 150);
+};
+
+window.closeMaterialsRef = function () {
+    const modal = document.getElementById('materials-modal');
+    if (modal) modal.style.display = 'none';
+};
+
+window.filterMaterialsRef = function (value) {
+    materialsRefQuery = String(value || '').trim().toLowerCase();
+    renderPriceMaterials();
+};
+
 function renderPriceMaterials() {
     const container = document.getElementById('price-materials-list');
     if (!container) return;
-    if (priceMaterials.length === 0) {
-        container.innerHTML = '<p style="color:#666;text-align:center;">В базе пока нет материалов.</p>';
+
+    const q = materialsRefQuery;
+    const list = q
+        ? priceMaterials.filter(function (m) { return String(m.name || '').toLowerCase().indexOf(q) !== -1; })
+        : priceMaterials;
+
+    if (list.length === 0) {
+        container.innerHTML = '<p style="color:#666;text-align:center;">' +
+            (q ? 'Ничего не найдено.' : 'В базе пока нет материалов.') + '</p>';
         return;
     }
-    container.innerHTML = priceMaterials.map(m =>
-        `<div class="estimate-item" style="margin-bottom:8px;padding:12px;">
+
+    container.innerHTML = list.map(function (m) {
+        const nameArg = String(m.name || '').replace(/'/g, "\\'");
+        return `<div class="estimate-item" style="margin-bottom:8px;padding:12px;cursor:pointer;" onclick="applyMaterialFromBase('${nameArg}', ${Number(m.price) || 0}, '${m.unit}')">
             <div class="item-info">
                 <div class="item-name" style="font-size:14px;">${m.name}</div>
                 <div class="item-details" style="font-size:12px;">${m.price} ${currencySymbol()} / ${m.unit}</div>
             </div>
-            <button class="delete-item-btn" onclick="deletePriceMaterial('${m.id}')">✕</button>
-        </div>`
-    ).join('');
+            <button class="delete-item-btn" onclick="event.stopPropagation(); deletePriceMaterial('${m.id}')">✕</button>
+        </div>`;
+    }).join('');
 }
+
+window.applyMaterialFromBase = function (name, price, unit) {
+    const nameEl = document.getElementById('wh-name');
+    if (nameEl) nameEl.value = name;
+
+    const priceEl = document.getElementById('wh-buy-price');
+    if (priceEl) priceEl.value = price;
+
+    const unitSel = document.getElementById('wh-unit');
+    if (unitSel) {
+        const value = String(unit || '');
+        if (value && !Array.prototype.some.call(unitSel.options, function (o) { return o.value === value; })) {
+            const opt = document.createElement('option');
+            opt.value = value;
+            opt.textContent = value;
+            unitSel.appendChild(opt);
+        }
+        if (value) unitSel.value = value;
+    }
+
+    closeMaterialsRef();
+    const qty = document.getElementById('wh-qty');
+    if (qty) qty.focus();
+    logStatus('Выбрано из базы: ' + name + ' (' + price + ' ' + currencySymbol() + '/' + unit + ')');
+};
 
 /* ---------- Автоподстановка из базы (смета) ---------- */
 window.onWorkNameInput = function () {
@@ -7844,13 +8017,39 @@ window.applyWorkFromBase = function (name, price, unit) {
     document.getElementById('work-name').value = name;
     document.getElementById('work-price').value = price;
     const unitSelect = document.getElementById('work-unit');
-    for (let i = 0; i < unitSelect.options.length; i++) {
-        if (unitSelect.options[i].value === unit) { unitSelect.selectedIndex = i; break; }
-    }
+    setEstimateUnit(unitSelect, unit);
     const dd = document.getElementById('work-name-suggestions');
     if (dd) dd.classList.add('hidden');
+    closeWorksRef();
     document.getElementById('work-qty').focus();
     logStatus(`Выбрано из базы: ${name} (${price} ${currencySymbol()}/${unit})`);
+};
+
+window.toggleSmetaMenu = function (event) {
+    if (event) event.stopPropagation();
+    const menu = document.getElementById('smeta-menu');
+    if (menu) menu.classList.toggle('hidden');
+};
+
+document.addEventListener('click', function () {
+    const menu = document.getElementById('smeta-menu');
+    if (menu && !menu.classList.contains('hidden')) menu.classList.add('hidden');
+});
+
+window.clearWorkForm = function () {
+    ['work-name', 'work-qty', 'work-price'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+
+    const unit = document.getElementById('work-unit');
+    if (unit) unit.selectedIndex = 0;
+
+    const dd = document.getElementById('work-name-suggestions');
+    if (dd) dd.classList.add('hidden');
+
+    const menu = document.getElementById('smeta-menu');
+    if (menu) menu.classList.add('hidden');
 };
 
 /* ---------- Статистика на главной ---------- */

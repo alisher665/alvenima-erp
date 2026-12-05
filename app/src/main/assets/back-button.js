@@ -34,6 +34,8 @@
             '#dash-picker-overlay',
             '#rep-viewer',
             '#category-modal',
+            '#works-modal',
+            '#materials-modal',
             '#whWarnOverlay'
         ];
 
@@ -44,6 +46,14 @@
 
             if (sel === '#category-modal' && typeof window.closeCategoryManager === 'function') {
                 window.closeCategoryManager();
+                return true;
+            }
+            if (sel === '#works-modal' && typeof window.closeWorksRef === 'function') {
+                window.closeWorksRef();
+                return true;
+            }
+            if (sel === '#materials-modal' && typeof window.closeMaterialsRef === 'function') {
+                window.closeMaterialsRef();
                 return true;
             }
             if (sel === '#rep-viewer' && typeof window.closeReportViewer === 'function') {
