@@ -1513,6 +1513,8 @@ function prepareTtsText(text) {
 
     // Спорные ударения (комбинируемый акут)
     s = s.replace(/(^|[^а-яёa-z])убрано(?=$|[^а-яёa-z])/gi, '$1у́брано');
+    s = s.replace(/(^|[^а-яёa-z])убрана(?=$|[^а-яёa-z])/gi, '$1у́брана');
+    s = s.replace(/(^|[^а-яёa-z])убраны(?=$|[^а-яёa-z])/gi, '$1у́браны');
     s = s.replace(/(^|[^а-яёa-z])убрать(?=$|[^а-яёa-z])/gi, '$1убра́ть');
     s = s.replace(/(^|[^а-яёa-z])убран(?=$|[^а-яёa-z])/gi, '$1у́бран');
 
@@ -3192,9 +3194,11 @@ function parseSmetaVoice(lower) {
         const p = parseFloat(String(priceEl.value).replace(',', '.'));
         if (nameEl.value.trim() && !isNaN(q) && !isNaN(p)) {
             const shortSave = nameEl.value.trim().split(' ').slice(0, 3).join(' ');
+            const saveUnit = unitEl ? String(unitEl.value || '').trim() : '';
+            const spokenUnit = saveUnit ? unitLabel(saveUnit, q) : '';
             addToEstimate();
             statusDiv.innerText = '✅ Добавлено в смету!';
-            speak(shortSave + ' ' + q + ' по ' + p);
+            speak(shortSave + ' ' + q + (spokenUnit ? ' ' + spokenUnit : '') + ' по ' + p);
         } else {
             statusDiv.innerText = '⚠️ Не хватает названия, количества или цены.';
             speak('Не хватает данных');

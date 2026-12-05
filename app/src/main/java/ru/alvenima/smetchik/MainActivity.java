@@ -22,7 +22,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
-import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
@@ -34,7 +33,6 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -43,7 +41,6 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
-import com.google.firebase.firestore.FirebaseFirestore;
 
 import org.json.JSONObject;
 import org.vosk.Model;
@@ -129,37 +126,7 @@ public class MainActivity extends AppCompatActivity {
             getWindow().setStatusBarColor(Color.BLACK);
         }
 
-        String androidId = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
-
-        // --- НАЧАЛО БЛОКА ПРОВЕРКИ ЧЕРЕЗ FIRESTORE ---
-        FirebaseFirestore db = FirebaseFirestore.getInstance();
-
-        db.collection("users").document(androidId).get()
-                .addOnCompleteListener(task -> {
-                    if (task.isSuccessful()) {
-                        if (task.getResult().exists()) {
-                            // Документ существует, доступ разрешен
-                            initApp();
-                        } else {
-                            // Документа нет, доступ запрещен
-                            showBlockScreen("Доступ запрещен.\n\nВаш ID:\n" + androidId + "\n\nОтправьте этот ID разработчику.");
-                        }
-                    } else {
-                        // Ошибка сети или базы данных
-                        showBlockScreen("Ошибка подключения к базе:\n" + task.getException().getMessage() + "\n\nВаш ID:\n" + androidId);
-                    }
-                });
-        // --- КОНЕЦ БЛОКА ПРОВЕРКИ ---
-    }
-
-    private void showBlockScreen(String message) {
-        TextView textView = new TextView(this);
-        textView.setText(message);
-        textView.setTextColor(Color.WHITE);
-        textView.setTextSize(16);
-        textView.setPadding(50, 50, 50, 50);
-        textView.setBackgroundColor(Color.BLACK);
-        setContentView(textView);
+        initApp();
     }
 
     private void initApp() {
@@ -981,45 +948,45 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-    @JavascriptInterface
-    public void shareVideo(String base64Data, String fileName) {
-        try {
-            if (base64Data == null || base64Data.isEmpty()) {
-                showToast("Видео пустое, нечего отправлять");
-                return;
+        @JavascriptInterface
+        public void shareVideo(String base64Data, String fileName) {
+            try {
+                if (base64Data == null || base64Data.isEmpty()) {
+                    showToast("Видео пустое, нечего отправлять");
+                    return;
+                }
+
+                // Отрезаем префикс data:video/mp4;base64, если он есть
+                String base64 = base64Data;
+                int commaIndex = base64.indexOf(",");
+                if (base64.startsWith("data:") && commaIndex != -1) {
+                    base64 = base64.substring(commaIndex + 1);
+                }
+
+                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+
+                // Пишем во временный файл в кэше (он покрыт file_paths.xml)
+                String safeName = (fileName != null && !fileName.isEmpty())
+                        ? fileName
+                        : "video_" + System.currentTimeMillis() + ".mp4";
+                if (!safeName.endsWith(".mp4")) safeName = safeName + ".mp4";
+                File videoFile = new File(getCacheDir(), safeName);
+                try (FileOutputStream fos = new FileOutputStream(videoFile)) {
+                    fos.write(bytes);
+                }
+
+                Uri contentUri = FileProvider.getUriForFile(MainActivity.this,
+                        getPackageName() + ".fileprovider", videoFile);
+
+                Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                shareIntent.setType("video/mp4");
+                shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                startActivity(Intent.createChooser(shareIntent, "Отправить видео"));
+            } catch (Exception e) {
+                showToast("Ошибка при отправке видео: " + e.getMessage());
             }
-
-            // Отрезаем префикс data:video/mp4;base64, если он есть
-            String base64 = base64Data;
-            int commaIndex = base64.indexOf(",");
-            if (base64.startsWith("data:") && commaIndex != -1) {
-                base64 = base64.substring(commaIndex + 1);
-            }
-
-            byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
-
-            // Пишем во временный файл в кэше (он покрыт file_paths.xml)
-            String safeName = (fileName != null && !fileName.isEmpty())
-                    ? fileName
-                    : "video_" + System.currentTimeMillis() + ".mp4";
-            if (!safeName.endsWith(".mp4")) safeName = safeName + ".mp4";
-            File videoFile = new File(getCacheDir(), safeName);
-            try (FileOutputStream fos = new FileOutputStream(videoFile)) {
-                fos.write(bytes);
-            }
-
-            Uri contentUri = FileProvider.getUriForFile(MainActivity.this,
-                    getPackageName() + ".fileprovider", videoFile);
-
-            Intent shareIntent = new Intent(Intent.ACTION_SEND);
-            shareIntent.setType("video/mp4");
-            shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
-            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-
-            startActivity(Intent.createChooser(shareIntent, "Отправить видео"));
-        } catch (Exception e) {
-            showToast("Ошибка при отправке видео: " + e.getMessage());
-           }
         }
     }
 
