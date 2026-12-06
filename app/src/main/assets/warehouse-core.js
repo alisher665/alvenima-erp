@@ -287,6 +287,13 @@
         applyComputedToItem(item, res);
         saveItems(items);
 
+        /* справочник закупочных цен: приход с ценой автоматически попадает в базу материалов */
+        if (type === 'in' && unitCost > 0 && typeof window.savePriceMaterialFromWarehouse === 'function') {
+            try {
+                window.savePriceMaterialFromWarehouse(item.name, unitCost, item.unit);
+            } catch (e) {}
+        }
+
         /* деньги */
         let financeId = null;
 
@@ -389,6 +396,14 @@
             it.archivedAt = nowIso();
             saveItems(items);
         }
+        refreshUI();
+    }
+
+    function purgeArchive() {
+        const items = getItems();
+        const kept = items.filter(function (i) { return !i.archived; });
+        if (kept.length === items.length) return;
+        saveItems(kept);
         refreshUI();
     }
 
@@ -820,6 +835,7 @@
         post: post,
         voidOp: voidOp,
         archiveItem: archiveItem,
+        purgeArchive: purgeArchive,
         purgeObject: purgeObject,
         recalcAll: recalcAll,
         summary: summary,

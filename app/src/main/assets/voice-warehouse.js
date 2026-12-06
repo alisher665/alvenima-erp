@@ -14,17 +14,21 @@
         'кг': 'кг', 'килограмм': 'кг', 'килограмма': 'кг', 'килограммов': 'кг',
         'г': 'г', 'грамм': 'г', 'грамма': 'г', 'граммов': 'г',
         'т': 'т', 'тонна': 'т', 'тонны': 'т', 'тонн': 'т',
-        'м': 'м.', 'метр': 'м.', 'метра': 'м.', 'метров': 'м.',
-        'погонный': 'м.', 'погонных': 'м.',
-        'м2': 'м2', 'квадрат': 'м2', 'квадрата': 'м2', 'квадратов': 'м2',
+        'м': 'м.', 'метр': 'м.', 'метра': 'м.', 'метров': 'м.', 'метры': 'м.',
+        'погонный': 'пг.м', 'погонных': 'пг.м', 'погон': 'пг.м', 'пг': 'пг.м', 'пгм': 'пг.м', 'пог': 'пг.м', 'пог.м': 'пг.м', 'погм': 'пг.м',
+        'м2': 'м2', 'м²': 'м2', 'квадрат': 'м2', 'квадрата': 'м2', 'квадратов': 'м2', 'квадраты': 'м2',
         'квадратный': 'м2', 'квадратных': 'м2',
-        'м3': 'м3', 'куб': 'м3', 'куба': 'м3', 'кубов': 'м3', 'кубический': 'м3',
+        'м3': 'м3', 'м³': 'м3', 'куб': 'м3', 'куба': 'м3', 'кубов': 'м3', 'кубы': 'м3', 'кубический': 'м3', 'кубических': 'м3',
         'л': 'л.', 'литр': 'л.', 'литра': 'л.', 'литров': 'л.',
-        'мешок': 'меш.', 'мешка': 'меш.', 'мешков': 'меш.', 'меш': 'меш.',
+        'мешок': 'меш.', 'мешка': 'меш.', 'мешков': 'меш.', 'мешки': 'меш.', 'меш': 'меш.',
         'упаковка': 'уп.', 'упаковки': 'уп.', 'упаковок': 'уп.', 'уп': 'уп.',
-        'рулон': 'рул.', 'рулона': 'рул.', 'рулонов': 'рул.',
-        'лист': 'лист', 'листа': 'лист', 'листов': 'лист',
-        'комплект': 'компл.', 'комплекта': 'компл.', 'комплектов': 'компл.'
+        'пачка': 'уп.', 'пачки': 'уп.', 'пачек': 'уп.',
+        'рулон': 'рул.', 'рулона': 'рул.', 'рулонов': 'рул.', 'рулоны': 'рул.',
+        'лист': 'лист', 'листа': 'лист', 'листов': 'лист', 'листы': 'лист',
+        'комплект': 'компл.', 'комплекта': 'компл.', 'комплектов': 'компл.', 'комплекты': 'компл.',
+        'ведро': 'ведро', 'ведра': 'ведро', 'ведер': 'ведро', 'ведром': 'ведро',
+        'банка': 'банка', 'банки': 'банка', 'банок': 'банка', 'банку': 'банка',
+        'тонну': 'т', 'кило': 'кг', 'штуку': 'шт.'
     };
 
     const SKIP = new Set([
@@ -44,6 +48,10 @@
     ]);
 
     let pendingArchiveId = null;
+    let pendingDeleteId = null;
+    let pendingClearObject = false;
+    let pendingCategoryDelete = null;
+    let pendingClearArchive = false;
 
     function norm(s) {
         return String(s == null ? '' : s)
@@ -658,9 +666,175 @@
         say('Отслеживание: ' + item.name);
     }
 
+    function handleDelete(tk) {
+        const q = afterCommand(tk, ['удали', 'удалить', 'материал', 'материалы', 'со', 'склада', 'склад']);
+        const item = findItem(q, false);
+
+        if (!item) {
+            say('Материал не найден');
+            return;
+        }
+
+        pendingDeleteId = item.id;
+        say('Убрать ' + item.name + ' в архив? Да или Нет.');
+    }
+
+    function handleRename(text) {
+        const m = text.match(/^(?:переименуй|переименовать)\s+(.+)$/);
+        if (!m) {
+            say('Скажите: переименуй цемент в цемент м500');
+            return;
+        }
+
+        const rest = m[1];
+        const idx = rest.lastIndexOf(' в ');
+        if (idx === -1) {
+            say('Скажите: переименуй старое название в новое');
+            return;
+        }
+
+        const oldName = rest.slice(0, idx).trim();
+        const newName = rest.slice(idx + 3).trim();
+        const item = findItem(oldName, false);
+
+        if (!item || !newName) {
+            say('Материал не найден');
+            return;
+        }
+
+        if (window.WhCore) WhCore.updateItemMeta(item.id, { name: newName });
+        say('Переименовано: ' + newName);
+    }
+
+    function handleSetCategory(text) {
+        const m = text.match(/^(?:перенеси|перемести|положи)\s+(.+?)\s+в\s+категорию\s+(.+)$/);
+        if (!m) {
+            say('Скажите: перенеси цемент в категорию Материалы');
+            return;
+        }
+
+        const item = findItem(m[1].trim(), false);
+        if (!item) {
+            say('Материал не найден');
+            return;
+        }
+
+        const cat = findVoiceCategory(m[2].trim());
+        if (!cat) {
+            say('Категория не найдена');
+            return;
+        }
+        if (window.WhCore) WhCore.updateItemMeta(item.id, { category: cat });
+        say('Перенесено в ' + cat);
+    }
+
+    function handleClearArchive() {
+        pendingClearArchive = true;
+        say('Удалить все материалы из архива? Да или Нет.');
+    }
+
+    function handleClearObject() {
+        pendingClearObject = true;
+        say('Удалить все материалы, операции и финансы этого объекта? Да или Нет.');
+    }
+
+    function handleDeleteCategory(text) {
+        const m = text.match(/(?:удали|удалить)\s+категорию\s+(.+)$/);
+        if (!m) {
+            say('Какую категорию удалить?');
+            return;
+        }
+
+        const raw = m[1].trim();
+        const cats = loadUserCategories();
+        const cat = cats.find(function (c) {
+            return normalizeCategoryName(c) === normalizeCategoryName(raw);
+        }) || findVoiceCategory(raw);
+
+        if (!cat || cat === SYSTEM_CATEGORY) {
+            say('Категория не найдена');
+            return;
+        }
+
+        pendingCategoryDelete = cat;
+        say('Удалить категорию ' + cat + '? Да или Нет.');
+    }
+
     function parseWarehouseVoice(lower) {
         const text = norm(lower);
         const tk = tokens(text);
+
+        if (pendingDeleteId) {
+            if (tk.indexOf('да') !== -1 || text.indexOf('подтверждаю') !== -1) {
+                if (window.WhCore) WhCore.archiveItem(pendingDeleteId);
+                pendingDeleteId = null;
+                say('Убрано');
+            } else if (tk.indexOf('нет') !== -1 || text.indexOf('отмена') !== -1) {
+                pendingDeleteId = null;
+                say('Отменено');
+            } else {
+                say('Скажите да или нет.');
+            }
+            return;
+        }
+
+        if (pendingClearArchive) {
+            if (tk.indexOf('да') !== -1 || text.indexOf('подтверждаю') !== -1) {
+                if (window.WhCore && typeof WhCore.purgeArchive === 'function') WhCore.purgeArchive();
+                pendingClearArchive = false;
+                say('Архив очищен');
+            } else if (tk.indexOf('нет') !== -1 || text.indexOf('отмена') !== -1) {
+                pendingClearArchive = false;
+                say('Отменено');
+            } else {
+                say('Скажите да или нет.');
+            }
+            return;
+        }
+
+        if (pendingClearObject) {
+            if (tk.indexOf('да') !== -1 || text.indexOf('подтверждаю') !== -1) {
+                if (window.WhCore) WhCore.purgeObject();
+                pendingClearObject = false;
+                say('Объект очищен');
+            } else if (tk.indexOf('нет') !== -1 || text.indexOf('отмена') !== -1) {
+                pendingClearObject = false;
+                say('Отменено');
+            } else {
+                say('Скажите да или нет.');
+            }
+            return;
+        }
+
+        if (pendingCategoryDelete) {
+            if (tk.indexOf('да') !== -1 || text.indexOf('подтверждаю') !== -1) {
+                const cat = pendingCategoryDelete;
+                pendingCategoryDelete = null;
+
+                let cats = loadUserCategories().filter(function (c) {
+                    return String(c).toLowerCase() !== String(cat).toLowerCase();
+                });
+                saveUserCategories(cats);
+
+                let data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
+                data.forEach(function (it) {
+                    if (String(it.category || '').trim().toLowerCase() === String(cat).toLowerCase()) {
+                        it.category = SYSTEM_CATEGORY;
+                    }
+                });
+                localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
+
+                if (typeof renderCategoryManagerList === 'function') renderCategoryManagerList();
+                renderWarehouse();
+                say('Категория удалена');
+            } else if (tk.indexOf('нет') !== -1 || text.indexOf('отмена') !== -1) {
+                pendingCategoryDelete = null;
+                say('Отменено');
+            } else {
+                say('Скажите да или нет.');
+            }
+            return;
+        }
 
         if (pendingArchiveId) {
             if (tk.indexOf('да') !== -1 || text.indexOf('подтверждаю') !== -1) {
@@ -702,6 +876,43 @@
             });
 
             say('Добавлено: ' + pending.name + ' в ' + cat);
+            return;
+        }
+
+        if (/(очисти|очистить|сбрось|сбросить|удали|удалить)\b/.test(text) &&
+            text.indexOf('архив') !== -1 && /(все|всё|очист|сброс)/.test(text)) {
+            handleClearArchive();
+            return;
+        }
+
+        if (/(покажи|открой|список)\b/.test(text) && /категор/.test(text)) {
+            openCategoryManager();
+            say('Категории склада');
+            return;
+        }
+
+        if (/(удали|удалить)\s+категорию/.test(text)) {
+            handleDeleteCategory(text);
+            return;
+        }
+
+        if (/(переименуй|переименовать)\b/.test(text)) {
+            handleRename(text);
+            return;
+        }
+
+        if (/(перенеси|перемести|положи)\b/.test(text) && text.indexOf('категор') !== -1) {
+            handleSetCategory(text);
+            return;
+        }
+
+        if (/(очисти|очистить|сбрось|сбросить)\b/.test(text) && /(склад|объект)/.test(text)) {
+            handleClearObject();
+            return;
+        }
+
+        if ((tk.indexOf('удали') !== -1 || tk.indexOf('удалить') !== -1) && text.indexOf('архив') === -1) {
+            handleDelete(tk);
             return;
         }
 
@@ -755,7 +966,11 @@
         }
 
         if (text.indexOf('pdf') !== -1 && text.indexOf('склад') !== -1) {
-            exportWarehousePDF();
+            if (/(отправь|отправить|поделись|перешли|скинь)/.test(text) && typeof shareWarehousePDF === 'function') {
+                shareWarehousePDF();
+            } else {
+                exportWarehousePDF();
+            }
             return;
         }
 
@@ -766,7 +981,7 @@
         }
 
         if (tk.indexOf('помощь') !== -1 || text.indexOf('что ты умеешь') !== -1) {
-            say('Скажите: добавь, спиши, продай, верни, инвентаризация, покажи заканчивается, архив, история, PDF.');
+            say('Скажите: добавь, спиши, продай, верни, инвентаризация, удали, переименуй, перенеси в категорию, найди, история, архив, очисти архив, стоимость, PDF.');
             return;
         }
 
@@ -807,7 +1022,7 @@
         }
 
         statusDiv.innerText = 'Не разобрал. Например: «Добавь 5 мешков гипса по 100».';
-        speak('Повтори, пожалуйста');
+        speak('Повтори');
     }
 
     window.parseWarehouseVoice = parseWarehouseVoice;

@@ -1695,7 +1695,7 @@ function buildVoiceGrammar() {
 
         const base = 'добавь удали убери переименуй покажи открой закрой перенеси перемести положи создай новый измени исправь ' +
             'сколько потратил потратила получил получила расход приход доход аванс зарплата ' +
-            'категория подкатегория раздел работа позиция смета склад финансы отчёт фото ' +
+            'категория подкатегория раздел работа позиция смета смете смету сметы склад финансы отчёт фото ' +
             'напоминание напомни сохрани сохранить отмена стоп потом цена стоимость количество сумма комментарий ' +
             'работы материалы электрика демонтаж монтаж черновые отделочные продажа возврат инвентаризация';
         base.split(' ').forEach(add);
@@ -1781,6 +1781,12 @@ function getNumber(str) {
 }
 
 /* ---------- Главный диспетчер ---------- */
+function voiceNavigate(viewId, label) {
+    switchView(viewId);
+    statusDiv.innerText = label;
+    speak(label);
+}
+
 function processVoiceCommand(text) {
     let lower = text.toLowerCase().replace(/,/g, '.');
         lower = lower.replace(/полторы?\s+тысяч[аи]?/g, ' 1500 ');
@@ -1798,8 +1804,15 @@ function processVoiceCommand(text) {
                      .replace(/а\s+чест\w*/g, 'очисти')
                      .replace(/о\s+част\w*/g, 'очисти');
 
+    lower = lower.replace(/сколько\s+(?:в\s+)?(смерти|смерть|смерте|смертью|смете|сметы|смета|смет)(?=$|[^а-яё])/g, 'сколько в смете');
+
     let cleanText = lower.replace(/[^а-яё0-9]/g, ' ').replace(/\s+/g, ' ').trim();
 
+    if (/^(помощь|команды|шпаргалка|что ты умеешь)/.test(cleanText)) {
+        openVoiceHelp();
+        speak('Помощь');
+        return;
+    }
 
     /* --- Подтверждение удаления --- */
     if (awaitingConfirm) {
@@ -1814,7 +1827,11 @@ function processVoiceCommand(text) {
         }
         if (hasYes) {
             if (pendingDeleteAction === 'smeta') {
-                currentEstimate = []; localStorage.setItem(getStorageKey('estimate'), '[]'); renderEstimate();
+                currentEstimate = [];
+                localStorage.setItem(getStorageKey('estimate'), '[]');
+                if (typeof saveEstimateSections === 'function') saveEstimateSections([]);
+                if (typeof renderEstimateSections === 'function') renderEstimateSections();
+                renderEstimate();
             } else if (pendingDeleteAction === 'finance') {
                 financeData = []; localStorage.setItem(getStorageKey('finance'), '[]'); renderFinance();
             } else if (pendingDeleteAction === 'reminders') {
@@ -1990,32 +2007,32 @@ function processVoiceCommand(text) {
     }
 
     /* --- Навигация --- */
-    if (/(главная|меню|назад)/.test(cleanText)) { switchView(currentObject ? 'home' : 'objects'); return; }
+    if (/(главная|меню|назад)/.test(cleanText)) { voiceNavigate(currentObject ? 'home' : 'objects', currentObject ? 'Главная' : 'Объекты'); return; }
 
     const navVerb = /(открой|открыть|откройте|перейди|перейти|зайди|зайти|покажи|показать)/.test(cleanText);
     const navSkip = /(архив|истори|заканчива|отсутств|поиск|найди|найти|отслежива|следи)/.test(cleanText);
 
     if (!navSkip && (cleanText === 'смета' || (navVerb && /смет/.test(cleanText)))) {
-        switchView('smeta'); return;
+        voiceNavigate('smeta', 'Смета'); return;
     }
     if (!navSkip && (cleanText === 'финансы' || (navVerb && /(финанс|деньг)/.test(cleanText)))) {
-        switchView('finance'); return;
+        voiceNavigate('finance', 'Финансы'); return;
     }
     if (!navSkip && (cleanText === 'дневник' || (navVerb && /дневник/.test(cleanText)))) {
-        switchView('diary'); return;
+        voiceNavigate('diary', 'Дневник'); return;
     }
     if (!navSkip && (cleanText === 'напоминания' || (navVerb && /напомин/.test(cleanText)))) {
-        switchV-ew('reminders'); return;
+        voiceNavigate('reminders', 'Напоминания'); return;
    }
         if (!navSkip && (/^(склад|вклад|в клад)$/.test(cleanText) ||
            (navVerb && /(склад|вклад|в клад)/.test(cleanText)))) {
-        switchView('warehouse'); return;
+        voiceNavigate('warehouse', 'Склад'); return;
     }
     if (!navSkip && (cleanText === 'настройки' || (navVerb && /настройк/.test(cleanText)))) {
-        switchView('settings'); return;
+        voiceNavigate('settings', 'Настройки'); return;
     }
     if (!navSkip && (/^отч[её]т(ы|ов)?$/.test(cleanText) || (navVerb && /отч[её]т/.test(cleanText)))) {
-        switchView('reports'); return;
+        voiceNavigate('reports', 'Отчёты'); return;
     }
 
     /* --- Удаление раздела --- */
@@ -3341,7 +3358,7 @@ function parseSmetaVoice(lower) {
     else if (hasTok(T_CAN)) unit = 'банка';
 
     const STOP = ['добавь', 'добавить', 'внеси', 'запиши', 'записать', 'сохрани', 'сохранить',
-        'работу', 'работа', 'работы', 'работ', 'в', 'во', 'на', 'смету', 'смета', 'сметы',
+        'работу', 'работа', 'работы', 'работ', 'в', 'во', 'на', 'смету', 'смета', 'сметы', 'смете',
         'по', 'за', 'цена', 'цену', 'ценой', 'цене', 'цены',
         'стоимость', 'стоимостью', 'стоимости', 'почем',
         'расценка', 'расценке', 'расценку', 'тариф', 'тарифу',
@@ -3913,6 +3930,90 @@ function handleFinanceVoiceCommands(lower) {
         return false;
     }
     const bucketEl = document.getElementById('fin-bucket');
+
+    if (currentMicMode !== 'finance' &&
+        /^(?:выдай|выплати|запиши|добавь|внеси)?\s*аванс\b/.test(finRaw)) {
+        statusDiv.innerText = 'Аванс записывается в финансах. Скажите «Открой финансы».';
+        speak('Откройте финансы');
+        return true;
+    }
+
+    /* --- Аванс одной фразой: «Аванс Ивану 5000» --- */
+    const advanceMatch1 = finRaw.match(/^(?:выдай|выплати|запиши|добавь|внеси)?\s*аванс\s+(.+?)\s+(\d+(?:[.,]\d+)?)\s*(?:руб\w*)?$/);
+    const advanceMatch2 = finRaw.match(/^(?:выдай|выплати|запиши|добавь|внеси)?\s*аванс\s+(\d+(?:[.,]\d+)?)\s+(.+)$/);
+
+    if (advanceMatch1 || advanceMatch2) {
+        let personRaw = advanceMatch1 ? advanceMatch1[1] : advanceMatch2[2];
+        const amountRaw = advanceMatch1 ? advanceMatch1[2] : advanceMatch2[1];
+        const amount = parseFloat(String(amountRaw).replace(',', '.'));
+
+        personRaw = String(personRaw || '').replace(/\s+/g, ' ').trim();
+
+        if (personRaw && amount > 0) {
+            const isMaterials = /материал/.test(personRaw);
+            const person = personRaw.replace(/\s*(на\s+)?материал\w*/g, '').trim();
+            const category = isMaterials
+                ? 'Аванс на материалы'
+                : 'Аванс ' + (person ? person.charAt(0).toUpperCase() + person.slice(1) : '');
+            const bucket = isMaterials ? 'materials' : 'work';
+
+            const subcats = loadFinanceSubcats();
+            if (!subcats[bucket].some(function (c) { return c.toLowerCase() === category.toLowerCase(); })) {
+                subcats[bucket].push(category);
+                saveFinanceSubcats(subcats);
+                if (typeof renderFinanceSubcats === 'function') renderFinanceSubcats();
+            }
+
+            const recordAdvance = function () {
+                financeData.push({
+                    id: Date.now(),
+                    type: 'expense',
+                    category: category,
+                    comment: '',
+                    amount: amount,
+                    date: new Date().toISOString(),
+                    bucket: bucket,
+                    objectId: typeof finCurObjectId === 'function' ? finCurObjectId() : null,
+                    source: 'voice',
+                    estimateId: null
+                });
+                localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
+                if (typeof renderFinance === 'function') renderFinance();
+                if (typeof updateStats === 'function') updateStats();
+                statusDiv.innerText = '✅ Записано: ' + category + ' — ' +
+                    amount.toLocaleString('ru-RU') + ' ' + currencySymbol();
+                speak('Записано');
+            };
+
+            if (typeof switchView === 'function' && currentMicMode !== 'finance') {
+                switchView('finance');
+            }
+
+            window.__voiceAsk = {
+                finDialog: true,
+                resolver: function (text) {
+                    const t = String(text || '').toLowerCase().trim();
+                    if (/^(да|запиши|записать|сохрани|сохранить|подтверждаю|верно)$/.test(t)) {
+                        recordAdvance();
+                        return true;
+                    }
+                    if (/^(нет|не надо|отмена|стоп)$/.test(t)) {
+                        statusDiv.innerText = 'Отменено.';
+                        speak('Отменено');
+                        return true;
+                    }
+                    statusDiv.innerText = 'Записать аванс? Да или Нет.';
+                    speak('Да или нет');
+                    return false;
+                }
+            };
+
+            statusDiv.innerText = 'Записать ' + category + ' ' + amount.toLocaleString('ru-RU') +
+                ' ' + currencySymbol() + '? Да или Нет.';
+            speak('Записать аванс?');
+            return true;
+        }
+    }
 
     function finSubName(text) {
         let s = String(text).toLowerCase().replace(/ё/g, 'е');
@@ -5701,13 +5802,24 @@ async function buildWarehousePdfBase64() {
 
     try {
         const canvas = await html2canvas(tempDiv, { scale: 2, backgroundColor: '#ffffff' });
+        const safeBreaks = getPdfRowBreaks(tempDiv, canvas);
 
         const pxPerMm = canvas.width / usableWidth;
         const pageContentHeightPx = (pageHeight - margin * 2) * pxPerMm;
         let renderedHeight = 0, pageIndex = 0;
 
         while (renderedHeight < canvas.height) {
-            const sliceHeight = Math.min(pageContentHeightPx, canvas.height - renderedHeight);
+            let sliceHeight = Math.min(pageContentHeightPx, canvas.height - renderedHeight);
+
+            if (renderedHeight + sliceHeight < canvas.height) {
+                let bestBreak = -1;
+                for (let i = 0; i < safeBreaks.length; i++) {
+                    const b = safeBreaks[i];
+                    if (b > renderedHeight + 1 && b <= renderedHeight + sliceHeight) bestBreak = b;
+                }
+                if (bestBreak > renderedHeight + 1) sliceHeight = bestBreak - renderedHeight;
+            }
+
             const sliceCanvas = document.createElement('canvas');
             sliceCanvas.width = canvas.width;
             sliceCanvas.height = sliceHeight;
@@ -5926,12 +6038,16 @@ function renderEstimateSections() {
             box.dataset.bound = '1';
             let pressTimer = null;
             let longPressed = false;
+            let startX = 0;
+            let startY = 0;
 
             const startPress = function (e) {
                 const btn = e.target.closest('button[data-sec]');
                 if (!btn) return;
 
                 longPressed = false;
+                startX = e.clientX;
+                startY = e.clientY;
                 if (pressTimer) clearTimeout(pressTimer);
 
                 pressTimer = setTimeout(function () {
@@ -5948,7 +6064,12 @@ function renderEstimateSections() {
             box.addEventListener('pointerdown', startPress);
             box.addEventListener('pointerup', cancelPress);
             box.addEventListener('pointercancel', cancelPress);
-            box.addEventListener('pointerleave', cancelPress);
+            box.addEventListener('pointermove', function (e) {
+                if (!pressTimer) return;
+                if (Math.abs(e.clientX - startX) > 12 || Math.abs(e.clientY - startY) > 12) {
+                    cancelPress();
+                }
+            });
             box.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
             box.addEventListener('click', function (e) {
@@ -6165,6 +6286,32 @@ function addToEstimate() {
     const savedPrices = JSON.parse(localStorage.getItem(getStorageKey('prices'))) || {};
     savedPrices[name.trim().toLowerCase()] = price;
     localStorage.setItem(getStorageKey('prices'), JSON.stringify(savedPrices));
+
+    // Работа из сметы автоматически попадает в справочник работ.
+    try {
+        if (typeof priceWorks !== 'undefined' && Array.isArray(priceWorks)) {
+            const workName = String(name).trim();
+            const workKey = workName.toLowerCase();
+            const existingWork = priceWorks.find(function (w) {
+                return String(w.name || '').trim().toLowerCase() === workKey;
+            });
+
+            if (existingWork) {
+                existingWork.price = price;
+                existingWork.unit = unit;
+            } else {
+                priceWorks.push({
+                    id: 'pw_' + Date.now(),
+                    name: workName,
+                    price: price,
+                    unit: unit
+                });
+            }
+
+            if (typeof persistPriceWorks === 'function') persistPriceWorks();
+            if (typeof renderPriceWorks === 'function') renderPriceWorks();
+        }
+    } catch (e) {}
 
     currentEstimate.push({
         id: Date.now(),
@@ -6826,6 +6973,24 @@ function syncWarehouseLinkToggle() {
     });
 }
 
+/* ---------- PDF: безопасные границы строк ---------- */
+function getPdfRowBreaks(container, canvas) {
+    try {
+        const scale = canvas.width / container.offsetWidth;
+        const base = container.getBoundingClientRect().top;
+        const breaks = [];
+
+        container.querySelectorAll('tr').forEach(function (row) {
+            const top = (row.getBoundingClientRect().top - base) * scale;
+            if (top > 0) breaks.push(top);
+        });
+
+        return breaks.sort(function (a, b) { return a - b; });
+    } catch (e) {
+        return [];
+    }
+}
+
 /* ---------- PDF сметы ---------- */
 function createPdfHtml() {
     const dateStr = new Date().toLocaleDateString('ru-RU');
@@ -6932,6 +7097,7 @@ async function generatePdfDoc() {
     document.body.appendChild(tempDiv);
 
     const canvas = await html2canvas(tempDiv, { scale: 2, backgroundColor: '#ffffff' });
+    const safeBreaks = getPdfRowBreaks(tempDiv, canvas);
     document.body.removeChild(tempDiv);
 
     const pxPerMm = canvas.width / usableWidth;
@@ -6939,7 +7105,17 @@ async function generatePdfDoc() {
     let renderedHeight = 0, pageIndex = 0;
 
     while (renderedHeight < canvas.height) {
-        const sliceHeight = Math.min(pageContentHeightPx, canvas.height - renderedHeight);
+        let sliceHeight = Math.min(pageContentHeightPx, canvas.height - renderedHeight);
+
+        if (renderedHeight + sliceHeight < canvas.height) {
+            let bestBreak = -1;
+            for (let i = 0; i < safeBreaks.length; i++) {
+                const b = safeBreaks[i];
+                if (b > renderedHeight + 1 && b <= renderedHeight + sliceHeight) bestBreak = b;
+            }
+            if (bestBreak > renderedHeight + 1) sliceHeight = bestBreak - renderedHeight;
+        }
+
         const sliceCanvas = document.createElement('canvas');
         sliceCanvas.width = canvas.width;
         sliceCanvas.height = sliceHeight;
@@ -7867,12 +8043,14 @@ function persistPriceWorks() {
 window.addPriceWork = function () {
     const name  = document.getElementById('pw-name').value.trim();
     const price = parseFloat(document.getElementById('pw-price').value);
-    const unit  = document.getElementById('pw-unit').value;
+    const unitEl = document.getElementById('pw-unit');
+    const unit = unitEl ? unitEl.value : 'шт.';
     if (!name) { logStatus('❌ Введите название работы'); return; }
     if (isNaN(price) || price < 0) { logStatus('❌ Введите корректную цену'); return; }
     const existing = priceWorks.find(w => w.name.toLowerCase() === name.toLowerCase());
     if (existing) {
-        existing.price = price; existing.unit = unit;
+        existing.price = price;
+        existing.unit = unit;
         logStatus('✅ Цена обновлена');
     } else {
         priceWorks.push({ id: 'pw_' + Date.now(), name, price, unit });
@@ -7928,10 +8106,10 @@ function renderPriceWorks() {
 
     container.innerHTML = list.map(function (w) {
         const nameArg = String(w.name || '').replace(/'/g, "\\'");
-        return `<div class="estimate-item" style="margin-bottom:8px;padding:12px;cursor:pointer;" onclick="applyWorkFromBase('${nameArg}', ${Number(w.price) || 0}, '${w.unit}')">
+        return `<div class="estimate-item" style="margin-bottom:8px;padding:12px;cursor:pointer;" onclick="applyWorkFromBase('${nameArg}', ${Number(w.price) || 0}, '${w.unit || ''}')">
             <div class="item-info">
                 <div class="item-name" style="font-size:14px;">${w.name}</div>
-                <div class="item-details" style="font-size:12px;">${w.price} ${currencySymbol()} / ${w.unit}</div>
+                <div class="item-details" style="font-size:12px;">${w.price} ${currencySymbol()}${w.unit ? ' / ' + w.unit : ''}</div>
             </div>
             <button class="delete-item-btn" onclick="event.stopPropagation(); deletePriceWork('${w.id}')">✕</button>
         </div>`;
@@ -7945,6 +8123,34 @@ function loadPriceMaterials() {
 function persistPriceMaterials() {
     localStorage.setItem(getStorageKey('price_materials'), JSON.stringify(priceMaterials));
 }
+
+window.savePriceMaterialFromWarehouse = function (name, price, unit) {
+    const cleanName = String(name || '').trim();
+    const value = Number(price);
+
+    if (!cleanName || !(value > 0)) return;
+    if (typeof priceMaterials === 'undefined' || !Array.isArray(priceMaterials)) return;
+
+    const key = cleanName.toLowerCase();
+    const existing = priceMaterials.find(function (m) {
+        return String(m.name || '').trim().toLowerCase() === key;
+    });
+
+    if (existing) {
+        existing.price = value;
+        if (unit) existing.unit = unit;
+    } else {
+        priceMaterials.push({
+            id: 'pm_' + Date.now(),
+            name: cleanName,
+            price: value,
+            unit: unit || 'шт.'
+        });
+    }
+
+    persistPriceMaterials();
+    if (typeof renderPriceMaterials === 'function') renderPriceMaterials();
+};
 window.addPriceMaterial = function () {
     const name  = document.getElementById('pm-name').value.trim();
     const price = parseFloat(document.getElementById('pm-price').value);
@@ -8053,9 +8259,9 @@ window.onWorkNameInput = function () {
     const matches = priceWorks.filter(w => w.name.toLowerCase().includes(val)).slice(0, 5);
     if (matches.length === 0) { dd.classList.add('hidden'); return; }
     dd.innerHTML = matches.map(w =>
-        `<div onclick="applyWorkFromBase('${w.name.replace(/'/g, "\\'")}', ${w.price}, '${w.unit}')"
+        `<div onclick="applyWorkFromBase('${w.name.replace(/'/g, "\\'")}', ${w.price}, '${w.unit || ''}')"
               style="padding:10px 15px;border-bottom:1px solid #222;cursor:pointer;color:#fff;font-size:14px;">
-            ${w.name} <span style="color:#888;font-size:12px;">— ${w.price} ${currencySymbol()}/${w.unit}</span>
+            ${w.name} <span style="color:#888;font-size:12px;">— ${w.price} ${currencySymbol()}${w.unit ? '/' + w.unit : ''}</span>
         </div>`
     ).join('');
     dd.classList.remove('hidden');
@@ -8064,14 +8270,159 @@ window.onWorkNameInput = function () {
 window.applyWorkFromBase = function (name, price, unit) {
     document.getElementById('work-name').value = name;
     document.getElementById('work-price').value = price;
-    const unitSelect = document.getElementById('work-unit');
-    setEstimateUnit(unitSelect, unit);
+
+    if (unit) {
+        const unitSelect = document.getElementById('work-unit');
+        setEstimateUnit(unitSelect, unit);
+    }
+
     const dd = document.getElementById('work-name-suggestions');
     if (dd) dd.classList.add('hidden');
     closeWorksRef();
     document.getElementById('work-qty').focus();
-    logStatus(`Выбрано из базы: ${name} (${price} ${currencySymbol()}/${unit})`);
+    logStatus(`Выбрано из базы: ${name} (${price} ${currencySymbol()}${unit ? '/' + unit : ''})`);
 };
+
+/* ---------- Шпаргалка по голосовым командам ---------- */
+const VOICE_HELP_SCREENS = {
+    home: 'Главная',
+    objects: 'Объекты',
+    warehouse: 'Склад',
+    smeta: 'Смета',
+    finance: 'Финансы',
+    diary: 'Дневник',
+    reminders: 'Напоминания',
+    reports: 'Фотоотчёт',
+    settings: 'Настройки'
+};
+
+const VOICE_HELP = {
+    common: [
+        ['Открой склад', 'перейти на склад'],
+        ['Открой смету', 'перейти в смету'],
+        ['Открой финансы', 'перейти в финансы'],
+        ['Назад', 'предыдущий экран'],
+        ['Помощь', 'открыть эту шпаргалку']
+    ],
+    warehouse: [
+        ['Добавь 20 мешков цемента по 500', 'приход с ценой'],
+        ['Спиши 2 кг гвоздей', 'расход'],
+        ['Продай 5 шт. цемента по 700', 'продажа'],
+        ['Верни 3 рулона плёнки', 'возврат'],
+        ['Инвентаризация цемент 18', 'пересчёт остатка'],
+        ['Удали цемент', 'убрать материал в архив'],
+        ['Очисти архив', 'удалить все архивные карточки'],
+        ['Переименуй цемент в цемент м500', 'новое название'],
+        ['Перенеси цемент в категорию Материалы', 'смена категории'],
+        ['Найди цемент', 'поиск по складу'],
+        ['История цемента', 'операции по материалу'],
+        ['Покажи заканчивается', 'фильтр остатков'],
+        ['Стоимость склада', 'сумма остатков'],
+        ['Отправь PDF склада', 'поделиться PDF']
+    ],
+    smeta: [
+        ['Добавь работу Штукатурка стен 20 м² по 450 в Черновые', 'работа с количеством и ценой'],
+        ['Добавь работу Стяжка пола 30 м² по 380', 'без раздела — спросит'],
+        ['Сколько в смете', 'итог и количество позиций'],
+        ['Удали работу Штукатурка', 'удалить позицию'],
+        ['Убери раздел Черновые', 'удалить раздел'],
+        ['Переименуй раздел Черновые в Подготовку', 'переименовать раздел'],
+        ['Сохрани PDF сметы', 'сохранить файл'],
+        ['Отправь PDF сметы', 'поделиться файлом'],
+        ['Удали смету', 'очистить все позиции и разделы']
+    ],
+    finance: [
+        ['Аванс Ивану 5000', 'записать аванс (только на экране финансов); категория создастся сама'],
+        ['Добавь расход 5000 на материалы', 'записать расход'],
+        ['Добавь приход 10000 от заказчика', 'записать доход'],
+        ['Покажи расходы', 'фильтр расходов'],
+        ['Покажи доходы', 'фильтр доходов'],
+        ['Сколько потратил', 'итог расходов']
+    ],
+    diary: [
+        ['Запиши в дневник залили стяжку', 'добавить запись'],
+        ['Покажи дневник', 'открыть записи'],
+        ['Удали запись', 'удалить последнюю']
+    ],
+    reminders: [
+        ['Напомни завтра в 10 позвонить заказчику', 'создать напоминание'],
+        ['Покажи напоминания', 'открыть список'],
+        ['Удали напоминание', 'удалить последнее']
+    ],
+    reports: [
+        ['Открой фотоотчёт', 'перейти к фото'],
+        ['Отправь фотоотчёт', 'поделиться PDF'],
+        ['Сохрани фотоотчёт', 'сохранить PDF']
+    ],
+    settings: [
+        ['Открой настройки', 'перейти в настройки'],
+        ['Помощь', 'показать команды']
+    ],
+    objects: [
+        ['Создай объект Дача', 'новый объект'],
+        ['Открой объект Дача', 'переключить объект'],
+        ['Покажи объекты', 'список объектов']
+    ],
+    home: [
+        ['Открой склад', 'перейти на склад'],
+        ['Открой смету', 'перейти в смету'],
+        ['Открой финансы', 'перейти в финансы'],
+        ['Открой дневник', 'перейти в дневник'],
+        ['Открой фотоотчёт', 'перейти к фото']
+    ]
+};
+
+function voiceHelpSection(title, items) {
+    if (!items || !items.length) return '';
+
+    let html = '<div style="margin-bottom:16px;">';
+    html += '<div style="color:#00c2ff;font-size:11px;font-weight:bold;letter-spacing:0.8px;margin-bottom:6px;">' +
+        escapeHtml(String(title).toUpperCase()) + '</div>';
+
+    items.forEach(function (item) {
+        html += '<div style="padding:8px 0;border-bottom:1px solid #1e1e1e;">';
+        html += '<div style="color:#e8e8e8;font-size:14px;">' + escapeHtml(item[0]) + '</div>';
+        if (item[1]) {
+            html += '<div style="color:#8a8a8a;font-size:12px;margin-top:2px;">' + escapeHtml(item[1]) + '</div>';
+        }
+        html += '</div>';
+    });
+
+    return html + '</div>';
+}
+
+function openVoiceHelp() {
+    const modal = document.getElementById('voice-help-modal');
+    const title = document.getElementById('voice-help-title');
+    const list = document.getElementById('voice-help-list');
+    if (!modal || !list) return;
+
+    const view = (typeof currentView !== 'undefined' && currentView) ? currentView : 'home';
+    const screen = VOICE_HELP_SCREENS[view] || 'Экран';
+
+    if (title) title.textContent = 'Команды: ' + screen;
+
+    let html = '';
+    html += voiceHelpSection('Как пользоваться', [
+        ['Скажи «Помощь»', 'открыть эту шпаргалку'],
+        ['Скажи команду', 'например «Открой финансы»'],
+        ['Отвечай на вопросы', '«Да», «Нет», сумму, «Расход»'],
+        ['Если сказали «Данные вставлены»', 'скажи «Сохрани»']
+    ]);
+    html += voiceHelpSection(screen, VOICE_HELP[view] || VOICE_HELP.home);
+    html += voiceHelpSection('Общие', VOICE_HELP.common);
+    list.innerHTML = html;
+
+    modal.style.display = 'flex';
+}
+
+function closeVoiceHelp() {
+    const modal = document.getElementById('voice-help-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+window.openVoiceHelp = openVoiceHelp;
+window.closeVoiceHelp = closeVoiceHelp;
 
 window.toggleSmetaMenu = function (event) {
     if (event) event.stopPropagation();
@@ -8110,6 +8461,24 @@ window.clearWorkForm = function () {
 
     const menu = document.getElementById('smeta-menu');
     if (menu) menu.classList.add('hidden');
+};
+
+window.clearEstimateObject = function () {
+    if (!confirm('Удалить все позиции и разделы сметы этого объекта?')) return;
+
+    currentEstimate = [];
+    localStorage.setItem(getStorageKey('estimate'), '[]');
+
+    if (typeof saveEstimateSections === 'function') saveEstimateSections([]);
+    if (typeof renderEstimateSections === 'function') renderEstimateSections();
+    if (typeof renderEstimate === 'function') renderEstimate();
+    if (typeof updateStats === 'function') updateStats();
+
+    const menu = document.getElementById('smeta-menu');
+    if (menu) menu.classList.add('hidden');
+
+    statusDiv.innerText = 'Смета очищена';
+    speak('Смета очищена');
 };
 
 window.clearWarehouseForm = function () {
@@ -8325,13 +8694,18 @@ function renderFinanceWindows() {
 
     const w = computeFinanceWindows(finCurObjectId());
     const b = getMainBalances();
-    const yellowNeg = w.workLeft < 0;
+
+    // Осталось > 0 — работа ещё не оплачена, это долг: красный.
+    // Оплачено больше сметы (осталось < 0) — аванс/переплата: зелёный.
+    const smetaColor = w.workLeft > 0 ? '#ff5a5a' : '#00ff88';
+    const smetaBg = w.workLeft > 0 ? '#3a0d0d' : '#063a24';
+    const smetaSoft = w.workLeft > 0 ? '#ffd6d6' : '#c8f7dd';
 
     box.innerHTML = `
-        <div style="background:#3a3005;border:1px solid #ffd54a;border-radius:12px;padding:12px;margin:10px 0">
-            <div style="color:#ffd54a;font-size:12px;opacity:.8">СМЕТА</div>
-            <div style="font-size:13px;color:#ffe9a8">Смета ${fmtMoney(w.estSum)} · Оплачено ${fmtMoney(w.workIn)}</div>
-            <div style="font-size:18px;font-weight:700;color:${yellowNeg ? '#ff5a5a' : '#ffd54a'}">осталось: ${fmtMoney(w.workLeft)}</div>
+        <div style="background:${smetaBg};border:1px solid ${smetaColor};border-radius:12px;padding:12px;margin:10px 0">
+            <div style="color:${smetaColor};font-size:12px;opacity:.8">СМЕТА</div>
+            <div style="font-size:13px;color:${smetaSoft}">Смета ${fmtMoney(w.estSum)} · Оплачено ${fmtMoney(w.workIn)}</div>
+            <div style="font-size:18px;font-weight:700;color:${smetaColor}">осталось: ${fmtMoney(w.workLeft)}</div>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
             <div style="flex:1;min-width:150px;background:#062033;border:1px solid #2ea8ff;border-radius:12px;padding:12px">
