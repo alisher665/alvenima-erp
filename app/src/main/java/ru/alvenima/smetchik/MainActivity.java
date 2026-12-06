@@ -26,6 +26,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
@@ -54,6 +55,8 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+
+import com.google.firebase.firestore.FirebaseFirestore;
 
 
 import org.json.JSONObject;
@@ -141,7 +144,34 @@ public class MainActivity extends AppCompatActivity {
             getWindow().setStatusBarColor(Color.BLACK);
         }
 
-        initApp();
+        String androidId = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+
+        // --- НАЧАЛО БЛОКА ПРОВЕРКИ ЧЕРЕЗ FIRESTORE ---
+        FirebaseFirestore db = FirebaseFirestore.getInstance();
+
+        db.collection("users").document(androidId).get()
+                .addOnCompleteListener(task -> {
+                    if (task.isSuccessful()) {
+                        if (task.getResult().exists()) {
+                            initApp();
+                        } else {
+                            showBlockScreen("Доступ запрещен.\n\nВаш ID:\n" + androidId + "\n\nОтправьте этот ID разработчику.");
+                        }
+                    } else {
+                        showBlockScreen("Ошибка подключения к базе:\n" + task.getException().getMessage() + "\n\nВаш ID:\n" + androidId);
+                    }
+                });
+        // --- КОНЕЦ БЛОКА ПРОВЕРКИ ---
+    }
+
+    private void showBlockScreen(String message) {
+        TextView textView = new TextView(this);
+        textView.setText(message);
+        textView.setTextColor(Color.WHITE);
+        textView.setTextSize(16);
+        textView.setPadding(50, 50, 50, 50);
+        textView.setBackgroundColor(Color.BLACK);
+        setContentView(textView);
     }
 
     private void initApp() {
@@ -344,9 +374,10 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
-                // Если предыдущий запрос ещё активен — отменяем его
+                // Дубликат запроса от WebView: не открываем камеру второй раз.
                 if (mFilePathCallback != null) {
-                    mFilePathCallback.onReceiveValue(null);
+                    filePathCallback.onReceiveValue(null);
+                    return true;
                 }
                 mFilePathCallback = filePathCallback;
 

@@ -732,10 +732,25 @@
 <!-- ===== VIEW: ФОТО ОТЧЁТЫ ===== -->
 <div id="view-reports" class="hidden">
     <div style="padding: 16px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px;">
             <button onclick="switchView('home')" style="background: #222; border: 1px solid #444; color: #00c2ff; border-radius: 10px; padding: 6px 12px; font-size: 16px; cursor: pointer; font-weight: bold;">← Назад</button>
-            <h2 style="color: #fff; font-size: 22px; margin: 0;">Фотоотчёт</h2>
-            <span id="badge-reports" style="background: #222; color: #888; padding: 4px 10px; border-radius: 12px; font-size: 12px;">—</span>
+            <h2 style="color: #fff; font-size: 22px; margin: 0; flex:1; text-align:center;">Фотоотчёт</h2>
+            <div style="display:flex; align-items:center; gap:8px;">
+                <div style="position:relative;">
+                    <button type="button" onclick="toggleReportsMenu(event)" style="background:#151515; border:1px solid #333; color:#fff; border-radius:10px; width:40px; height:40px; font-size:20px; cursor:pointer;">⋮</button>
+                    <div id="reports-menu" class="hidden" style="position:absolute; right:0; top:46px; background:#1a1a1a; border:1px solid #333; border-radius:12px; padding:6px; z-index:60; min-width:240px; box-shadow:0 8px 24px rgba(0,0,0,0.6);">
+                        <button type="button" onclick="toggleReportsSelectAll()" style="display:block; width:100%; text-align:left; background:none; border:none; color:#fff; padding:10px 12px; font-size:14px; cursor:pointer;">✅ Выбрать все</button>
+                        <button type="button" onclick="deleteSelectedReports()" style="display:block; width:100%; text-align:left; background:none; border:none; color:#ff6b6b; padding:10px 12px; font-size:14px; cursor:pointer;">🗑 Удалить выбранные</button>
+                        <button type="button" onclick="clearAllReports()" style="display:block; width:100%; text-align:left; background:none; border:none; color:#ff6b6b; padding:10px 12px; font-size:14px; cursor:pointer;">🧹 Очистить отчёт</button>
+                        <button type="button" onclick="openReportsPicker('send')" style="display:block; width:100%; text-align:left; background:none; border:none; color:#00c2ff; padding:10px 12px; font-size:14px; cursor:pointer;">📤 Отправить PDF</button>
+                        <button type="button" onclick="openReportsPicker('save')" style="display:block; width:100%; text-align:left; background:none; border:none; color:#ffc400; padding:10px 12px; font-size:14px; cursor:pointer;">💾 Сохранить PDF</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; margin-bottom:14px;">
+            <span id="badge-reports" style="background:#222;color:#888;padding:4px 10px;border-radius:12px;font-size:12px;max-width:100%;white-space:normal;line-height:1.3;text-align:right;">—</span>
         </div>
 
         <div style="display: flex; gap: 12px; margin-bottom: 16px;">
@@ -749,23 +764,47 @@
             </div>
         </div>
 
-        <div style="display: flex; gap: 10px; margin-bottom: 16px;">
-            <button onclick="captureMedia('camera')" style="flex: 1; padding: 13px; background: #2b6cb0; border: none; border-radius: 12px; color: #ffffff; font-size: 15px; font-weight: bold; cursor: pointer;">Снять фото</button>
-            <button onclick="captureMedia('gallery')" style="flex: 1; padding: 13px; background: #1a2530; border: 1px solid #2b6cb0; border-radius: 12px; color: #7fc4ff; font-size: 15px; font-weight: bold; cursor: pointer;">Добавить из галереи</button>
-        </div>
+        <button onclick="openAddPhotoMenu()" style="width: 100%; padding: 13px; margin-bottom: 16px; background: #2b6cb0; border: none; border-radius: 12px; color: #ffffff; font-size: 15px; font-weight: bold; cursor: pointer;">＋ Добавить фото</button>
 
         <input type="text" id="rep-caption" placeholder="Подпись (необязательно): что сделано на кадре" style="width: 100%; padding: 12px; margin-bottom: 16px; background: #151515; color: #fff; border: 1px solid #333; border-radius: 10px; font-size: 14px; box-sizing: border-box;">
 
         <div id="rep-date-filter" style="margin-bottom: 16px;"></div>
 
-        <div style="display: flex; gap: 10px; margin-bottom: 16px;">
-            <button onclick="sendPhotosReport()" style="flex: 1; padding: 13px; background: #1a1c23; border: 1px solid #00c2ff; color: #00c2ff; border-radius: 12px; font-size: 15px; font-weight: bold; cursor: pointer;">Отправить фотоотчёт в PDF</button>
-            <button onclick="exportReportsPDF()" style="flex: 1; padding: 13px; background: #1a1c23; border: 1px solid #ffc400; color: #ffc400; border-radius: 12px; font-size: 15px; font-weight: bold; cursor: pointer;">Сохранить фотоотчёт в PDF</button>
+        <div id="rep-select-bar" class="hidden" style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:#151515;border:1px solid #00c2ff;border-radius:12px;padding:10px 12px;margin-bottom:12px;">
+            <span id="rep-select-count" style="color:#00c2ff;font-size:13px;font-weight:bold;">Выбрано: 0</span>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                <button type="button" onclick="sendSelectedReports()" style="background:#0d2a33;border:1px solid #00c2ff;color:#00c2ff;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:bold;cursor:pointer;">📤 PDF</button>
+                <button type="button" onclick="deleteSelectedReports()" style="background:#3a0d0d;border:1px solid #ff5a5a;color:#ff5a5a;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:bold;cursor:pointer;">Удалить</button>
+                <button type="button" onclick="exitReportsSelect()" style="background:#222;border:1px solid #444;color:#aaa;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:bold;cursor:pointer;">Отмена</button>
+            </div>
         </div>
 
         <div id="rep-gallery"></div>
 
         <input type="file" id="rep-file-input" accept="image/*" style="display: none;">
+    </div>
+</div>
+
+<div id="rep-picker-modal" onclick="if(event.target===this) closeReportsPicker()" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.9); z-index:10003; justify-content:center; align-items:flex-end;">
+    <div onclick="event.stopPropagation()" style="background:#151515; border:1px solid #2e2e35; border-radius:20px 20px 0 0; width:100%; max-width:560px; max-height:90vh; display:flex; flex-direction:column; padding:16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="margin:0; color:#00c2ff; font-size:18px;">Выберите фото</h3>
+            <button onclick="closeReportsPicker()" style="background:none; border:none; color:#ff4444; font-size:22px; cursor:pointer;">✕</button>
+        </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
+            <button type="button" onclick="togglePickerSelectAll()" style="background:#222;border:1px solid #444;color:#fff;border-radius:8px;padding:7px 10px;font-size:12px;cursor:pointer;">Выбрать все</button>
+            <span id="rep-picker-count" style="color:#00c2ff;font-size:13px;font-weight:bold;">Выбрано: 0</span>
+        </div>
+        <div id="rep-picker-grid" style="display:grid; grid-template-columns:repeat(3,1fr); gap:6px; overflow-y:auto; flex:1; min-height:0; padding-bottom:10px;"></div>
+        <button id="rep-picker-send" type="button" onclick="sendPickerSelected()" style="width:100%; padding:14px; border:none; border-radius:12px; background:linear-gradient(135deg,#00c2ff,#0077ff); color:#001018; font-size:15px; font-weight:bold; cursor:pointer;">Отправить (0)</button>
+    </div>
+</div>
+
+<div id="rep-add-menu" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:10002; justify-content:center; align-items:flex-end;">
+    <div style="background:#151515; border:1px solid #2e2e35; border-radius:20px 20px 0 0; width:100%; max-width:560px; padding:18px;">
+        <button onclick="closeAddPhotoMenu(); captureMedia('camera')" style="width:100%;padding:14px;margin-bottom:10px;background:#2b6cb0;border:none;border-radius:12px;color:#fff;font-size:15px;font-weight:bold;cursor:pointer;">📷 Снять фото</button>
+        <button onclick="closeAddPhotoMenu(); captureMedia('gallery')" style="width:100%;padding:14px;margin-bottom:10px;background:#1a2530;border:1px solid #2b6cb0;border-radius:12px;color:#7fc4ff;font-size:15px;font-weight:bold;cursor:pointer;">🖼 Добавить из галереи</button>
+        <button onclick="closeAddPhotoMenu()" style="width:100%;padding:12px;background:#222;border:1px solid #444;border-radius:12px;color:#aaa;font-size:14px;cursor:pointer;">Отмена</button>
     </div>
 </div>
 

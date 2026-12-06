@@ -37,6 +37,7 @@
             '#works-modal',
             '#materials-modal',
             '#voice-help-modal',
+            '#rep-picker-modal',
             '#whWarnOverlay'
         ];
 
@@ -59,6 +60,10 @@
             }
             if (sel === '#voice-help-modal' && typeof window.closeVoiceHelp === 'function') {
                 window.closeVoiceHelp();
+                return true;
+            }
+            if (sel === '#rep-picker-modal' && typeof window.closeReportsPicker === 'function') {
+                window.closeReportsPicker();
                 return true;
             }
             if (sel === '#rep-viewer' && typeof window.closeReportViewer === 'function') {

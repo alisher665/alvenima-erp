@@ -184,6 +184,8 @@ let warehouseData   = [];
 let priceWorks      = [];
 let priceMaterials  = [];
 let reportsData     = [];
+let reportsSelectMode = false;
+let reportsSelected = new Set();
 
 function getStorageKey(baseName) {
     let obj = currentObject ? currentObject : 'default';
@@ -2062,7 +2064,7 @@ function processVoiceCommand(text) {
 
                 let done;
                 try {
-                    done = share ? sendPhotosReport() : exportReportsPDF();
+                    done = share ? sendPhotosReport(ids) : exportReportsPDF(ids);
                 } catch (e) {
                     reportsData = saved;
                     statusDiv.innerText = 'Ошибка отправки: ' + e.message;
@@ -2238,6 +2240,12 @@ function processVoiceCommand(text) {
         }
 
         if (currentMicMode === 'reports') {
+            if (wantsShare && typeof openReportsPicker === 'function' && !reportsSelected.size) {
+                openReportsPicker('send');
+                statusDiv.innerText = 'Выберите фото для отправки.';
+                speak('Выберите фото');
+                return;
+            }
             if (wantsShare && typeof sendPhotosReport === 'function') sendPhotosReport();
             else if (typeof exportReportsPDF === 'function') exportReportsPDF();
             statusDiv.innerText = wantsShare ? 'Отправляю фотоотчёт...' : 'Сохраняю фотоотчёт...';
@@ -7336,6 +7344,9 @@ function persistReports() {
 window.captureMedia = function (type) {
     const input = document.getElementById('rep-file-input');
     if (!input) return;
+    if (window.__captureBusy) return;
+    window.__captureBusy = true;
+    setTimeout(function () { window.__captureBusy = false; }, 8000);
     input.accept = 'image/*';
     input.dataset.mediaType = type;
     if (type === 'camera') input.setAttribute('capture', 'environment');
@@ -7346,6 +7357,7 @@ window.captureMedia = function (type) {
 };
 
 document.getElementById('rep-file-input')?.addEventListener('change', function (e) {
+    window.__captureBusy = false;
     const input = e.target;
     const file = input.files && input.files[0];
     if (!file) return;
@@ -7411,11 +7423,15 @@ function showReportPreview(dataUrl, caption, mediaType) {
         if (fileInput) fileInput.value = '';
     };
 
-    overlay.querySelector('#rep-preview-cancel').addEventListener('click', close);
+    overlay.querySelector('#rep-preview-cancel').addEventListener('click', function () {
+        window.__captureBusy = false;
+        close();
+    });
 
     overlay.querySelector('#rep-preview-retake').addEventListener('click', function () {
         overlay.remove();
         if (fileInput) fileInput.value = '';
+        window.__captureBusy = false;
         if (typeof captureMedia === 'function') {
             captureMedia(mediaType === 'gallery' ? 'gallery' : 'camera');
         }
@@ -7448,15 +7464,241 @@ function saveReportItem(type, dataUrl, caption) {
     speak('Сохранено');
 }
 
+let reportsPickerMode = 'send';
+let reportsPickerSelected = new Set();
+
+window.openReportsPicker = function (mode) {
+    reportsPickerMode = mode === 'save' ? 'save' : 'send';
+    reportsPickerSelected = new Set();
+
+    const modal = document.getElementById('rep-picker-modal');
+    if (!modal) return;
+
+    renderReportsPicker();
+    modal.style.display = 'flex';
+
+    const menu = document.getElementById('reports-menu');
+    if (menu) menu.classList.add('hidden');
+};
+
+window.closeReportsPicker = function () {
+    const modal = document.getElementById('rep-picker-modal');
+    if (modal) modal.style.display = 'none';
+};
+
+function getPickerPhotos() {
+    const mode = window.reportsFilterMode || 'all';
+    const now = Date.now();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
+    const current = new Date();
+
+    return reportsData
+        .filter(function (i) {
+            if (i.type !== 'photo') return false;
+
+            const ts = Number(i.timestamp || 0);
+            if (mode === 'today') return ts >= startOfToday.getTime();
+            if (mode === 'week') return ts >= weekAgo;
+            if (mode === 'month') {
+                const d = new Date(ts);
+                return d.getFullYear() === current.getFullYear() &&
+                       d.getMonth() === current.getMonth();
+            }
+            return true;
+        })
+        .slice()
+        .sort(function (a, b) { return Number(b.id) - Number(a.id); });
+}
+
+function renderReportsPicker() {
+    const grid = document.getElementById('rep-picker-grid');
+    const count = document.getElementById('rep-picker-count');
+    const sendBtn = document.getElementById('rep-picker-send');
+    const title = document.getElementById('rep-picker-title');
+    if (!grid) return;
+
+    const photos = getPickerPhotos();
+
+    if (title) {
+        const labels = { all: 'Все фото', today: 'Сегодня', week: 'Неделя', month: 'Месяц' };
+        title.textContent = 'Выберите фото — ' + (labels[window.reportsFilterMode || 'all'] || 'Все фото');
+    }
+
+    if (!photos.length) {
+        grid.innerHTML = '<div style="grid-column:1/-1;color:#666;text-align:center;padding:24px;font-size:14px;">Фото пока нет.</div>';
+    } else {
+        grid.innerHTML = photos.map(function (item) {
+            const selected = reportsPickerSelected.has(Number(item.id));
+            return '<div onclick="togglePickerPhoto(' + item.id + ')" style="position:relative;border-radius:10px;overflow:hidden;aspect-ratio:1;' +
+                (selected ? 'outline:3px solid #00c2ff;outline-offset:-3px;' : '') + '">' +
+                '<img src="' + item.data + '" style="width:100%;height:100%;object-fit:cover;pointer-events:none;display:block;">' +
+                '<span style="position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:' +
+                (selected ? '#00c2ff' : 'rgba(0,0,0,0.55)') + ';border:1px solid #fff;color:#001018;font-size:14px;font-weight:bold;display:flex;align-items:center;justify-content:center;">' +
+                (selected ? '✓' : '') + '</span>' +
+                '</div>';
+        }).join('');
+    }
+
+    if (count) count.textContent = 'Выбрано: ' + reportsPickerSelected.size;
+    if (sendBtn) {
+        const label = reportsPickerMode === 'save' ? 'Сохранить' : 'Отправить';
+        sendBtn.textContent = label + ' (' + reportsPickerSelected.size + ')';
+        sendBtn.style.opacity = reportsPickerSelected.size ? '1' : '0.5';
+    }
+}
+
+window.togglePickerPhoto = function (id) {
+    const grid = document.getElementById('rep-picker-grid');
+    const scrollTop = grid ? grid.scrollTop : 0;
+
+    const key = Number(id);
+    if (reportsPickerSelected.has(key)) reportsPickerSelected.delete(key);
+    else reportsPickerSelected.add(key);
+
+    renderReportsPicker();
+    if (grid) grid.scrollTop = scrollTop;
+};
+
+window.togglePickerSelectAll = function () {
+    const ids = getPickerPhotos().map(function (i) { return Number(i.id); });
+
+    if (reportsPickerSelected.size >= ids.length && ids.length > 0) {
+        reportsPickerSelected = new Set();
+    } else {
+        reportsPickerSelected = new Set(ids);
+    }
+    renderReportsPicker();
+};
+
+window.sendPickerSelected = function () {
+    const ids = Array.from(reportsPickerSelected);
+
+    if (!ids.length) {
+        statusDiv.innerText = 'Выберите хотя бы одно фото.';
+        speak('Выберите фото');
+        return;
+    }
+
+    const mode = reportsPickerMode;
+    closeReportsPicker();
+
+    if (mode === 'save') exportReportsPDF(ids);
+    else sendPhotosReport(ids);
+};
+
+window.toggleReportsMenu = function (event) {
+    if (event) event.stopPropagation();
+    const menu = document.getElementById('reports-menu');
+    if (menu) menu.classList.toggle('hidden');
+    const smeta = document.getElementById('smeta-menu');
+    if (smeta) smeta.classList.add('hidden');
+    const wh = document.getElementById('wh-menu');
+    if (wh) wh.classList.add('hidden');
+};
+
+window.openAddPhotoMenu = function () {
+    const menu = document.getElementById('rep-add-menu');
+    if (menu) menu.style.display = 'flex';
+    const repMenu = document.getElementById('reports-menu');
+    if (repMenu) repMenu.classList.add('hidden');
+};
+
+window.closeAddPhotoMenu = function () {
+    const menu = document.getElementById('rep-add-menu');
+    if (menu) menu.style.display = 'none';
+};
+
+window.toggleReportsSelectAll = function () {
+    const ids = reportsData
+        .filter(function (i) { return i.type === 'photo'; })
+        .map(function (i) { return Number(i.id); });
+
+    if (!reportsSelectMode) {
+        reportsSelectMode = true;
+        reportsSelected = new Set(ids);
+    } else if (reportsSelected.size >= ids.length && ids.length > 0) {
+        reportsSelectMode = false;
+        reportsSelected = new Set();
+    } else {
+        reportsSelected = new Set(ids);
+    }
+
+    const menu = document.getElementById('reports-menu');
+    if (menu) menu.classList.add('hidden');
+    renderReports();
+};
+
+window.exitReportsSelect = function () {
+    reportsSelectMode = false;
+    reportsSelected = new Set();
+    renderReports();
+};
+
+window.toggleReportSelection = function (id) {
+    const key = Number(id);
+    if (reportsSelected.has(key)) reportsSelected.delete(key);
+    else reportsSelected.add(key);
+    renderReports();
+};
+
+window.deleteSelectedReports = function () {
+    if (!reportsSelected.size) {
+        statusDiv.innerText = 'Ничего не выбрано. Нажмите «Выбрать все» или фото.';
+        speak('Ничего не выбрано');
+        return;
+    }
+
+    const deleteCount = reportsSelected.size;
+    if (!confirm('Удалить выбранные фото: ' + deleteCount + '?')) return;
+
+    reportsData = reportsData.filter(function (i) {
+        return !reportsSelected.has(Number(i.id));
+    });
+
+    persistReports();
+    reportsSelectMode = false;
+    reportsSelected = new Set();
+    renderReports();
+    logStatus('🗑 Удалено фото: ' + deleteCount);
+    speak('Удалено');
+};
+
+window.clearAllReports = function () {
+    if (!reportsData.length) {
+        statusDiv.innerText = 'Отчёт уже пуст.';
+        return;
+    }
+
+    if (!confirm('Удалить все фотоотчёты этого объекта?')) return;
+
+    reportsData = [];
+    persistReports();
+    reportsSelectMode = false;
+    reportsSelected = new Set();
+    renderReports();
+    logStatus('🗑 Фотоотчёт очищен');
+    speak('Отчёт очищен');
+};
+
 function renderReports() {
     const gallery = document.getElementById('rep-gallery');
     if (!gallery) return;
     loadReports();
 
+    const selectBar = document.getElementById('rep-select-bar');
+    if (selectBar) {
+        selectBar.classList.toggle('hidden', !reportsSelectMode);
+        const cnt = document.getElementById('rep-select-count');
+        if (cnt) cnt.textContent = 'Выбрано: ' + reportsSelected.size;
+    }
+
     const hasPhotos = reportsData.length > 0;
 
     document.querySelectorAll(
-        'button[onclick="sendPhotosReport()"], button[onclick="exportReportsPDF()"]'
+        'button[onclick="sendPhotosReport()"], button[onclick="exportReportsPDF()"], ' +
+        'button[onclick="sendSelectedReports()"], button[onclick="saveSelectedReports()"]'
     ).forEach(function (btn) {
         btn.disabled = !hasPhotos;
         btn.style.opacity = hasPhotos ? '1' : '0.45';
@@ -7537,8 +7779,23 @@ function renderReports() {
         html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">';
 
         dayItems.forEach(item => {
-            html += '<div onclick="openReportViewer(' + item.id + ')" style="position:relative;border-radius:10px;overflow:hidden;aspect-ratio:1;">';
-            html += '<img src="' + item.data + '" style="width:100%;height:100%;object-fit:cover;pointer-events:none;display:block;">';
+            const selected = reportsSelected.has(Number(item.id));
+            const click = reportsSelectMode
+                ? 'toggleReportSelection(' + item.id + ')'
+                : 'openReportViewer(' + item.id + ')';
+
+            html += '<div onclick="' + click + '" style="position:relative;border-radius:10px;overflow:hidden;aspect-ratio:1;' +
+                (reportsSelectMode && selected ? 'outline:3px solid #00c2ff;outline-offset:-3px;' : '') + '">';
+            html += '<img src="' + item.data + '" style="width:100%;height:100%;object-fit:cover;pointer-events:none;display:block;' +
+                (reportsSelectMode ? 'opacity:0.85;' : '') + '">';
+
+            if (reportsSelectMode) {
+                html += '<span style="position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;' +
+                    'background:' + (selected ? '#00c2ff' : 'rgba(0,0,0,0.55)') + ';border:1px solid #fff;' +
+                    'color:#001018;font-size:14px;font-weight:bold;display:flex;align-items:center;justify-content:center;">' +
+                    (selected ? '✓' : '') + '</span>';
+            }
+
             if (item.caption) {
                 html += '<span style="position:absolute;bottom:0;left:0;right:0;background:linear-gradient(transparent,rgba(0,0,0,0.85));color:#fff;font-size:10px;padding:12px 5px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + item.caption + '</span>';
             }
@@ -7553,6 +7810,10 @@ function renderReports() {
 
 window.setReportsFilter = function (mode) {
     window.reportsFilterMode = mode || 'all';
+    if (reportsSelectMode) {
+        reportsSelectMode = false;
+        reportsSelected = new Set();
+    }
     renderReports();
 };
 
@@ -7784,13 +8045,19 @@ function createReportsPdfHtml() {
     </div>`;
 }
 
-async function buildReportsPdf() {
+async function buildReportsPdf(ids) {
     if (!window.jspdf || !window.html2canvas) {
         alert('Библиотеки для PDF не загружены.');
         return null;
     }
 
-    if (reportsData.length === 0) {
+    let source = reportsData;
+    if (Array.isArray(ids) && ids.length) {
+        const selectedIds = new Set(ids.map(Number));
+        source = reportsData.filter(function (i) { return selectedIds.has(Number(i.id)); });
+    }
+
+    if (source.length === 0) {
         alert('Отчёт пуст — сначала добавьте фото.');
         return null;
     }
@@ -7802,7 +8069,7 @@ async function buildReportsPdf() {
     const usableWidth = doc.internal.pageSize.getWidth() - margin * 2;
 
     const dateStr = new Date().toLocaleDateString('ru-RU');
-    const photos = reportsData.filter(function (i) { return i.type === 'photo'; });
+    const photos = source.filter(function (i) { return i.type === 'photo'; });
     const tree = {};
 
     photos.forEach(function (p) {
@@ -8016,8 +8283,9 @@ async function buildReportsPdf() {
     }
 }
 
-window.exportReportsPDF = async function () {
-    const result = await buildReportsPdf();
+window.exportReportsPDF = async function (ids) {
+    const chosen = Array.isArray(ids) ? ids : (reportsSelected.size ? Array.from(reportsSelected) : null);
+    const result = await buildReportsPdf(chosen);
     if (!result) return;
     if (window.AndroidApp && window.AndroidApp.savePdf) window.AndroidApp.savePdf(result.base64);
     else result.doc.save('Фотоотчёт_' + Date.now() + '.pdf');
@@ -8025,13 +8293,46 @@ window.exportReportsPDF = async function () {
     speak('Сохранено');
 };
 
-async function sendPhotosReport() {
+async function sendPhotosReport(ids) {
     if (!(window.AndroidApp && window.AndroidApp.sharePdf)) { alert('Отправка фото недоступна'); return; }
-    const result = await buildReportsPdf();
+
+    const chosen = Array.isArray(ids) ? ids.map(Number) : Array.from(reportsSelected);
+
+    if (!chosen.length) {
+        reportsSelectMode = true;
+        renderReports();
+        statusDiv.innerText = 'Выберите фото для отправки.';
+        speak('Выберите фото');
+        return;
+    }
+
+    const result = await buildReportsPdf(chosen);
     if (!result) return;
     logStatus('📤 Открываю меню отправки фотоотчёта...');
     window.AndroidApp.sharePdf(result.base64);
 }
+
+window.sendSelectedReports = function () {
+    if (!reportsSelected.size) {
+        reportsSelectMode = true;
+        renderReports();
+        statusDiv.innerText = 'Выберите фото для отправки.';
+        speak('Выберите фото');
+        return;
+    }
+    sendPhotosReport(Array.from(reportsSelected));
+};
+
+window.saveSelectedReports = function () {
+    if (!reportsSelected.size) {
+        reportsSelectMode = true;
+        renderReports();
+        statusDiv.innerText = 'Выберите фото для PDF.';
+        speak('Выберите фото');
+        return;
+    }
+    exportReportsPDF(Array.from(reportsSelected));
+};
 
 /* ---------- Справочник работ ---------- */
 function loadPriceWorks() {
@@ -8350,7 +8651,10 @@ const VOICE_HELP = {
         ['Удали напоминание', 'удалить последнее']
     ],
     reports: [
-        ['Открой фотоотчёт', 'перейти к фото'],
+        ['Сними фото', 'открыть камеру'],
+        ['Добавь из галереи', 'выбрать фото из памяти'],
+        ['Покажи за сегодня', 'фильтр за сегодня'],
+        ['Сколько фото', 'количество фото'],
         ['Отправь фотоотчёт', 'поделиться PDF'],
         ['Сохрани фотоотчёт', 'сохранить PDF']
     ],
@@ -8430,6 +8734,8 @@ window.toggleSmetaMenu = function (event) {
     if (menu) menu.classList.toggle('hidden');
     const whMenu = document.getElementById('wh-menu');
     if (whMenu) whMenu.classList.add('hidden');
+    const repMenu = document.getElementById('reports-menu');
+    if (repMenu) repMenu.classList.add('hidden');
 };
 
 window.toggleWhMenu = function (event) {
@@ -8438,6 +8744,8 @@ window.toggleWhMenu = function (event) {
     if (menu) menu.classList.toggle('hidden');
     const smetaMenu = document.getElementById('smeta-menu');
     if (smetaMenu) smetaMenu.classList.add('hidden');
+    const repMenu = document.getElementById('reports-menu');
+    if (repMenu) repMenu.classList.add('hidden');
 };
 
 document.addEventListener('click', function () {
@@ -8445,6 +8753,8 @@ document.addEventListener('click', function () {
     if (menu && !menu.classList.contains('hidden')) menu.classList.add('hidden');
     const whMenu = document.getElementById('wh-menu');
     if (whMenu && !whMenu.classList.contains('hidden')) whMenu.classList.add('hidden');
+    const repMenu = document.getElementById('reports-menu');
+    if (repMenu && !repMenu.classList.contains('hidden')) repMenu.classList.add('hidden');
 });
 
 window.clearWorkForm = function () {
