@@ -1164,3 +1164,487 @@
         if (e.key === 'Escape') closeVoiceGuide();
     });
 })();
+
+/* ============================================================
+   Сканер штрихкодов на складе.
+   Кнопка «📷 Сканировать» + привязка кода к материалу.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    let scanBusy = false;
+    let pendingBarcode = null;
+    let pendingTimer = null;
+
+    function setStatus(text) {
+        const el = document.getElementById('status');
+        if (el) el.innerText = text;
+    }
+
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function whKey() {
+        try {
+            if (typeof getStorageKey === 'function') return getStorageKey('warehouse');
+        } catch (e) {}
+        return 'warehouse';
+    }
+
+    function getWhItems() {
+        try {
+            const data = JSON.parse(localStorage.getItem(whKey())) || [];
+            return Array.isArray(data) ? data : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function saveWhItems(items) {
+        localStorage.setItem(whKey(), JSON.stringify(items));
+    }
+
+    function findItemByBarcode(code) {
+        const c = String(code || '').trim();
+        if (!c) return null;
+        return getWhItems().find(function (i) {
+            const one = String(i.barcode || '').trim();
+            const many = Array.isArray(i.barcodes) ? i.barcodes.map(function (x) { return String(x).trim(); }) : [];
+            return one === c || many.indexOf(c) !== -1;
+        }) || null;
+    }
+
+    function setItemBarcode(itemId, code) {
+        const c = String(code || '').trim();
+        if (!c) return false;
+
+        const items = getWhItems();
+        const item = items.find(function (i) { return String(i.id) === String(itemId); });
+        if (!item) return false;
+
+        const duplicate = items.some(function (i) {
+            if (String(i.id) === String(itemId)) return false;
+            return String(i.barcode || '').trim() === c ||
+                (Array.isArray(i.barcodes) && i.barcodes.map(function (x) { return String(x).trim(); }).indexOf(c) !== -1);
+        });
+        if (duplicate) {
+            setStatus('Этот штрихкод уже привязан к другому материалу');
+            return false;
+        }
+
+        if (item.barcode && String(item.barcode).trim() !== c) {
+            setStatus('У материала уже есть другой штрихкод');
+            return false;
+        }
+
+        item.barcode = c;
+        saveWhItems(items);
+
+        if (typeof renderWarehouse === 'function') {
+            try { renderWarehouse(); } catch (e) {}
+        }
+        return true;
+    }
+
+    function clearPending() {
+        pendingBarcode = null;
+        if (pendingTimer) {
+            clearTimeout(pendingTimer);
+            pendingTimer = null;
+        }
+        const banner = document.getElementById('wh-barcode-banner');
+        if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
+    }
+
+    function setPending(code) {
+        clearPending();
+        pendingBarcode = { code: String(code || '').trim(), ts: Date.now() };
+        pendingTimer = setTimeout(clearPending, 10 * 60 * 1000);
+    }
+
+    function getPending() {
+        if (!pendingBarcode) return null;
+        if (Date.now() - pendingBarcode.ts > 10 * 60 * 1000) {
+            clearPending();
+            return null;
+        }
+        return pendingBarcode;
+    }
+
+    function resetScanBusy() {
+        scanBusy = false;
+        const btn = document.getElementById('wh-scan-btn');
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = '📷 Сканировать';
+        }
+    }
+
+    function startBarcodeScan() {
+        if (scanBusy) return;
+
+        if (!window.AndroidApp || typeof window.AndroidApp.scanBarcode !== 'function') {
+            alert('Сканер доступен только в приложении');
+            return;
+        }
+
+        scanBusy = true;
+        const btn = document.getElementById('wh-scan-btn');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '📷 Открываю...';
+        }
+
+        try {
+            window.AndroidApp.scanBarcode();
+        } catch (e) {
+            resetScanBusy();
+            alert('Не удалось открыть сканер: ' + e.message);
+            return;
+        }
+
+        setTimeout(resetScanBusy, 20000);
+    }
+
+    function showChoice(item, code) {
+        const old = document.getElementById('barcode-choice-overlay');
+        if (old) old.remove();
+
+        const qty = Number(item.qty) || 0;
+        const unit = item.unit || '';
+
+        const overlay = document.createElement('div');
+        overlay.id = 'barcode-choice-overlay';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:10070;display:flex;align-items:center;justify-content:center;padding:16px;';
+
+        overlay.innerHTML =
+            '<div style="width:100%;max-width:420px;background:#151515;border:1px solid #333;border-radius:16px;padding:16px;box-sizing:border-box;">' +
+                '<div style="color:#00c2ff;font-size:16px;font-weight:700;margin-bottom:6px;">Материал найден</div>' +
+                '<div style="color:#fff;font-size:16px;font-weight:700;">' + esc(item.name || '') + '</div>' +
+                '<div style="color:#8a8a8a;font-size:12px;margin-top:4px;">Сейчас: ' + qty + ' ' + esc(unit) + '</div>' +
+                '<div style="color:#666;font-size:11px;margin-top:4px;word-break:break-all;">Код: ' + esc(code) + '</div>' +
+                '<div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;">' +
+                    '<button id="bc-income" style="padding:13px;border:none;border-radius:10px;background:#0d2a33;border:1px solid #00c2ff;color:#00c2ff;font-size:14px;font-weight:700;cursor:pointer;">📥 Приход</button>' +
+                    '<button id="bc-open" style="padding:13px;border:1px solid #444;border-radius:10px;background:#222;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">✏️ Открыть карточку</button>' +
+                    '<button id="bc-cancel" style="padding:11px;border:1px solid #444;border-radius:10px;background:#1a1a1a;color:#aaa;font-size:13px;font-weight:700;cursor:pointer;">Отмена</button>' +
+                '</div>' +
+            '</div>';
+
+        document.body.appendChild(overlay);
+
+        const close = function () { overlay.remove(); };
+
+        overlay.addEventListener('click', function (e) {
+            if (e.target === overlay) close();
+        });
+
+        overlay.querySelector('#bc-income').addEventListener('click', function () {
+            close();
+            if (window.WhCore && typeof window.WhCore.openDialog === 'function') {
+                window.WhCore.openDialog(item.id, 'in');
+            } else if (typeof window.startEditWarehouse === 'function') {
+                window.startEditWarehouse(item.id);
+            }
+        });
+
+        overlay.querySelector('#bc-open').addEventListener('click', function () {
+            close();
+            if (typeof window.startEditWarehouse === 'function') {
+                window.startEditWarehouse(item.id);
+            }
+        });
+
+        overlay.querySelector('#bc-cancel').addEventListener('click', close);
+    }
+
+    function showPendingBanner(code) {
+        const old = document.getElementById('wh-barcode-banner');
+        if (old) old.remove();
+
+        const card = document.getElementById('wh-form-card');
+        if (!card || !card.parentNode) {
+            setStatus('Новый штрихкод: заполните форму материала');
+            return;
+        }
+
+        const banner = document.createElement('div');
+        banner.id = 'wh-barcode-banner';
+        banner.style.cssText = 'background:#0d2a33;border:1px solid #00c2ff;border-radius:12px;padding:10px 12px;margin-bottom:12px;color:#bfeaff;font-size:13px;line-height:1.4;';
+        banner.innerHTML =
+            'Новый штрихкод <b>' + esc(code) + '</b>. Заполните название, количество и цену — код привяжется после сохранения. ' +
+            '<button id="wh-barcode-cancel" type="button" style="margin-left:6px;background:none;border:none;color:#ff6b6b;font-size:12px;font-weight:700;cursor:pointer;">Отмена</button>';
+
+        card.parentNode.insertBefore(banner, card);
+
+        const cancel = banner.querySelector('#wh-barcode-cancel');
+        if (cancel) cancel.addEventListener('click', clearPending);
+
+        try {
+            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch (e) {
+            try { card.scrollIntoView(); } catch (e2) {}
+        }
+
+        setTimeout(function () {
+            const name = document.getElementById('wh-name');
+            if (name) {
+                try { name.focus(); } catch (e) {}
+            }
+        }, 250);
+    }
+
+    function handleBarcode(code) {
+        const c = String(code || '').trim();
+        if (!c) {
+            setStatus('Пустой штрихкод');
+            return;
+        }
+
+        const item = findItemByBarcode(c);
+        if (item) {
+            if (item.archived) {
+                setStatus('Материал «' + (item.name || '') + '» в архиве. Сначала верните его из архива.');
+                return;
+            }
+            showChoice(item, c);
+            return;
+        }
+
+        clearPending();
+
+        if (typeof window.cancelEditWarehouse === 'function') {
+            try { window.cancelEditWarehouse(); } catch (e) {}
+        }
+
+        setPending(c);
+        showPendingBanner(c);
+        setStatus('Новый штрихкод: заполните материал');
+    }
+
+    window.onBarcodeScanned = function (code) {
+        resetScanBusy();
+        handleBarcode(code);
+    };
+
+    window.onBarcodeScanCanceled = function () {
+        resetScanBusy();
+    };
+
+    window.startBarcodeScan = startBarcodeScan;
+
+    /* Привязка нового кода после сохранения материала */
+    const originalAdd = window.addWarehouseManual;
+    if (typeof originalAdd === 'function' && !originalAdd.__barcodeWrapped) {
+        window.addWarehouseManual = function () {
+            const pending = getPending();
+            let name = '';
+            let unit = '';
+
+            let nameEl = null;
+            if (pending) {
+                nameEl = document.getElementById('wh-name');
+                const unitEl = document.getElementById('wh-unit');
+                name = nameEl ? String(nameEl.value || '').trim() : '';
+                unit = unitEl ? String(unitEl.value || '').trim() : '';
+            }
+
+            const result = originalAdd.apply(this, arguments);
+            const nameAfter = nameEl ? String(nameEl.value || '').trim() : '';
+
+            if (pending) {
+                const editing = (typeof editingWarehouseId !== 'undefined' && editingWarehouseId !== null);
+
+                if (editing || !name || nameAfter) {
+                    clearPending();
+                    return result;
+                }
+
+                let item = null;
+                try {
+                    if (window.WhCore && typeof window.WhCore.findByName === 'function') {
+                        item = window.WhCore.findByName(name, unit);
+                    }
+                } catch (e) {}
+
+                if (!item) {
+                    const items = getWhItems();
+                    item = items.find(function (i) {
+                        return !i.archived && String(i.name || '').trim().toLowerCase() === name.toLowerCase();
+                    }) || null;
+                }
+
+                if (item) {
+                    if (setItemBarcode(item.id, pending.code)) {
+                        setStatus('🔗 Штрихкод привязан: ' + item.name);
+                        clearPending();
+                    } else {
+                        clearPending();
+                    }
+                }
+            }
+
+            return result;
+        };
+        window.addWarehouseManual.__barcodeWrapped = true;
+    }
+
+    function ensureScanButton() {
+        const view = document.getElementById('view-warehouse');
+        if (!view) return;
+        if (document.getElementById('wh-scan-btn')) return;
+
+        let target = null;
+        view.querySelectorAll('.divider').forEach(function (d) {
+            if (String(d.textContent || '').indexOf('ДОБАВИТЬ МАТЕРИАЛ') !== -1) target = d;
+        });
+
+        const row = document.createElement('div');
+        row.id = 'wh-scan-row';
+        row.style.cssText = 'margin-bottom:10px;';
+
+        const btn = document.createElement('button');
+        btn.id = 'wh-scan-btn';
+        btn.type = 'button';
+        btn.textContent = '📷 Сканировать штрихкод';
+        btn.style.cssText = 'width:100%;background:#0d2a33;border:1px solid #00c2ff;color:#00c2ff;border-radius:10px;padding:11px;font-size:14px;font-weight:700;cursor:pointer;';
+        btn.addEventListener('click', startBarcodeScan);
+        row.appendChild(btn);
+
+        if (target && target.parentNode) {
+            target.parentNode.insertBefore(row, target.nextSibling);
+        } else {
+            const card = document.getElementById('wh-form-card');
+            if (card && card.parentNode) card.parentNode.insertBefore(row, card);
+        }
+    }
+
+    const previousSwitch = window.switchView;
+    if (typeof previousSwitch === 'function' && !previousSwitch.__barcodeWrapped) {
+        window.switchView = function (viewId) {
+            const result = previousSwitch.apply(this, arguments);
+            if (viewId === 'warehouse') {
+                setTimeout(ensureScanButton, 0);
+            } else if (pendingBarcode) {
+                clearPending();
+            }
+            return result;
+        };
+        window.switchView.__barcodeWrapped = true;
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        setTimeout(ensureScanButton, 300);
+    });
+    window.addEventListener('load', function () {
+        setTimeout(ensureScanButton, 0);
+    });
+    setTimeout(ensureScanButton, 0);
+
+    /* Андроид-назад сначала закрывает окно выбора материала */
+    const previousBack = window.handleAndroidBack;
+    if (typeof previousBack === 'function' && !previousBack.__barcodeWrapped) {
+        window.handleAndroidBack = function () {
+            const choice = document.getElementById('barcode-choice-overlay');
+            if (choice) {
+                choice.remove();
+                return true;
+            }
+            return previousBack.apply(this, arguments);
+        };
+        window.handleAndroidBack.__barcodeWrapped = true;
+    }
+})();
+
+/* ============================================================
+   Голосовые команды вокруг сканера штрихкодов:
+   «Сканируй», «Приход», «Карточка», «Отмена».
+   ============================================================ */
+(function () {
+    'use strict';
+
+    function clean(text) {
+        return String(text || '').toLowerCase().replace(/ё/g, 'е')
+            .replace(/[^а-я0-9]/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    function setStatus(text) {
+        const el = document.getElementById('status');
+        if (el) el.innerText = text;
+    }
+
+    function say(text) {
+        try { if (typeof window.speak === 'function') window.speak(text); } catch (e) {}
+    }
+
+    function click(id) {
+        const el = document.getElementById(id);
+        if (el) {
+            el.click();
+            return true;
+        }
+        return false;
+    }
+
+    function handleBarcodeVoice(text) {
+        const c = clean(text);
+
+        const overlay = document.getElementById('barcode-choice-overlay');
+        if (overlay) {
+            if (/^(приход|прими|оприходуй|добавь приход)/.test(c)) {
+                if (click('bc-income')) { setStatus('Приход'); say('Приход'); return true; }
+            }
+            if (/^(карточк|карточку|открой карточку|открыть карточку|редактир|измени)/.test(c)) {
+                if (click('bc-open')) { setStatus('Открываю карточку'); say('Карточка'); return true; }
+            }
+            if (/^(отмен|закрой|нет|стоп)/.test(c)) {
+                if (click('bc-cancel')) { setStatus('Отменено'); say('Отменено'); return true; }
+            }
+
+            setStatus('Скажите: Приход, Карточка или Отмена.');
+            say('Приход, карточка или отмена');
+            return true;
+        }
+
+        const banner = document.getElementById('wh-barcode-banner');
+        if (banner && /^(отмен|закрой|нет|стоп)/.test(c)) {
+            if (click('wh-barcode-cancel')) {
+                setStatus('Привязка штрихкода отменена');
+                say('Отменено');
+                return true;
+            }
+        }
+
+        const mode = (typeof currentMicMode !== 'undefined') ? currentMicMode : '';
+        if (mode === 'warehouse' && /^(сканир|сканер|открой сканер|запусти сканер)/.test(c)) {
+            if (typeof window.startBarcodeScan === 'function') {
+                window.startBarcodeScan();
+                setStatus('Открываю сканер...');
+                say('Сканер');
+            } else {
+                setStatus('Сканер недоступен');
+                say('Сканер недоступен');
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    const previousProcess = window.processVoiceCommand;
+    if (typeof previousProcess === 'function' && !previousProcess.__barcodeVoiceWrapped) {
+        window.processVoiceCommand = function (text) {
+            try {
+                if (handleBarcodeVoice(text)) return;
+            } catch (e) {
+                console.error('barcode voice:', e);
+            }
+            return previousProcess.apply(this, arguments);
+        };
+        window.processVoiceCommand.__barcodeVoiceWrapped = true;
+    }
+})();

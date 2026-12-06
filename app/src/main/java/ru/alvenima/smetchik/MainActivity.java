@@ -78,6 +78,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQUEST_AUDIO_PERMISSION = 101;
     private static final int REQUEST_NOTIFICATION_PERMISSION = 103;
     private static final int FILECHOOSER_RESULTCODE = 102;
+    private static final int REQUEST_BARCODE_SCAN = 104;
     private static final String TAG = "VoskDebug";
 
     private WebView webView;
@@ -594,6 +595,21 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_BARCODE_SCAN) {
+            if (resultCode == RESULT_OK && data != null) {
+                String code = data.getStringExtra(BarcodeScannerActivity.EXTRA_BARCODE);
+                if (code != null && !code.trim().isEmpty() && webView != null) {
+                    String js = "window.onBarcodeScanned && window.onBarcodeScanned("
+                            + JSONObject.quote(code.trim()) + ");";
+                    webView.evaluateJavascript(js, null);
+                }
+            } else if (webView != null) {
+                webView.evaluateJavascript(
+                        "window.onBarcodeScanCanceled && window.onBarcodeScanCanceled();", null);
+            }
+            return;
+        }
+
         if (requestCode == FILECHOOSER_RESULTCODE) {
             if (mFilePathCallback == null) {
                 super.onActivityResult(requestCode, resultCode, data);
@@ -641,6 +657,20 @@ public class MainActivity extends AppCompatActivity {
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, "Ошибка: " + e.getMessage(), Toast.LENGTH_LONG).show());
             }
+        }
+
+        @JavascriptInterface
+        public void scanBarcode() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(MainActivity.this, BarcodeScannerActivity.class);
+                    MainActivity.this.startActivityForResult(intent, REQUEST_BARCODE_SCAN);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this,
+                            "Не удалось открыть сканер: " + e.getMessage(),
+                            Toast.LENGTH_LONG).show();
+                }
+            });
         }
 
         @JavascriptInterface
