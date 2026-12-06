@@ -431,7 +431,6 @@ function loadSettingsUI() {
     }
 
     if (typeof loadLogo === 'function') loadLogo();
-    ensureWarehouseLinkToggle();
     updateCurrencySymbols();
 
     if (settings.pocketMode === true) window.applyPocketMode(true);
@@ -1135,17 +1134,32 @@ function saveFinanceSubcats(data) {
     localStorage.setItem(financeSubcatsKey(), JSON.stringify(data));
 }
 
+function isSystemFinanceCategory(name) {
+    return /^(склад|продажа|возврат)\s*:/i.test(String(name || '').trim());
+}
+
 function migrateFinanceSubcats() {
     if (typeof financeData === 'undefined' || !Array.isArray(financeData)) return;
 
     const data = loadFinanceSubcats();
     let changed = false;
 
+    // Убираем старые служебные подкатегории вида «Склад: Цемент»,
+    // которые накопились от записей склада.
+    ['work', 'materials'].forEach(function (bucket) {
+        const before = data[bucket].length;
+        data[bucket] = data[bucket].filter(function (c) {
+            return !isSystemFinanceCategory(c);
+        });
+        if (data[bucket].length !== before) changed = true;
+    });
+
     financeData.forEach(function (r) {
         if (!r || r.voided) return;
         const bucket = r.bucket === 'materials' ? 'materials' : 'work';
         const name = String(r.category || '').trim();
         if (!name) return;
+        if (isSystemFinanceCategory(name)) return;
 
         const exists = data[bucket].some(function (c) {
             return c.toLowerCase() === name.toLowerCase();
@@ -1166,7 +1180,9 @@ function renderFinanceSubcats() {
     if (!input || !bucketEl) return;
 
     const bucket = bucketEl.value === 'materials' ? 'materials' : 'work';
-    const list = loadFinanceSubcats()[bucket] || [];
+    const list = (loadFinanceSubcats()[bucket] || []).filter(function (c) {
+        return !isSystemFinanceCategory(c);
+    });
 
     const dl = document.getElementById('fin-subcats');
     if (dl) {
@@ -2213,14 +2229,15 @@ function processVoiceCommand(text) {
         }
 
         if (currentMicMode === 'warehouse') {
-            if (wantsShare) {
-                statusDiv.innerText = 'PDF склада пока только сохраняется.';
-                speak('PDF склада только сохраняется');
+            if (wantsShare && typeof shareWarehousePDF === 'function') {
+                statusDiv.innerText = 'Отправляю PDF склада...';
+                speak('Отправляю');
+                shareWarehousePDF();
             } else {
                 statusDiv.innerText = 'Сохраняю PDF склада...';
                 speak('Сохраняю');
+                if (typeof exportWarehousePDF === 'function') exportWarehousePDF();
             }
-            if (typeof exportWarehousePDF === 'function') exportWarehousePDF();
             return;
         }
 
@@ -4960,18 +4977,23 @@ function refreshWhUnitOptions(baseUnit, conversions) {
             }
         });
     }
-    const defaults = ['шт.', 'меш.', 'кг', 'м.', 'м2'];
+    const defaults = ['шт.', 'кг', 'г', 'т', 'м.', 'м2', 'м3', 'пг.м', 'меш.', 'рул.', 'л.', 'уп.', 'компл.', 'ведро', 'банка', 'лист'];
+    const labels = {
+        'т': 'тонна', 'м2': 'м²', 'м3': 'м³', 'пг.м': 'пог. м',
+        'меш.': 'мешок', 'рул.': 'рулон', 'л.': 'литр', 'уп.': 'упаковка'
+    };
     const opts = [];
     if (baseUnit) opts.push(baseUnit);
     (conversions || []).forEach(c => { if (c.unit && !opts.includes(c.unit)) opts.push(c.unit); });
     defaults.forEach(u => { if (!opts.includes(u)) opts.push(u); });
     const current = sel.value;
-    sel.innerHTML = opts.map(u => '<option value="' + u + '">' + u + '</option>').join('');
+    sel.innerHTML = opts.map(u => '<option value="' + u + '">' + (labels[u] || u) + '</option>').join('');
     if (opts.includes(current)) sel.value = current;
 }
 
 /* ---------- Рендер склада ---------- */
 function renderWarehouse() {
+    syncWarehouseLinkToggle();
     if (window.WhCore) WhCore.migrate();
 
     const box = document.getElementById('warehouse-list');
@@ -5645,14 +5667,21 @@ function createWarehousePdfHtml() {
     </div>`;
 }
 
-async function exportWarehousePDF() {
-    if (!window.jspdf || !window.html2canvas) { alert('Библиотеки для PDF не загружены.'); return; }
+async function buildWarehousePdfBase64() {
+    if (!window.jspdf || !window.html2canvas) {
+        throw new Error('Библиотеки для PDF не загружены.');
+    }
+
     let pdfData = [];
-    try { pdfData = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || []; } catch (e) { pdfData = []; }
+    try {
+        pdfData = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
+    } catch (e) {
+        pdfData = [];
+    }
     if (!Array.isArray(pdfData)) pdfData = [];
-    pdfData = pdfData.filter(i => !i.archived);
+    pdfData = pdfData.filter(function (i) { return !i.archived; });
+
     const pdfTotal = getWarehouseTotal(pdfData);
-    logStatus('PDF: материалов ' + pdfData.length + ', итог ' + pdfTotal.toLocaleString('ru-RU') + ' ' + currencySymbol());
 
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF('p', 'mm', 'a4');
@@ -5672,7 +5701,6 @@ async function exportWarehousePDF() {
 
     try {
         const canvas = await html2canvas(tempDiv, { scale: 2, backgroundColor: '#ffffff' });
-        document.body.removeChild(tempDiv);
 
         const pxPerMm = canvas.width / usableWidth;
         const pageContentHeightPx = (pageHeight - margin * 2) * pxPerMm;
@@ -5693,13 +5721,46 @@ async function exportWarehousePDF() {
             pageIndex++;
         }
 
-        const pdfBase64 = doc.output('datauristring');
+        return {
+            base64: doc.output('datauristring'),
+            total: pdfTotal,
+            count: pdfData.length
+        };
+    } finally {
+        if (tempDiv.parentNode) tempDiv.parentNode.removeChild(tempDiv);
+    }
+}
+
+async function exportWarehousePDF() {
+    try {
+        const pdf = await buildWarehousePdfBase64();
+
         if (window.AndroidApp && window.AndroidApp.savePdf) {
-            window.AndroidApp.savePdf(pdfBase64);
+            window.AndroidApp.savePdf(pdf.base64);
         } else {
-            doc.save(`Склад_${new Date().getTime()}.pdf`);
+            const link = document.createElement('a');
+            link.href = pdf.base64;
+            link.download = 'Склад_' + Date.now() + '.pdf';
+            link.click();
         }
-        logStatus('PDF сохранен! Итог: ' + pdfTotal.toLocaleString('ru-RU') + ' ' + currencySymbol());
+
+        logStatus('PDF сохранен! Итог: ' + pdf.total.toLocaleString('ru-RU') + ' ' + currencySymbol());
+    } catch (error) {
+        logStatus('Ошибка PDF: ' + error.message);
+        alert('Ошибка при создании PDF: ' + error.message);
+    }
+}
+
+async function shareWarehousePDF() {
+    try {
+        const pdf = await buildWarehousePdfBase64();
+
+        if (window.AndroidApp && window.AndroidApp.sharePdf) {
+            window.AndroidApp.sharePdf(pdf.base64);
+            logStatus('PDF склада отправлен');
+        } else {
+            alert('Отправка PDF недоступна на этом устройстве');
+        }
     } catch (error) {
         logStatus('Ошибка PDF: ' + error.message);
         alert('Ошибка при создании PDF: ' + error.message);
@@ -6439,12 +6500,13 @@ function financeNorm(value) {
 
 function financeSourceTag(item) {
     const low = financeNorm(item.category);
+    const system = /^(склад|продажа|возврат)(\s*:|$)/.test(low);
 
-    if (item.source === 'warehouse' || item.opId || low.indexOf('склад:') === 0) {
-        return low.indexOf('склад:') === 0 ? '' : ' (склад)';
+    if (item.source === 'warehouse' || item.opId) {
+        return system ? '' : ' (склад)';
     }
 
-    if (item.source === 'estimate' || item.estimateId || low.indexOf('смета:') === 0) {
+    if (item.source === 'estimate' || item.estimateId) {
         return low.indexOf('смета:') === 0 ? '' : ' (смета)';
     }
 
@@ -6742,39 +6804,25 @@ function renderFinance() {
     scheduleVoiceGrammar();
 }
 
-/* ---------- Тумблер «Записывать закупки со склада в финансы» ---------- */
-function ensureWarehouseLinkToggle() {
-    const settingsView = document.getElementById('view-settings');
-    if (!settingsView) return;
-    if (document.getElementById('setting-link-wh')) return;
+/* ---------- Тумблер «Закупки → финансы» на экране склада ---------- */
+function syncWarehouseLinkToggle() {
+    const cb = document.getElementById('wh-link-finance');
+    if (!cb) return;
 
-    const autosaveCb = document.getElementById('setting-autosave');
-    if (!autosaveCb) return;
-
-    let card = autosaveCb;
-    while (card && card !== settingsView) {
-        const st = window.getComputedStyle(card);
-        if (st.borderRadius !== '0px' && st.background.includes('rgb') && parseInt(st.paddingTop) >= 10) break;
-        card = card.parentElement;
-    }
-    const cardFinal = (card && card !== settingsView) ? card : autosaveCb.parentElement;
-
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'display:flex;align-items:center;gap:12px;padding:14px 16px;background:#151515;border:1px solid #333;border-radius:10px;margin-top:12px;';
-    wrap.innerHTML = '<input type="checkbox" id="setting-link-wh" style="width:20px;height:20px;accent-color:#00c2ff;flex-shrink:0;">' +
-        '<label for="setting-link-wh" style="color:#ccc;font-size:14px;cursor:pointer;">Записывать закупки со склада в финансы</label>';
-
-    if (cardFinal.parentNode) cardFinal.parentNode.insertBefore(wrap, cardFinal.nextSibling);
-    else settingsView.appendChild(wrap);
-
-    const cb = document.getElementById('setting-link-wh');
     cb.checked = settings.linkWarehouseToFinance !== false;
+
+    if (cb.dataset.bound === '1') return;
+    cb.dataset.bound = '1';
+
     cb.addEventListener('change', function () {
         settings.linkWarehouseToFinance = this.checked;
         localStorage.setItem('my_settings', JSON.stringify(settings));
-        statusDiv.innerText = this.checked ? '✅ Связка склад → финансы ВКЛ' : '❌ Связка склад → финансы ВЫКЛ';
+
+        statusDiv.innerText = this.checked
+            ? '✅ Закупки со склада пойдут в финансы'
+            : '❌ Закупки останутся только на складе';
         statusDiv.style.color = this.checked ? '#00ff88' : '#ff4444';
-        setTimeout(() => { statusDiv.innerText = ''; }, 2000);
+        setTimeout(function () { statusDiv.innerText = ''; }, 2200);
     });
 }
 
@@ -8029,11 +8077,23 @@ window.toggleSmetaMenu = function (event) {
     if (event) event.stopPropagation();
     const menu = document.getElementById('smeta-menu');
     if (menu) menu.classList.toggle('hidden');
+    const whMenu = document.getElementById('wh-menu');
+    if (whMenu) whMenu.classList.add('hidden');
+};
+
+window.toggleWhMenu = function (event) {
+    if (event) event.stopPropagation();
+    const menu = document.getElementById('wh-menu');
+    if (menu) menu.classList.toggle('hidden');
+    const smetaMenu = document.getElementById('smeta-menu');
+    if (smetaMenu) smetaMenu.classList.add('hidden');
 };
 
 document.addEventListener('click', function () {
     const menu = document.getElementById('smeta-menu');
     if (menu && !menu.classList.contains('hidden')) menu.classList.add('hidden');
+    const whMenu = document.getElementById('wh-menu');
+    if (whMenu && !whMenu.classList.contains('hidden')) whMenu.classList.add('hidden');
 });
 
 window.clearWorkForm = function () {
@@ -8050,6 +8110,19 @@ window.clearWorkForm = function () {
 
     const menu = document.getElementById('smeta-menu');
     if (menu) menu.classList.add('hidden');
+};
+
+window.clearWarehouseForm = function () {
+    if (typeof cancelEditWarehouse === 'function') cancelEditWarehouse();
+
+    const cat = document.getElementById('wh-category');
+    if (cat) cat.value = 'Без категории';
+
+    const menu = document.getElementById('wh-menu');
+    if (menu) menu.classList.add('hidden');
+
+    statusDiv.innerText = 'Поля склада очищены';
+    setTimeout(function () { statusDiv.innerText = ''; }, 1500);
 };
 
 /* ---------- Статистика на главной ---------- */

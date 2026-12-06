@@ -318,7 +318,17 @@
         <div class="global-object-badge" id="badge-warehouse">Загрузка...</div>
     </div>
     <div class="container">
-        <h2>Склад материалов</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
+            <h2 style="margin:0;">Склад материалов</h2>
+            <div style="position:relative;">
+                <button type="button" onclick="toggleWhMenu(event)" style="background:#151515; border:1px solid #333; color:#fff; border-radius:10px; width:40px; height:40px; font-size:20px; cursor:pointer;">⋮</button>
+                <div id="wh-menu" class="hidden" style="position:absolute; right:0; top:46px; background:#1a1a1a; border:1px solid #333; border-radius:12px; padding:6px; z-index:60; min-width:240px; box-shadow:0 8px 24px rgba(0,0,0,0.6);">
+                    <button type="button" onclick="openMaterialsRef()" style="display:block; width:100%; text-align:left; background:none; border:none; color:#fff; padding:10px 12px; font-size:14px; cursor:pointer;">📚 Справочник материалов</button>
+                    <button type="button" onclick="clearWarehouseForm()" style="display:block; width:100%; text-align:left; background:none; border:none; color:#9ea7b3; padding:10px 12px; font-size:14px; cursor:pointer;">🧹 Очистить поля</button>
+                    <button type="button" onclick="clearMovementsTmp()" style="display:block; width:100%; text-align:left; background:none; border:none; color:#ff6b6b; padding:10px 12px; font-size:14px; cursor:pointer;">🗑 Очистить объект</button>
+                </div>
+            </div>
+        </div>
 
         <div id="wh-warning-block" style="display: none; background: rgba(255,68,68,0.1); border: 1px solid #ff4444; border-radius: 12px; padding: 15px; margin-bottom: 15px; color: #ff4444; font-size: 14px;">
             <b>⚠️ Внимание! Заканчивается:</b>
@@ -342,10 +352,20 @@
             </div>
         </div>
 
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; background:#151515; border:1px solid #2e2e35; border-radius:14px; padding:12px 14px; margin-bottom:12px;">
+            <div style="min-width:0;">
+                <div style="color:#fff; font-size:14px; font-weight:bold;">Учитывать закупки в финансах</div>
+                <div style="color:#8a8a8a; font-size:12px; margin-top:2px;">Вкл — расход «Склад» в журнале. Выкл — только количество на складе.</div>
+            </div>
+            <label class="switch" style="flex-shrink:0;">
+                <input type="checkbox" id="wh-link-finance">
+                <span class="slider round"></span>
+            </label>
+        </div>
+
         <div class="divider" style="display: flex; justify-content: space-between; align-items: center; gap:8px;">
             <span>ДОБАВИТЬ МАТЕРИАЛ</span>
             <div style="display:flex; gap:8px; align-items:center;">
-                <button onclick="openMaterialsRef()" title="Справочник материалов" style="background:#222; color:#00c2ff; border-radius:8px; padding:6px 12px; cursor:pointer; font-size:13px; white-space:nowrap;">📚</button>
                 <button onclick="openCategoryManager()" style="background: #222; color: #00c2ff; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; white-space: nowrap;">добавить Категорию</button>
             </div>
         </div>
@@ -403,8 +423,8 @@
             <div class="list-header-row">
                 <h3 class="list-header" style="margin: 0;">Остатки на складе</h3>
                 <div style="display:flex; gap:8px;">
-                    <button class="btn-pdf-small" onclick="exportWarehousePDF()">📄 PDF</button>
-                    <button class="btn-pdf-small" onclick="clearMovementsTmp()" style="background:#555;">Очистить объект</button>
+                    <button class="btn-pdf-small" onclick="exportWarehousePDF()">Сохранить PDF</button>
+                    <button class="btn-pdf-small" onclick="shareWarehousePDF()" style="background:#555;">Отправить PDF</button>
                 </div>
             </div>
 
@@ -504,8 +524,8 @@
         <h3 class="list-header">Текущая смета</h3><div id="estimate-list"></div>
         <div class="total-row" id="total-row" style="display: none;"><span>Итого:</span><span id="total-sum">0 <span class="cur-symbol">₽</span></span></div>
         <div class="export-buttons" id="export-buttons" style="display: none;">
-            <button class="btn-export btn-pdf" onclick="downloadPDF()">📄 PDF</button>
-            <button class="btn-export btn-share" onclick="shareEstimate()">📤 Отправить</button>
+            <button class="btn-export btn-pdf" onclick="downloadPDF()">Сохранить PDF</button>
+            <button class="btn-export btn-share" onclick="shareEstimate()">Отправить PDF</button>
         </div>
     </div>
 </div>

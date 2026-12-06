@@ -204,6 +204,15 @@
         return row.id;
     }
 
+    function financeLinkEnabled() {
+        try {
+            const s = JSON.parse(localStorage.getItem('my_settings')) || {};
+            return s.linkWarehouseToFinance !== false;
+        } catch (e) {
+            return true;
+        }
+    }
+
     function voidFinance(financeId) {
         if (!financeId) return;
         const arr = getFinance();
@@ -280,24 +289,32 @@
 
         /* деньги */
         let financeId = null;
-        if (type === 'in' && op.paid && unitCost > 0) {
-            financeId = addFinance({
-                type: 'expense', bucket: 'materials',
-                category: 'Склад: ' + item.name,
-                amount: r2(qty * unitCost), opId: op.id
-            });
-        } else if (type === 'sale' && salePrice > 0) {
-            financeId = addFinance({
-                type: 'income', bucket: 'materials',
-                category: 'Продажа: ' + item.name,
-                amount: r2(qty * salePrice), opId: op.id
-            });
-        } else if (type === 'return' && unitCost > 0) {
-            financeId = addFinance({
-                type: 'income', bucket: 'materials',
-                category: 'Возврат: ' + item.name,
-                amount: r2(qty * unitCost), opId: op.id
-            });
+
+        if (financeLinkEnabled()) {
+            const itemComment = item.name + ', ' + Math.abs(qty) + ' ' + (item.unit || '');
+
+            if (type === 'in' && op.paid && unitCost > 0) {
+                financeId = addFinance({
+                    type: 'expense', bucket: 'materials',
+                    category: 'Склад',
+                    comment: itemComment,
+                    amount: r2(qty * unitCost), opId: op.id
+                });
+            } else if (type === 'sale' && salePrice > 0) {
+                financeId = addFinance({
+                    type: 'income', bucket: 'materials',
+                    category: 'Продажа',
+                    comment: itemComment,
+                    amount: r2(qty * salePrice), opId: op.id
+                });
+            } else if (type === 'return' && unitCost > 0) {
+                financeId = addFinance({
+                    type: 'income', bucket: 'materials',
+                    category: 'Возврат',
+                    comment: itemComment,
+                    amount: r2(qty * unitCost), opId: op.id
+                });
+            }
         }
 
         if (financeId) {
