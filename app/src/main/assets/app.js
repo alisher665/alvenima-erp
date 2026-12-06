@@ -8708,10 +8708,7 @@ function openVoiceHelp() {
 
     let html = '';
     html += voiceHelpSection('Как пользоваться', [
-        ['Скажи «Помощь»', 'открыть эту шпаргалку'],
-        ['Скажи команду', 'например «Открой финансы»'],
-        ['Отвечай на вопросы', '«Да», «Нет», сумму, «Расход»'],
-        ['Если сказали «Данные вставлены»', 'скажи «Сохрани»']
+        ['Скажи «Помощь»', 'открыть эту шпаргалку']
     ]);
     html += voiceHelpSection(screen, VOICE_HELP[view] || VOICE_HELP.home);
     html += voiceHelpSection('Общие', VOICE_HELP.common);

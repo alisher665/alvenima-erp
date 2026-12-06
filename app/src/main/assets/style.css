@@ -814,20 +814,20 @@ box-shadow: none;
     left: 150%;
 }
 
-/* Плашка с названием объекта на внутренних экранах */
+/* Название объекта на внутренних экранах — без плашки и выделения */
 .global-object-badge {
-    background: rgba(0, 194, 255, 0.1);
-    border: 1px solid #00c2ff;
+    background: none;
+    border: none;
     color: #00c2ff;
-    padding: 6px 12px;
-    border-radius: 20px;
+    padding: 0;
+    border-radius: 0;
     font-size: 16px;
     font-weight: bold;
     max-width: 60%;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    box-shadow: 0 0 10px rgba(0, 194, 255, 0.2);
+    box-shadow: none;
 }
 /* ==========================================
    НОВЫЕ СТИЛИ ДЛЯ СКЛАДА (ФИЛЬТРЫ И КАТЕГОРИИ)
