@@ -2558,6 +2558,12 @@
                         '<span style="color:#00c2ff;font-size:12px;font-weight:700;">НАСТРОЙКИ ОБЛАКА</span>' +
                         '<button id="cloud-hide-setup" type="button" style="background:none;border:none;color:#8a8a8a;font-size:12px;cursor:pointer;">Скрыть</button>' +
                     '</div>' +
+                    '<div class="cloud-label" style="margin-top:0;">Быстрый выбор облака</div>' +
+                    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">' +
+                        '<button type="button" data-cloud-preset="yandex" style="padding:7px 10px;border-radius:8px;border:1px solid #00c2ff;background:#0d2a33;color:#00c2ff;font-size:12px;font-weight:700;cursor:pointer;">Яндекс.Диск</button>' +
+                        '<button type="button" data-cloud-preset="mailru" style="padding:7px 10px;border-radius:8px;border:1px solid #444;background:#222;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">Облако Mail.ru</button>' +
+                        '<button type="button" data-cloud-preset="custom" style="padding:7px 10px;border-radius:8px;border:1px solid #444;background:#222;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">Свой сервер</button>' +
+                    '</div>' +
                     '<div class="cloud-label">Адрес WebDAV</div>' +
                     '<input id="cloud-url" class="cloud-input" type="url" value="https://webdav.yandex.ru" autocomplete="off">' +
                     '<div class="cloud-label">Логин</div>' +
@@ -2599,6 +2605,14 @@
         addPasswordToggle('cloud-app-password');
         addPasswordToggle('cloud-backup-password');
         addPasswordToggle('cloud-backup-password2');
+
+        document.querySelectorAll('[data-cloud-preset]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                if (typeof window.applyCloudPreset === 'function') {
+                    window.applyCloudPreset(btn.getAttribute('data-cloud-preset'));
+                }
+            });
+        });
 
         const editSetup = document.getElementById('cloud-edit-setup');
         if (editSetup) editSetup.addEventListener('click', function () {
@@ -3252,6 +3266,7 @@
 
         localStorage.removeItem('cloud_last_backup');
         localStorage.removeItem('cloud_setup_tip_v1');
+        localStorage.removeItem('cloud_wizard_seen_v1');
         autoTried = false;
         setSetupCollapsed(false, '');
         const versions = document.getElementById('cloud-versions');
@@ -3604,4 +3619,420 @@
     };
 
     window.voiceNavigate.__reportsVoiceWrapped = true;
+})();
+
+/* ============================================================
+   Мастер настройки облака: 4 шага для первого раза.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    let cwStep = 1;
+    let cwProvider = 'yandex';
+
+    function injectStyles() {
+        if (document.getElementById('cloud-wizard-style')) return;
+        const st = document.createElement('style');
+        st.id = 'cloud-wizard-style';
+        st.textContent = `
+#cloud-wizard {
+    position: fixed;
+    inset: 0;
+    z-index: 10085;
+    background: #0b0b0b;
+    color: #fff;
+    display: none;
+    flex-direction: column;
+}
+#cloud-wizard.open { display: flex; }
+.cw-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px 16px;
+    border-bottom: 1px solid #222;
+    flex-shrink: 0;
+}
+.cw-title { font-size: 17px; font-weight: 700; }
+.cw-skip {
+    background: none;
+    border: none;
+    color: #8a8a8a;
+    font-size: 13px;
+    cursor: pointer;
+}
+.cw-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 16px 40px;
+}
+.cw-step {
+    color: #00c2ff;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    margin-bottom: 8px;
+}
+.cw-h {
+    color: #fff;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.3;
+    margin-bottom: 10px;
+}
+.cw-text {
+    color: #c8c8c8;
+    font-size: 14px;
+    line-height: 1.55;
+}
+.cw-list {
+    margin: 12px 0 0;
+    padding-left: 18px;
+    color: #c8c8c8;
+    font-size: 13px;
+    line-height: 1.6;
+}
+.cw-list li { margin-bottom: 6px; }
+.cw-note {
+    background: #0d1f26;
+    border: 1px solid #1f4a57;
+    border-radius: 12px;
+    color: #9fd8e8;
+    font-size: 12px;
+    line-height: 1.5;
+    padding: 10px 12px;
+    margin-top: 14px;
+}
+.cw-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 22px;
+}
+.cw-btn {
+    width: 100%;
+    padding: 13px;
+    border-radius: 10px;
+    border: 1px solid #444;
+    background: #222;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.cw-btn.primary {
+    background: #0d2a33;
+    border-color: #00c2ff;
+    color: #00c2ff;
+}
+.cw-btn.ghost {
+    background: none;
+    border: none;
+    color: #8a8a8a;
+    font-size: 13px;
+}
+`;
+        document.head.appendChild(st);
+    }
+
+    function ensureWizard() {
+        injectStyles();
+        if (document.getElementById('cloud-wizard')) return;
+
+        const div = document.createElement('div');
+        div.id = 'cloud-wizard';
+        div.innerHTML =
+            '<div class="cw-header">' +
+                '<div class="cw-title">Мастер настройки</div>' +
+                '<button id="cw-skip" type="button" class="cw-skip">Пропустить</button>' +
+            '</div>' +
+            '<div class="cw-content" id="cw-content"></div>';
+
+        document.body.appendChild(div);
+
+        const skip = document.getElementById('cw-skip');
+        if (skip) skip.addEventListener('click', closeWizard);
+    }
+
+    function renderStep() {
+        const box = document.getElementById('cw-content');
+        if (!box) return;
+
+        if (cwStep === 1) {
+            box.innerHTML =
+                '<div class="cw-step">ШАГ 1 ИЗ 4</div>' +
+                '<div class="cw-h">Что такое облачная копия</div>' +
+                '<div class="cw-text">Это резервная копия всех данных приложения в вашем облаке: объекты, сметы, склад, финансы, дневник, напоминания и фотоотчёты.</div>' +
+                '<ul class="cw-list">' +
+                    '<li>Если телефон потеряется — данные можно восстановить.</li>' +
+                    '<li>Копия создаётся вручную или раз в день при открытии приложения.</li>' +
+                    '<li>Данные шифруются паролем, который придумываете вы.</li>' +
+                '</ul>' +
+                '<div class="cw-note">Нужен аккаунт Яндекс.Диска или другого облака с поддержкой WebDAV.</div>' +
+                '<div class="cw-buttons">' +
+                    '<button id="cw-next" type="button" class="cw-btn primary">Начать настройку</button>' +
+                    '<button id="cw-later" type="button" class="cw-btn ghost">Настроить позже</button>' +
+                '</div>';
+
+            document.getElementById('cw-next').addEventListener('click', function () {
+                cwStep = 2;
+                renderStep();
+            });
+            document.getElementById('cw-later').addEventListener('click', closeWizard);
+            return;
+        }
+
+        if (cwStep === 2) {
+            box.innerHTML =
+                '<div class="cw-step">ШАГ 2 ИЗ 4</div>' +
+                '<div class="cw-h">Где хранить копию</div>' +
+                '<div class="cw-text">Выберите облако. Адрес подставится сам, вводить его вручную не нужно.</div>' +
+                '<div class="cw-buttons">' +
+                    '<button id="cw-yandex" type="button" class="cw-btn primary">Яндекс.Диск</button>' +
+                    '<button id="cw-mailru" type="button" class="cw-btn">Облако Mail.ru</button>' +
+                    '<button id="cw-custom" type="button" class="cw-btn">Свой сервер (Nextcloud, NAS)</button>' +
+                    '<button id="cw-back" type="button" class="cw-btn ghost">← Назад</button>' +
+                '</div>' +
+                '<div class="cw-note">Для Яндекс.Диска нужен тариф Яндекс 360. Для Mail.ru — пароль для внешнего приложения.</div>';
+
+            document.getElementById('cw-yandex').addEventListener('click', function () {
+                cwProvider = 'yandex';
+                if (typeof window.applyCloudPreset === 'function') window.applyCloudPreset('yandex');
+                cwStep = 3;
+                renderStep();
+            });
+            document.getElementById('cw-mailru').addEventListener('click', function () {
+                cwProvider = 'mailru';
+                if (typeof window.applyCloudPreset === 'function') window.applyCloudPreset('mailru');
+                cwStep = 3;
+                renderStep();
+            });
+            document.getElementById('cw-custom').addEventListener('click', function () {
+                cwProvider = 'custom';
+                if (typeof window.applyCloudPreset === 'function') window.applyCloudPreset('custom');
+                cwStep = 3;
+                renderStep();
+            });
+            document.getElementById('cw-back').addEventListener('click', function () {
+                cwStep = 1;
+                renderStep();
+            });
+            return;
+        }
+
+        if (cwStep === 3) {
+            let title = 'Где взять пароль';
+            let content = '';
+
+            if (cwProvider === 'mailru') {
+                title = 'Пароль для Mail.ru';
+                content =
+                    '<div class="cw-text">Нужен <b>пароль для внешнего приложения</b>, не обычный пароль от почты.</div>' +
+                    '<ol class="cw-list">' +
+                        '<li>Откройте настройки почты Mail.ru.</li>' +
+                        '<li>Безопасность → Способы входа → Пароли для внешних приложений.</li>' +
+                        '<li>Создайте пароль, тип — <b>Полный доступ к Облаку</b>.</li>' +
+                        '<li>Скопируйте пароль.</li>' +
+                    '</ol>' +
+                    '<div class="cw-note">Логин — полная почта, например name@mail.ru. Адрес уже подставлен: https://webdav.cloud.mail.ru.</div>';
+            } else if (cwProvider === 'custom') {
+                title = 'Данные вашего сервера';
+                content =
+                    '<div class="cw-text">Возьмите данные в вашем облаке или у администратора сервера.</div>' +
+                    '<ul class="cw-list">' +
+                        '<li>Адрес WebDAV — обычно начинается с https://</li>' +
+                        '<li>Логин</li>' +
+                        '<li>Пароль приложения или пароль WebDAV</li>' +
+                    '</ul>' +
+                    '<div class="cw-note">Для Nextcloud адрес часто такой: https://cloud.example.com/remote.php/dav/files/username/</div>';
+            } else {
+                content =
+                    '<div class="cw-text">Обычный пароль от почты не подойдёт. Нужен <b>пароль приложения</b>.</div>' +
+                    '<ol class="cw-list">' +
+                        '<li>Откройте <b>id.yandex.ru</b>.</li>' +
+                        '<li>Безопасность → Доступ к данным → Пароли приложений.</li>' +
+                        '<li>Создать пароль → тип <b>Файлы WebDAV</b>.</li>' +
+                        '<li>Название: <b>ALVENIMA</b>.</li>' +
+                        '<li>Скопируйте пароль — он показывается один раз.</li>' +
+                    '</ol>' +
+                    '<div class="cw-note">Логин — полная почта, например name@yandex.ru.</div>';
+            }
+
+            box.innerHTML =
+                '<div class="cw-step">ШАГ 3 ИЗ 4</div>' +
+                '<div class="cw-h">' + title + '</div>' +
+                content +
+                '<div class="cw-buttons">' +
+                    '<button id="cw-next" type="button" class="cw-btn primary">Я создал пароль</button>' +
+                    '<button id="cw-back" type="button" class="cw-btn ghost">← Назад</button>' +
+                '</div>';
+
+            document.getElementById('cw-next').addEventListener('click', function () {
+                cwStep = 4;
+                renderStep();
+            });
+            document.getElementById('cw-back').addEventListener('click', function () {
+                cwStep = 2;
+                renderStep();
+            });
+            return;
+        }
+
+        box.innerHTML =
+            '<div class="cw-step">ШАГ 4 ИЗ 4</div>' +
+            '<div class="cw-h">Заполните данные</div>' +
+            '<div class="cw-text">Сейчас откроется форма. Заполните:</div>' +
+            '<ul class="cw-list">' +
+                '<li><b>Логин</b> — полная почта, как в Яндекс ID.</li>' +
+                '<li><b>Пароль приложения</b> — тот, что создали на прошлом шаге.</li>' +
+                '<li><b>Пароль шифрования</b> — придумайте и запишите. Восстановить его нельзя.</li>' +
+            '</ul>' +
+            '<div class="cw-buttons">' +
+                '<button id="cw-finish" type="button" class="cw-btn primary">Перейти к форме</button>' +
+                '<button id="cw-back" type="button" class="cw-btn ghost">← Назад</button>' +
+            '</div>';
+
+        document.getElementById('cw-finish').addEventListener('click', function () {
+            closeWizard();
+
+            const setup = document.getElementById('cloud-setup-card');
+            if (setup) setup.style.display = 'block';
+            const summary = document.getElementById('cloud-connected-summary');
+            if (summary) summary.style.display = 'none';
+            const note = document.getElementById('cloud-setup-note');
+            if (note) note.style.display = 'block';
+
+            const url = document.getElementById('cloud-url');
+            const login = document.getElementById('cloud-login');
+            if (url && !url.value.trim()) {
+                try { url.focus(); } catch (e) {}
+            } else if (login) {
+                try { login.focus(); } catch (e) {}
+            }
+
+            const card = document.getElementById('cloud-setup-card');
+            if (card) {
+                try { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+                catch (e) {}
+            }
+        });
+
+        document.getElementById('cw-back').addEventListener('click', function () {
+            cwStep = 3;
+            renderStep();
+        });
+    }
+
+    window.applyCloudPreset = function (type) {
+        const url = document.getElementById('cloud-url');
+        if (!url) return;
+
+        if (type === 'yandex') {
+            url.value = 'https://webdav.yandex.ru';
+        } else if (type === 'mailru') {
+            url.value = 'https://webdav.cloud.mail.ru';
+        } else {
+            url.value = '';
+            try { url.focus(); } catch (e) {}
+        }
+
+        const login = document.getElementById('cloud-login');
+        if (login) {
+            login.placeholder = type === 'yandex'
+                ? 'name@yandex.ru'
+                : (type === 'mailru' ? 'name@mail.ru' : '');
+        }
+    };
+
+    function showWizard() {
+        ensureWizard();
+        localStorage.setItem('cloud_wizard_seen_v1', '1');
+        cwStep = 1;
+        renderStep();
+        const w = document.getElementById('cloud-wizard');
+        if (w) w.classList.add('open');
+    }
+
+    function closeWizard() {
+        const w = document.getElementById('cloud-wizard');
+        if (w) w.classList.remove('open');
+    }
+
+    function ensureWizardButton() {
+        const screen = document.getElementById('cloud-backup-screen');
+        if (!screen || document.getElementById('cloud-wizard-open')) return;
+
+        const content = screen.querySelector('.cloud-content');
+        if (!content) return;
+
+        const btn = document.createElement('button');
+        btn.id = 'cloud-wizard-open';
+        btn.type = 'button';
+        btn.textContent = '🧭 Мастер настройки';
+        btn.style.cssText = 'width:100%;padding:12px;margin-bottom:12px;border-radius:12px;border:1px solid #00c2ff;background:#0d2a33;color:#00c2ff;font-size:14px;font-weight:700;cursor:pointer;';
+        btn.addEventListener('click', showWizard);
+        content.insertBefore(btn, content.firstChild);
+    }
+
+    window.showCloudWizard = showWizard;
+    window.closeCloudWizard = closeWizard;
+
+    const previousOpen = window.openCloudBackup;
+    if (typeof previousOpen === 'function') {
+        window.openCloudBackup = function () {
+            const result = previousOpen.apply(this, arguments);
+            setTimeout(ensureWizardButton, 80);
+            return result;
+        };
+    }
+
+    const previousStatus = window.onCloudStatusResult;
+    window.onCloudStatusResult = function (ok, message, data) {
+        if (typeof previousStatus === 'function') {
+            try { previousStatus.apply(this, arguments); } catch (e) {}
+        }
+        if (!ok) return;
+
+        let status = {};
+        try { status = JSON.parse(data || '{}'); } catch (e) { status = {}; }
+
+        const screen = document.getElementById('cloud-backup-screen');
+        const open = screen && screen.classList.contains('open');
+        if (open && !status.configured && localStorage.getItem('cloud_wizard_seen_v1') !== '1') {
+            setTimeout(showWizard, 450);
+        }
+    };
+
+    document.addEventListener('DOMContentLoaded', function () {
+        setTimeout(ensureWizardButton, 500);
+    });
+    setTimeout(ensureWizardButton, 0);
+
+    function installWizardBack() {
+        const prev = window.handleAndroidBack;
+        if (typeof prev !== 'function' || prev.__cloudWizardBack) return;
+
+        const wrapped = function () {
+            const wizard = document.getElementById('cloud-wizard');
+            if (wizard && wizard.classList.contains('open')) {
+                closeWizard();
+                return true;
+            }
+            return prev.apply(this, arguments);
+        };
+        wrapped.__cloudWizardBack = true;
+        window.handleAndroidBack = wrapped;
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        setTimeout(installWizardBack, 0);
+    });
+    window.addEventListener('load', function () {
+        installWizardBack();
+        setTimeout(installWizardBack, 350);
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeWizard();
+    });
 })();
