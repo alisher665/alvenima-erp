@@ -102,6 +102,9 @@ public class MainActivity extends AppCompatActivity {
     // Режим выбора фото: "camera" или "gallery" (обновляется из JS через мост)
     private String captureMode = "gallery";
 
+    // Облачные резервные копии
+    private CloudBackupManager cloudBackupManager;
+
 
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -133,6 +136,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        cloudBackupManager = new CloudBackupManager(this);
 
         createNotificationChannel(); // Создаём канал уведомлений со звуком
 
@@ -421,8 +426,10 @@ public class MainActivity extends AppCompatActivity {
 
 
                 try {
+                    externalActivityActive = true;
                     startActivityForResult(intent, FILECHOOSER_RESULTCODE);
                 } catch (Exception e) {
+                    externalActivityActive = false;
                     mFilePathCallback = null;
                     return false;
                 }
@@ -596,6 +603,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQUEST_BARCODE_SCAN) {
+            externalActivityActive = false;
             if (resultCode == RESULT_OK && data != null) {
                 String code = data.getStringExtra(BarcodeScannerActivity.EXTRA_BARCODE);
                 if (code != null && !code.trim().isEmpty() && webView != null) {
@@ -611,6 +619,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         if (requestCode == FILECHOOSER_RESULTCODE) {
+            externalActivityActive = false;
             if (mFilePathCallback == null) {
                 super.onActivityResult(requestCode, resultCode, data);
                 return;
@@ -633,6 +642,16 @@ public class MainActivity extends AppCompatActivity {
         } else {
             super.onActivityResult(requestCode, resultCode, data);
         }
+    }
+
+    private void callCloudJs(String fn, CloudBackupManager.Result result) {
+        String js = "window." + fn + " && window." + fn + "("
+                + (result.ok ? "true" : "false") + ","
+                + JSONObject.quote(result.message == null ? "" : result.message) + ","
+                + JSONObject.quote(result.data == null ? "" : result.data) + ");";
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
     }
 
     public class WebAppInterface {
@@ -664,13 +683,63 @@ public class MainActivity extends AppCompatActivity {
             runOnUiThread(() -> {
                 try {
                     Intent intent = new Intent(MainActivity.this, BarcodeScannerActivity.class);
+                    externalActivityActive = true;
                     MainActivity.this.startActivityForResult(intent, REQUEST_BARCODE_SCAN);
                 } catch (Exception e) {
+                    externalActivityActive = false;
                     Toast.makeText(MainActivity.this,
                             "Не удалось открыть сканер: " + e.getMessage(),
                             Toast.LENGTH_LONG).show();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void cloudSaveConfig(String url, String login, String appPassword, String backupPassword) {
+            new Thread(() -> callCloudJs("onCloudConfigResult",
+                    cloudBackupManager.saveConfig(url, login, appPassword, backupPassword))).start();
+        }
+
+        @JavascriptInterface
+        public void cloudTest() {
+            new Thread(() -> callCloudJs("onCloudTestResult",
+                    cloudBackupManager.testConnection())).start();
+        }
+
+        @JavascriptInterface
+        public void cloudBackup(String json, boolean silent) {
+            new Thread(() -> callCloudJs("onCloudBackupResult",
+                    cloudBackupManager.backup(json, silent))).start();
+        }
+
+        @JavascriptInterface
+        public void cloudListVersions() {
+            new Thread(() -> callCloudJs("onCloudVersionsResult",
+                    cloudBackupManager.listVersions())).start();
+        }
+
+        @JavascriptInterface
+        public void cloudRestore(String name) {
+            new Thread(() -> callCloudJs("onCloudRestoreResult",
+                    cloudBackupManager.restore(name))).start();
+        }
+
+        @JavascriptInterface
+        public void cloudDeleteVersion(String name) {
+            new Thread(() -> callCloudJs("onCloudDeleteResult",
+                    cloudBackupManager.deleteVersion(name))).start();
+        }
+
+        @JavascriptInterface
+        public void cloudGetStatus() {
+            new Thread(() -> callCloudJs("onCloudStatusResult",
+                    cloudBackupManager.getStatus())).start();
+        }
+
+        @JavascriptInterface
+        public void cloudClearConfig() {
+            new Thread(() -> callCloudJs("onCloudClearResult",
+                    cloudBackupManager.clearConfig())).start();
         }
 
         @JavascriptInterface
@@ -792,8 +861,10 @@ public class MainActivity extends AppCompatActivity {
                     intent.setType("image/*");
                     intent.addCategory(Intent.CATEGORY_OPENABLE);
                 }
+                externalActivityActive = true;
                 startActivityForResult(intent, FILECHOOSER_RESULTCODE);
             } catch (Exception e) {
+                externalActivityActive = false;
                 Log.e(TAG, "setCaptureMode launch", e);
                 mFilePathCallback = null;
                 pendingCameraUri = null;
@@ -1245,11 +1316,14 @@ public class MainActivity extends AppCompatActivity {
 
     private boolean modelLoading = false;
     private boolean appIsVisible = true;
+    // Пока открыта камера/галерея/сканер, модель Vosk не выгружаем.
+    private boolean externalActivityActive = false;
 
     @Override
     protected void onResume() {
         super.onResume();
         appIsVisible = true;
+        externalActivityActive = false;
         modelUnloadHandler.removeCallbacks(modelUnloadTask);
         if (model == null) loadVoskModel();
     }
@@ -1259,13 +1333,15 @@ public class MainActivity extends AppCompatActivity {
         super.onPause();
         appIsVisible = false;
         modelUnloadHandler.removeCallbacks(modelUnloadTask);
-        modelUnloadHandler.postDelayed(modelUnloadTask, 3 * 60 * 1000);
+        if (!externalActivityActive) {
+            modelUnloadHandler.postDelayed(modelUnloadTask, 3 * 60 * 1000);
+        }
     }
 
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (!appIsVisible &&
+        if (!appIsVisible && !externalActivityActive &&
                 level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             modelUnloadHandler.removeCallbacks(modelUnloadTask);
             unloadVoskModel();

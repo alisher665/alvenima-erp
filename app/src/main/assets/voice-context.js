@@ -1648,3 +1648,1960 @@
         window.processVoiceCommand.__barcodeVoiceWrapped = true;
     }
 })();
+
+/* ============================================================
+   Справочник штрихкодов: список материалов, поиск,
+   привязка, замена и удаление кода.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    let catalogScanMode = null;
+
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function setStatus(text) {
+        const el = document.getElementById('status');
+        if (el) el.innerText = text;
+    }
+
+    function say(text) {
+        try { if (typeof window.speak === 'function') window.speak(text); } catch (e) {}
+    }
+
+    function whKey() {
+        try {
+            if (typeof getStorageKey === 'function') return getStorageKey('warehouse');
+        } catch (e) {}
+        return 'warehouse';
+    }
+
+    function readItems() {
+        try {
+            const data = JSON.parse(localStorage.getItem(whKey())) || [];
+            return Array.isArray(data) ? data : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function writeItems(items) {
+        localStorage.setItem(whKey(), JSON.stringify(items));
+    }
+
+    function codeOf(item) {
+        if (!item) return '';
+        if (item.barcode) return String(item.barcode).trim();
+        if (Array.isArray(item.barcodes) && item.barcodes.length) {
+            return String(item.barcodes[0] || '').trim();
+        }
+        return '';
+    }
+
+    function findByCode(code) {
+        const c = String(code || '').trim();
+        if (!c) return null;
+        return readItems().find(function (i) {
+            if (String(i.barcode || '').trim() === c) return true;
+            return Array.isArray(i.barcodes) && i.barcodes.map(function (x) {
+                return String(x).trim();
+            }).indexOf(c) !== -1;
+        }) || null;
+    }
+
+    function injectStyles() {
+        if (document.getElementById('barcode-catalog-style')) return;
+        const st = document.createElement('style');
+        st.id = 'barcode-catalog-style';
+        st.textContent = `
+#barcode-catalog {
+    position: fixed;
+    inset: 0;
+    z-index: 10065;
+    background: #0b0b0b;
+    color: #fff;
+    display: none;
+    flex-direction: column;
+}
+#barcode-catalog.open { display: flex; }
+
+.cat-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 16px;
+    border-bottom: 1px solid #222;
+    flex-shrink: 0;
+}
+.cat-back {
+    background: #222;
+    border: 1px solid #444;
+    color: #00c2ff;
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.cat-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #fff;
+}
+.cat-search-wrap {
+    padding: 12px 16px 6px;
+    flex-shrink: 0;
+}
+#barcode-catalog-search {
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid #333;
+    background: #151515;
+    color: #fff;
+    font-size: 14px;
+    box-sizing: border-box;
+    outline: none;
+}
+#barcode-catalog-search:focus { border-color: #00c2ff; }
+.cat-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 16px 8px;
+    flex-shrink: 0;
+}
+#barcode-catalog-scan {
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid #00c2ff;
+    background: #0d2a33;
+    color: #00c2ff;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+#barcode-catalog-count {
+    color: #8a8a8a;
+    font-size: 12px;
+    text-align: right;
+}
+.cat-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0 16px 40px;
+}
+.cat-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: #151515;
+    border: 1px solid #262626;
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+}
+.cat-main {
+    min-width: 0;
+    flex: 1;
+}
+.cat-name {
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.cat-meta {
+    color: #8a8a8a;
+    font-size: 12px;
+    margin-top: 2px;
+}
+.cat-code {
+    color: #7fd4ff;
+    font-size: 12px;
+    margin-top: 3px;
+    word-break: break-all;
+}
+.cat-code.empty { color: #777; }
+.cat-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+.cat-actions button {
+    background: #222;
+    border: 1px solid #444;
+    color: #00c2ff;
+    border-radius: 8px;
+    padding: 7px 8px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.cat-actions button.cat-del {
+    color: #ff6b6b;
+}
+.cat-row.highlight {
+    outline: 2px solid #00c2ff;
+    outline-offset: 1px;
+}
+.cat-empty {
+    color: #777;
+    text-align: center;
+    padding: 30px 10px;
+    font-size: 13px;
+    line-height: 1.5;
+}
+`;
+        document.head.appendChild(st);
+    }
+
+    function ensureCatalog() {
+        injectStyles();
+        if (document.getElementById('barcode-catalog')) return;
+
+        const div = document.createElement('div');
+        div.id = 'barcode-catalog';
+        div.innerHTML =
+            '<div class="cat-header">' +
+                '<button type="button" class="cat-back" onclick="closeBarcodeCatalog()">← Назад</button>' +
+                '<div class="cat-title">Справочник штрихкодов</div>' +
+            '</div>' +
+            '<div class="cat-search-wrap">' +
+                '<input id="barcode-catalog-search" type="search" placeholder="Поиск по названию или коду..." oninput="filterBarcodeCatalog(this.value)">' +
+            '</div>' +
+            '<div class="cat-toolbar">' +
+                '<button id="barcode-catalog-scan" type="button">📷 Сканировать код</button>' +
+                '<span id="barcode-catalog-count"></span>' +
+            '</div>' +
+            '<div id="barcode-catalog-list" class="cat-list"></div>';
+
+        document.body.appendChild(div);
+
+        const list = document.getElementById('barcode-catalog-list');
+        if (list) {
+            list.addEventListener('click', function (e) {
+                const btn = e.target.closest('button[data-act]');
+                if (!btn) return;
+                const row = btn.closest('.cat-row');
+                if (!row) return;
+                const id = row.getAttribute('data-id');
+                if (btn.getAttribute('data-act') === 'scan') {
+                    startCatalogScan({ type: 'attach', itemId: id });
+                } else if (btn.getAttribute('data-act') === 'delete') {
+                    removeCode(id);
+                }
+            });
+        }
+
+        const scanBtn = document.getElementById('barcode-catalog-scan');
+        if (scanBtn) {
+            scanBtn.addEventListener('click', function () {
+                startCatalogScan({ type: 'search' });
+            });
+        }
+    }
+
+    function renderCatalog() {
+        const list = document.getElementById('barcode-catalog-list');
+        if (!list) return;
+
+        const items = readItems()
+            .filter(function (i) { return !i.archived; })
+            .sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || ''), 'ru'); });
+
+        if (!items.length) {
+            list.innerHTML = '<div class="cat-empty">На складе пока нет материалов.<br>Добавьте материал — и привяжите к нему штрихкод.</div>';
+            const count = document.getElementById('barcode-catalog-count');
+            if (count) count.textContent = 'Материалов: 0';
+            return;
+        }
+
+        let withCode = 0;
+        let html = '';
+
+        items.forEach(function (item) {
+            const c = codeOf(item);
+            if (c) withCode++;
+
+            const search = [
+                item.name || '',
+                c || 'без кода',
+                item.unit || '',
+                item.category || ''
+            ].join(' ').toLowerCase();
+
+            html += '<div class="cat-row" data-id="' + esc(item.id) + '" data-search="' + esc(search) + '">' +
+                '<div class="cat-main">' +
+                    '<div class="cat-name">' + esc(item.name || '') + '</div>' +
+                    '<div class="cat-meta">' + esc(item.unit || '') + ' · остаток: ' + (Number(item.qty) || 0) + '</div>' +
+                    '<div class="cat-code' + (c ? '' : ' empty') + '">' + (c ? esc(c) : 'Код не привязан') + '</div>' +
+                '</div>' +
+                '<div class="cat-actions">' +
+                    '<button type="button" data-act="scan">' + (c ? '📷 Изменить' : '📷 Привязать') + '</button>' +
+                    (c ? '<button type="button" class="cat-del" data-act="delete">✕</button>' : '') +
+                '</div>' +
+            '</div>';
+        });
+
+        list.innerHTML = html;
+
+        const count = document.getElementById('barcode-catalog-count');
+        if (count) count.textContent = 'Материалов: ' + items.length + ' · с кодом: ' + withCode;
+
+        const input = document.getElementById('barcode-catalog-search');
+        filterBarcodeCatalog(input ? input.value : '');
+    }
+
+    function filterBarcodeCatalog(query) {
+        const q = String(query || '').toLowerCase().trim();
+        const list = document.getElementById('barcode-catalog-list');
+        if (!list) return;
+
+        const rows = list.querySelectorAll('.cat-row');
+        let visible = 0;
+
+        rows.forEach(function (row) {
+            const hay = row.getAttribute('data-search') || '';
+            const show = !q || hay.indexOf(q) !== -1;
+            row.style.display = show ? '' : 'none';
+            if (show) visible++;
+        });
+
+        const count = document.getElementById('barcode-catalog-count');
+        if (count) {
+            if (q) {
+                count.textContent = 'Найдено: ' + visible;
+            } else {
+                const total = rows.length;
+                let withCode = 0;
+                rows.forEach(function (row) {
+                    const codeEl = row.querySelector('.cat-code');
+                    if (codeEl && !codeEl.classList.contains('empty')) withCode++;
+                });
+                count.textContent = 'Материалов: ' + total + ' · с кодом: ' + withCode;
+            }
+        }
+    }
+
+    function openBarcodeCatalog() {
+        ensureCatalog();
+        renderCatalog();
+
+        const catalog = document.getElementById('barcode-catalog');
+        if (catalog) catalog.classList.add('open');
+
+        const menu = document.getElementById('wh-menu');
+        if (menu) menu.classList.add('hidden');
+
+        const input = document.getElementById('barcode-catalog-search');
+        if (input) {
+            input.value = '';
+            filterBarcodeCatalog('');
+        }
+    }
+
+    function closeBarcodeCatalog() {
+        catalogScanMode = null;
+        const catalog = document.getElementById('barcode-catalog');
+        if (catalog) catalog.classList.remove('open');
+    }
+
+    function startCatalogScan(mode) {
+        if (!window.AndroidApp || typeof window.AndroidApp.scanBarcode !== 'function') {
+            alert('Сканер доступен только в приложении');
+            return;
+        }
+        if (typeof window.startBarcodeScan !== 'function') {
+            alert('Сканер не подключён');
+            return;
+        }
+
+        catalogScanMode = mode || { type: 'search' };
+        window.startBarcodeScan();
+    }
+
+    function attachCode(itemId, code) {
+        const c = String(code || '').trim();
+        if (!c) return;
+
+        const items = readItems();
+        const item = items.find(function (i) { return String(i.id) === String(itemId); });
+        if (!item) {
+            alert('Материал не найден');
+            return;
+        }
+
+        const duplicate = items.find(function (i) {
+            if (String(i.id) === String(itemId)) return false;
+            return codeOf(i) === c ||
+                (Array.isArray(i.barcodes) && i.barcodes.map(function (x) { return String(x).trim(); }).indexOf(c) !== -1);
+        });
+
+        if (duplicate) {
+            alert('Этот код уже привязан к «' + (duplicate.name || 'другому материалу') + '»');
+            return;
+        }
+
+        const old = codeOf(item);
+        if (old && old !== c) {
+            if (!confirm('Заменить штрихкод «' + old + '» на «' + c + '»?')) return;
+        }
+        if (old === c) {
+            setStatus('Этот код уже привязан к «' + (item.name || '') + '»');
+            return;
+        }
+
+        item.barcode = c;
+        writeItems(items);
+        renderCatalog();
+        if (typeof renderWarehouse === 'function') {
+            try { renderWarehouse(); } catch (e) {}
+        }
+        setStatus('🔗 Код привязан: ' + (item.name || ''));
+        say('Код привязан');
+    }
+
+    function removeCode(itemId) {
+        const items = readItems();
+        const item = items.find(function (i) { return String(i.id) === String(itemId); });
+        if (!item) return;
+
+        if (!confirm('Убрать штрихкод у «' + (item.name || '') + '»?')) return;
+
+        delete item.barcode;
+        delete item.barcodes;
+        writeItems(items);
+        renderCatalog();
+        if (typeof renderWarehouse === 'function') {
+            try { renderWarehouse(); } catch (e) {}
+        }
+        setStatus('Штрихкод убран');
+        say('Убрано');
+    }
+
+    function highlightItem(itemId) {
+        const list = document.getElementById('barcode-catalog-list');
+        if (!list) return;
+
+        const input = document.getElementById('barcode-catalog-search');
+        if (input && input.value) {
+            input.value = '';
+            filterBarcodeCatalog('');
+        }
+
+        const row = list.querySelector('.cat-row[data-id="' + String(itemId).replace(/"/g, '\\"') + '"]');
+        if (!row) return;
+
+        row.classList.add('highlight');
+        try { row.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+        catch (e) { try { row.scrollIntoView(); } catch (e2) {} }
+
+        setTimeout(function () { row.classList.remove('highlight'); }, 2500);
+    }
+
+    function handleCatalogScan(mode, code) {
+        const c = String(code || '').trim();
+        if (!c) return;
+
+        if (mode && mode.type === 'attach') {
+            attachCode(mode.itemId, c);
+            return;
+        }
+
+        const item = findByCode(c);
+        if (item) {
+            if (item.archived) {
+                alert('Этот код привязан к материалу в архиве: «' + (item.name || '') + '»');
+                return;
+            }
+            highlightItem(item.id);
+            setStatus('Найден: ' + (item.name || ''));
+            return;
+        }
+
+        closeBarcodeCatalog();
+        if (typeof window.__barcodePrevScanned === 'function') {
+            window.__barcodePrevScanned(c);
+        } else {
+            setStatus('Код не привязан. Отсканируйте его на складе, чтобы создать материал.');
+        }
+    }
+
+    function ensureCatalogMenu() {
+        const menu = document.getElementById('wh-menu');
+        if (!menu || document.getElementById('wh-barcodes-menu-btn')) return;
+
+        const btn = document.createElement('button');
+        btn.id = 'wh-barcodes-menu-btn';
+        btn.type = 'button';
+        btn.textContent = '🏷 Справочник штрихкодов';
+        btn.style.cssText = 'display:block;width:100%;text-align:left;background:none;border:none;color:#00c2ff;padding:10px 12px;font-size:14px;cursor:pointer;';
+        btn.addEventListener('click', function () {
+            menu.classList.add('hidden');
+            openBarcodeCatalog();
+        });
+        menu.insertBefore(btn, menu.firstChild);
+    }
+
+    function ensureCatalogShortcut() {
+        const row = document.getElementById('wh-scan-row');
+        if (!row || document.getElementById('wh-catalog-btn')) return;
+
+        const scanBtn = document.getElementById('wh-scan-btn');
+        row.style.display = 'flex';
+        row.style.gap = '8px';
+        if (scanBtn) {
+            scanBtn.style.flex = '2';
+            scanBtn.style.width = 'auto';
+        }
+
+        const btn = document.createElement('button');
+        btn.id = 'wh-catalog-btn';
+        btn.type = 'button';
+        btn.textContent = '🏷 Коды';
+        btn.style.cssText = 'flex:1;background:#151515;border:1px solid #444;color:#00c2ff;border-radius:10px;padding:11px;font-size:13px;font-weight:700;cursor:pointer;';
+        btn.addEventListener('click', openBarcodeCatalog);
+        row.appendChild(btn);
+    }
+
+    window.openBarcodeCatalog = openBarcodeCatalog;
+    window.closeBarcodeCatalog = closeBarcodeCatalog;
+    window.filterBarcodeCatalog = filterBarcodeCatalog;
+
+    /* Перехват результата сканера для справочника */
+    const previousScanned = window.onBarcodeScanned;
+    window.__barcodePrevScanned = previousScanned;
+
+    window.onBarcodeScanned = function (code) {
+        if (catalogScanMode) {
+            const mode = catalogScanMode;
+            catalogScanMode = null;
+            if (typeof window.onBarcodeScanCanceled === 'function') {
+                window.onBarcodeScanCanceled();
+            }
+            handleCatalogScan(mode, code);
+            return;
+        }
+        if (typeof previousScanned === 'function') previousScanned(code);
+    };
+
+    const previousCanceled = window.onBarcodeScanCanceled;
+    window.onBarcodeScanCanceled = function () {
+        catalogScanMode = null;
+        if (typeof previousCanceled === 'function') previousCanceled();
+    };
+
+    /* Кнопки в меню и рядом со сканером */
+    const previousSwitch = window.switchView;
+    if (typeof previousSwitch === 'function' && !previousSwitch.__barcodeCatalogWrapped) {
+        window.switchView = function (viewId) {
+            const result = previousSwitch.apply(this, arguments);
+            if (viewId === 'warehouse') {
+                setTimeout(function () {
+                    ensureCatalogMenu();
+                    ensureCatalogShortcut();
+                }, 0);
+            } else {
+                closeBarcodeCatalog();
+            }
+            return result;
+        };
+        window.switchView.__barcodeCatalogWrapped = true;
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        setTimeout(function () {
+            ensureCatalogMenu();
+            ensureCatalogShortcut();
+        }, 350);
+    });
+    window.addEventListener('load', function () {
+        setTimeout(function () {
+            ensureCatalogMenu();
+            ensureCatalogShortcut();
+        }, 0);
+    });
+    setTimeout(function () {
+        ensureCatalogMenu();
+        ensureCatalogShortcut();
+    }, 0);
+
+    /* Android «Назад» закрывает справочник */
+    function installCatalogBack() {
+        const prev = window.handleAndroidBack;
+        if (typeof prev !== 'function' || prev.__barcodeCatalogBack) return;
+
+        const wrapped = function () {
+            const catalog = document.getElementById('barcode-catalog');
+            if (catalog && catalog.classList.contains('open')) {
+                closeBarcodeCatalog();
+                return true;
+            }
+            return prev.apply(this, arguments);
+        };
+        wrapped.__barcodeCatalogBack = true;
+        window.handleAndroidBack = wrapped;
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        setTimeout(installCatalogBack, 0);
+    });
+    window.addEventListener('load', function () {
+        installCatalogBack();
+        setTimeout(installCatalogBack, 350);
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeBarcodeCatalog();
+    });
+})();
+
+/* ============================================================
+   Облачная копия: настройка WebDAV, сохранение, версии, восстановление.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    let cloudBusy = false;
+    let autoTried = false;
+
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function setStatus(text, isError) {
+        const el = document.getElementById('cloud-status');
+        if (!el) return;
+        el.textContent = text || '';
+        el.style.color = isError ? '#ff6b6b' : '#8a8a8a';
+    }
+
+    function injectStyles() {
+        if (document.getElementById('cloud-backup-style')) return;
+        const st = document.createElement('style');
+        st.id = 'cloud-backup-style';
+        st.textContent = `
+#cloud-backup-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 10068;
+    background: #0b0b0b;
+    color: #fff;
+    display: none;
+    flex-direction: column;
+}
+#cloud-backup-screen.open { display: flex; }
+
+.cloud-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 16px;
+    border-bottom: 1px solid #222;
+    flex-shrink: 0;
+}
+.cloud-back {
+    background: #222;
+    border: 1px solid #444;
+    color: #00c2ff;
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.cloud-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #fff;
+}
+.cloud-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px 16px 40px;
+}
+.cloud-note {
+    background: #0d1f26;
+    border: 1px solid #1f4a57;
+    border-radius: 12px;
+    color: #9fd8e8;
+    font-size: 12px;
+    line-height: 1.5;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+}
+.cloud-card {
+    background: #151515;
+    border: 1px solid #262626;
+    border-radius: 14px;
+    padding: 14px;
+    margin-bottom: 12px;
+}
+.cloud-label {
+    color: #8a8a8a;
+    font-size: 12px;
+    margin: 10px 0 4px;
+}
+.cloud-label:first-child { margin-top: 0; }
+.cloud-input {
+    width: 100%;
+    padding: 11px 12px;
+    border-radius: 10px;
+    border: 1px solid #333;
+    background: #0f0f0f;
+    color: #fff;
+    font-size: 14px;
+    box-sizing: border-box;
+    outline: none;
+}
+.cloud-input:focus { border-color: #00c2ff; }
+.cloud-warning {
+    color: #ffb3b3;
+    font-size: 11px;
+    line-height: 1.4;
+    margin-top: 10px;
+}
+.cloud-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+.cloud-btn {
+    flex: 1;
+    min-width: 140px;
+    padding: 11px 12px;
+    border-radius: 10px;
+    border: 1px solid #444;
+    background: #222;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.cloud-btn.primary {
+    background: #0d2a33;
+    border-color: #00c2ff;
+    color: #00c2ff;
+}
+.cloud-btn.danger {
+    border-color: #ff5a5a;
+    color: #ff6b6b;
+    background: #2a1010;
+}
+.cloud-btn:disabled { opacity: 0.5; cursor: wait; }
+.cloud-status {
+    color: #8a8a8a;
+    font-size: 12px;
+    line-height: 1.4;
+    margin-top: 10px;
+    min-height: 16px;
+}
+.cloud-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+}
+.cloud-versions-title {
+    color: #00c2ff;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    margin: 18px 0 8px;
+}
+.cloud-versions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.cloud-version {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #151515;
+    border: 1px solid #262626;
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+.cloud-version-main {
+    flex: 1;
+    min-width: 0;
+}
+.cloud-version-date {
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+}
+.cloud-version-size {
+    color: #8a8a8a;
+    font-size: 11px;
+    margin-top: 2px;
+}
+.cloud-version button {
+    background: #222;
+    border: 1px solid #444;
+    color: #00c2ff;
+    border-radius: 8px;
+    padding: 7px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.cloud-version button.cloud-del {
+    color: #ff6b6b;
+}
+.cloud-empty {
+    color: #777;
+    text-align: center;
+    padding: 20px 10px;
+    font-size: 13px;
+}
+`;
+        document.head.appendChild(st);
+    }
+
+    function setSetupCollapsed(collapsed, login) {
+        const setup = document.getElementById('cloud-setup-card');
+        const summary = document.getElementById('cloud-connected-summary');
+        const label = document.getElementById('cloud-connected-login');
+        const note = document.getElementById('cloud-setup-note');
+
+        if (collapsed) {
+            if (setup) setup.style.display = 'none';
+            if (note) note.style.display = 'none';
+            if (summary) summary.style.display = 'block';
+            if (label) label.textContent = (login ? login + ' · ' : '') + 'пароль сохранён';
+        } else {
+            if (setup) setup.style.display = 'block';
+            if (note) note.style.display = 'block';
+            if (summary) summary.style.display = 'none';
+        }
+    }
+
+    function addPasswordToggle(inputId) {
+        const input = document.getElementById(inputId);
+        if (!input || document.getElementById(inputId + '-toggle')) return;
+
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'position:relative;';
+
+        input.parentNode.insertBefore(wrap, input);
+        wrap.appendChild(input);
+        input.style.paddingRight = '48px';
+
+        const btn = document.createElement('button');
+        btn.id = inputId + '-toggle';
+        btn.type = 'button';
+        btn.textContent = '👁';
+        btn.setAttribute('aria-label', 'Показать пароль');
+        btn.style.cssText = 'position:absolute;right:6px;top:50%;transform:translateY(-50%);width:36px;height:36px;background:none;border:none;color:#8a8a8a;font-size:17px;cursor:pointer;';
+
+        btn.addEventListener('click', function () {
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            btn.textContent = show ? '🙈' : '👁';
+            btn.setAttribute('aria-label', show ? 'Скрыть пароль' : 'Показать пароль');
+        });
+
+        wrap.appendChild(btn);
+    }
+
+    function ensureScreen() {
+        injectStyles();
+        if (document.getElementById('cloud-backup-screen')) return;
+
+        const div = document.createElement('div');
+        div.id = 'cloud-backup-screen';
+        div.innerHTML =
+            '<div class="cloud-header">' +
+                '<button type="button" class="cloud-back" onclick="closeCloudBackup()">← Назад</button>' +
+                '<div class="cloud-title">Облачная копия</div>' +
+            '</div>' +
+            '<div class="cloud-content">' +
+                '<div class="cloud-note" id="cloud-setup-note">' +
+                    '<b>Яндекс.Диск:</b> адрес <b>https://webdav.yandex.ru</b>. Логин — полная почта, например <b>name@yandex.ru</b>. Пароль — <b>пароль приложения</b>, не обычный пароль от почты.<br>' +
+                    'Создать: Яндекс ID → Безопасность → Пароли приложений.' +
+                '</div>' +
+
+                '<div id="cloud-connected-summary" class="cloud-card" style="display:none;">' +
+                    '<div class="cloud-row">' +
+                        '<div style="min-width:0;">' +
+                            '<div style="color:#fff;font-size:14px;font-weight:700;">Облако подключено</div>' +
+                            '<div id="cloud-connected-login" style="color:#8a8a8a;font-size:12px;margin-top:2px;word-break:break-all;"></div>' +
+                        '</div>' +
+                        '<div style="display:flex;gap:6px;flex-shrink:0;">' +
+                            '<button id="cloud-edit-setup" type="button" class="cloud-btn" style="flex:0 0 auto;min-width:auto;padding:8px 10px;">Изменить</button>' +
+                            '<button id="cloud-logout" type="button" style="flex:0 0 auto;min-width:auto;padding:8px 10px;background:#2a1010;border:1px solid #ff5a5a;color:#ff6b6b;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;">Выйти</button>' +
+                        '</div>' +
+                    '</div>' +
+                '</div>' +
+
+                '<div class="cloud-card" id="cloud-setup-card">' +
+                    '<div class="cloud-row" style="margin-bottom:6px;">' +
+                        '<span style="color:#00c2ff;font-size:12px;font-weight:700;">НАСТРОЙКИ ОБЛАКА</span>' +
+                        '<button id="cloud-hide-setup" type="button" style="background:none;border:none;color:#8a8a8a;font-size:12px;cursor:pointer;">Скрыть</button>' +
+                    '</div>' +
+                    '<div class="cloud-label">Адрес WebDAV</div>' +
+                    '<input id="cloud-url" class="cloud-input" type="url" value="https://webdav.yandex.ru" autocomplete="off">' +
+                    '<div class="cloud-label">Логин</div>' +
+                    '<input id="cloud-login" class="cloud-input" type="text" autocomplete="username">' +
+                    '<div class="cloud-label">Пароль приложения</div>' +
+                    '<input id="cloud-app-password" class="cloud-input" type="password" autocomplete="new-password">' +
+                    '<div class="cloud-label">Пароль шифрования</div>' +
+                    '<input id="cloud-backup-password" class="cloud-input" type="password" autocomplete="new-password">' +
+                    '<div class="cloud-label">Повторите пароль шифрования</div>' +
+                    '<input id="cloud-backup-password2" class="cloud-input" type="password" autocomplete="new-password">' +
+                    '<div class="cloud-warning">Пароль шифрования нельзя восстановить. Если забыть его, копии не расшифруются.</div>' +
+                    '<div class="cloud-buttons">' +
+                        '<button id="cloud-save" type="button" class="cloud-btn primary">Сохранить настройки</button>' +
+                        '<button id="cloud-test" type="button" class="cloud-btn">Проверить подключение</button>' +
+                    '</div>' +
+                    '<div class="cloud-buttons">' +
+                        '<button id="cloud-reset-setup" type="button" class="cloud-btn danger">Удалить настройки облака</button>' +
+                    '</div>' +
+                '</div>' +
+
+                '<div class="cloud-card">' +
+                    '<div class="cloud-row">' +
+                        '<span>Копировать раз в день</span>' +
+                        '<label class="switch"><input type="checkbox" id="cloud-auto"><span class="slider round"></span></label>' +
+                    '</div>' +
+                    '<div class="cloud-buttons">' +
+                        '<button id="cloud-now" type="button" class="cloud-btn primary">Сохранить в облако</button>' +
+                        '<button id="cloud-refresh" type="button" class="cloud-btn">Обновить список</button>' +
+                    '</div>' +
+                    '<div id="cloud-status" class="cloud-status"></div>' +
+                '</div>' +
+
+                '<div class="cloud-versions-title">ВЕРСИИ</div>' +
+                '<div id="cloud-versions" class="cloud-versions"><div class="cloud-empty">Загрузка...</div></div>' +
+            '</div>';
+
+        document.body.appendChild(div);
+
+        addPasswordToggle('cloud-app-password');
+        addPasswordToggle('cloud-backup-password');
+        addPasswordToggle('cloud-backup-password2');
+
+        const editSetup = document.getElementById('cloud-edit-setup');
+        if (editSetup) editSetup.addEventListener('click', function () {
+            setSetupCollapsed(false, '');
+            const card = document.getElementById('cloud-setup-card');
+            if (card) {
+                try { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+                catch (e) {}
+            }
+        });
+
+        const hideSetup = document.getElementById('cloud-hide-setup');
+        if (hideSetup) hideSetup.addEventListener('click', function () {
+            const login = document.getElementById('cloud-login');
+            setSetupCollapsed(true, login ? login.value.trim() : '');
+        });
+
+        const logoutBtn = document.getElementById('cloud-logout');
+        if (logoutBtn) logoutBtn.addEventListener('click', logoutCloud);
+
+        const resetBtn = document.getElementById('cloud-reset-setup');
+        if (resetBtn) resetBtn.addEventListener('click', logoutCloud);
+
+        const saveBtn = document.getElementById('cloud-save');
+        if (saveBtn) saveBtn.addEventListener('click', saveConfig);
+
+        const testBtn = document.getElementById('cloud-test');
+        if (testBtn) testBtn.addEventListener('click', testCloud);
+
+        const nowBtn = document.getElementById('cloud-now');
+        if (nowBtn) nowBtn.addEventListener('click', backupNow);
+
+        const refreshBtn = document.getElementById('cloud-refresh');
+        if (refreshBtn) refreshBtn.addEventListener('click', loadVersions);
+
+        const auto = document.getElementById('cloud-auto');
+        if (auto) {
+            auto.addEventListener('change', function () {
+                localStorage.setItem('cloud_auto_daily', auto.checked ? '1' : '0');
+                if (auto.checked) setStatus('Ежедневная копия включена');
+                else setStatus('Ежедневная копия выключена');
+            });
+        }
+
+        const versions = document.getElementById('cloud-versions');
+        if (versions) {
+            versions.addEventListener('click', function (e) {
+                const btn = e.target.closest('button[data-act]');
+                if (!btn) return;
+                const name = btn.getAttribute('data-name');
+                if (!name) return;
+                if (btn.getAttribute('data-act') === 'restore') restoreVersion(name);
+                else if (btn.getAttribute('data-act') === 'delete') deleteVersion(name);
+            });
+        }
+    }
+
+    function openCloudBackup() {
+        ensureScreen();
+
+        const screen = document.getElementById('cloud-backup-screen');
+        if (screen) screen.classList.add('open');
+
+        const auto = document.getElementById('cloud-auto');
+        if (auto) auto.checked = localStorage.getItem('cloud_auto_daily') !== '0';
+
+        setStatus('Проверяю настройки...');
+        if (window.AndroidApp && typeof window.AndroidApp.cloudGetStatus === 'function') {
+            window.AndroidApp.cloudGetStatus();
+        } else {
+            setStatus('Облако доступно только в приложении', true);
+        }
+    }
+
+    function closeCloudBackup() {
+        const screen = document.getElementById('cloud-backup-screen');
+        if (screen) screen.classList.remove('open');
+    }
+
+    function ensureSettingsButton() {
+        const view = document.getElementById('view-settings');
+        if (!view || document.getElementById('cloud-open-btn')) return;
+
+        const buttons = view.querySelectorAll('button');
+        let anchor = null;
+        buttons.forEach(function (b) {
+            if (String(b.textContent || '').indexOf('Создать бэкап') !== -1) anchor = b;
+        });
+
+        const btn = document.createElement('button');
+        btn.id = 'cloud-open-btn';
+        btn.type = 'button';
+        btn.textContent = '☁️ Облачная копия';
+        btn.style.cssText = 'width:100%;padding:13px;margin-bottom:10px;background:#0d2a33;border:1px solid #00c2ff;border-radius:12px;color:#00c2ff;font-size:15px;font-weight:700;cursor:pointer;';
+        btn.addEventListener('click', openCloudBackup);
+
+        if (anchor && anchor.parentNode) {
+            anchor.parentNode.insertBefore(btn, anchor);
+        } else {
+            view.appendChild(btn);
+        }
+    }
+
+    window.openCloudBackup = openCloudBackup;
+    window.closeCloudBackup = closeCloudBackup;
+
+    function collectSnapshot() {
+        const data = {};
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (!k || k.indexOf('cloud_') === 0) continue;
+            data[k] = localStorage.getItem(k);
+        }
+        return JSON.stringify({
+            app: 'ALVENIMA',
+            version: 1,
+            createdAt: new Date().toISOString(),
+            data: data
+        });
+    }
+
+    function setBusy(value) {
+        cloudBusy = !!value;
+        ['cloud-save', 'cloud-test', 'cloud-now', 'cloud-refresh', 'cloud-logout', 'cloud-reset-setup'].forEach(function (id) {
+            const b = document.getElementById(id);
+            if (b) b.disabled = cloudBusy;
+        });
+    }
+
+    function saveConfig() {
+        if (cloudBusy) return;
+
+        const url = document.getElementById('cloud-url');
+        const login = document.getElementById('cloud-login');
+        const appPassword = document.getElementById('cloud-app-password');
+        const p1 = document.getElementById('cloud-backup-password');
+        const p2 = document.getElementById('cloud-backup-password2');
+
+        const u = url ? url.value.trim() : '';
+        const l = login ? login.value.trim() : '';
+        const a = appPassword ? appPassword.value.trim() : '';
+        const b1 = p1 ? p1.value : '';
+        const b2 = p2 ? p2.value : '';
+
+        if (!u || !l || !a) {
+            setStatus('Заполните адрес, логин и пароль приложения', true);
+            return;
+        }
+        if (b1.length < 6) {
+            setStatus('Пароль шифрования — минимум 6 символов', true);
+            return;
+        }
+        if (b1 !== b2) {
+            setStatus('Пароли шифрования не совпадают', true);
+            return;
+        }
+        if (!window.AndroidApp || typeof window.AndroidApp.cloudSaveConfig !== 'function') {
+            setStatus('Облако доступно только в приложении', true);
+            return;
+        }
+
+        setBusy(true);
+        setStatus('Сохраняю настройки...');
+        window.AndroidApp.cloudSaveConfig(u, l, a, b1);
+    }
+
+    function testCloud() {
+        if (cloudBusy) return;
+        if (!window.AndroidApp || typeof window.AndroidApp.cloudTest !== 'function') {
+            setStatus('Облако доступно только в приложении', true);
+            return;
+        }
+        setBusy(true);
+        setStatus('Проверяю подключение...');
+        window.AndroidApp.cloudTest();
+    }
+
+    function backupNow() {
+        if (cloudBusy) return;
+        if (!window.AndroidApp || typeof window.AndroidApp.cloudBackup !== 'function') {
+            setStatus('Облако доступно только в приложении', true);
+            return;
+        }
+
+        let json = '';
+        try {
+            json = collectSnapshot();
+        } catch (e) {
+            setStatus('Не удалось собрать данные: ' + e.message, true);
+            return;
+        }
+
+        setBusy(true);
+        setStatus('Собираю и шифрую копию...');
+        window.AndroidApp.cloudBackup(json, false);
+    }
+
+    function loadVersions() {
+        if (!window.AndroidApp || typeof window.AndroidApp.cloudListVersions !== 'function') {
+            setStatus('Облако доступно только в приложении', true);
+            return;
+        }
+        setBusy(true);
+        setStatus('Загружаю список версий...');
+        window.AndroidApp.cloudListVersions();
+    }
+
+    function formatSize(bytes) {
+        const n = Number(bytes) || 0;
+        if (n < 1024) return n + ' Б';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' КБ';
+        return (n / (1024 * 1024)).toFixed(1) + ' МБ';
+    }
+
+    function renderVersions(list) {
+        const box = document.getElementById('cloud-versions');
+        if (!box) return;
+
+        if (!list || !list.length) {
+            box.innerHTML = '<div class="cloud-empty">Версий пока нет. Нажмите «Сохранить в облако».</div>';
+            return;
+        }
+
+        let html = '';
+        list.forEach(function (v) {
+            const name = String(v.name || '');
+            html += '<div class="cloud-version">' +
+                '<div class="cloud-version-main">' +
+                    '<div class="cloud-version-date">' + esc(v.date || name) + '</div>' +
+                    '<div class="cloud-version-size">' + formatSize(v.size) + '</div>' +
+                '</div>' +
+                '<button type="button" data-act="restore" data-name="' + esc(name) + '">Восстановить</button>' +
+                '<button type="button" class="cloud-del" data-act="delete" data-name="' + esc(name) + '">✕</button>' +
+            '</div>';
+        });
+        box.innerHTML = html;
+    }
+
+    function restoreVersion(name) {
+        if (cloudBusy) return;
+        if (!name) return;
+        if (!confirm('Восстановить копию от ' + name + '?\nТекущие данные будут заменены.')) return;
+
+        if (!window.AndroidApp || typeof window.AndroidApp.cloudRestore !== 'function') {
+            setStatus('Облако доступно только в приложении', true);
+            return;
+        }
+
+        setBusy(true);
+        setStatus('Скачиваю и расшифровываю копию...');
+        window.AndroidApp.cloudRestore(name);
+    }
+
+    function applyRestore(dataString) {
+        let payload;
+        try {
+            payload = JSON.parse(dataString || '{}');
+        } catch (e) {
+            setStatus('Копия повреждена: не удалось разобрать JSON', true);
+            return;
+        }
+
+        const data = (payload && payload.data && typeof payload.data === 'object')
+            ? payload.data
+            : payload;
+
+        if (!data || typeof data !== 'object') {
+            setStatus('В копии нет данных', true);
+            return;
+        }
+
+        if (!confirm('Все текущие данные приложения будут заменены данными из копии. Продолжить?')) {
+            setBusy(false);
+            setStatus('Восстановление отменено');
+            return;
+        }
+
+        try {
+            localStorage.setItem('cloud_restore_backup_' + Date.now(), collectSnapshot());
+        } catch (e) {}
+
+        const remove = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.indexOf('cloud_') !== 0) remove.push(k);
+        }
+        try {
+            remove.forEach(function (k) { localStorage.removeItem(k); });
+
+            Object.keys(data).forEach(function (k) {
+                if (k.indexOf('cloud_') === 0) return;
+                const v = data[k];
+                if (v !== undefined && v !== null) localStorage.setItem(k, String(v));
+            });
+        } catch (e) {
+            setStatus('Не удалось записать восстановленные данные: ' + e.message, true);
+            setBusy(false);
+            return;
+        }
+
+        setStatus('Восстановлено. Перезагружаю приложение...');
+        setTimeout(function () { location.reload(); }, 700);
+    }
+
+    function logoutCloud() {
+        if (cloudBusy) return;
+        if (!confirm('Удалить настройки облака на этом телефоне?\nКопии в облаке останутся.')) return;
+
+        if (!window.AndroidApp || typeof window.AndroidApp.cloudClearConfig !== 'function') {
+            setStatus('Облако доступно только в приложении', true);
+            return;
+        }
+
+        setBusy(true);
+        setStatus('Удаляю настройки облака...');
+        window.AndroidApp.cloudClearConfig();
+    }
+
+    function deleteVersion(name) {
+        if (cloudBusy) return;
+        if (!name) return;
+        if (!confirm('Удалить копию от ' + name + '?')) return;
+
+        if (!window.AndroidApp || typeof window.AndroidApp.cloudDeleteVersion !== 'function') {
+            setStatus('Облако доступно только в приложении', true);
+            return;
+        }
+
+        setBusy(true);
+        setStatus('Удаляю версию...');
+        window.AndroidApp.cloudDeleteVersion(name);
+    }
+
+    function showCloudModal(title, html, buttons) {
+        const old = document.getElementById('cloud-result-modal');
+        if (old) old.remove();
+
+        const overlay = document.createElement('div');
+        overlay.id = 'cloud-result-modal';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:10075;display:flex;align-items:center;justify-content:center;padding:16px;';
+
+        const card = document.createElement('div');
+        card.style.cssText = 'width:100%;max-width:440px;max-height:88vh;overflow-y:auto;background:#151515;border:1px solid #333;border-radius:16px;padding:16px;box-sizing:border-box;';
+
+        let body = '<div style="color:#fff;font-size:18px;font-weight:700;margin-bottom:8px;">' + esc(title) + '</div>';
+        body += '<div style="color:#c8c8c8;font-size:13px;line-height:1.5;">' + html + '</div>';
+        body += '<div id="cloud-modal-buttons" style="display:flex;flex-direction:column;gap:8px;margin-top:14px;"></div>';
+
+        card.innerHTML = body;
+        overlay.appendChild(card);
+        document.body.appendChild(overlay);
+
+        const box = card.querySelector('#cloud-modal-buttons');
+        (buttons || []).forEach(function (b) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = b.label || 'OK';
+            btn.style.cssText = 'width:100%;padding:12px;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;' +
+                (b.primary
+                    ? 'background:#0d2a33;border:1px solid #00c2ff;color:#00c2ff;'
+                    : 'background:#222;border:1px solid #444;color:#aaa;');
+            btn.addEventListener('click', function () {
+                if (typeof b.action === 'function') {
+                    try { b.action(); } catch (e) {}
+                }
+                if (b.close !== false) overlay.remove();
+            });
+            box.appendChild(btn);
+        });
+    }
+
+    function cloudErrorInfo(message) {
+        const m = String(message || '');
+        const low = m.toLowerCase();
+
+        if (/логин|парол|401|403/.test(low)) {
+            return {
+                title: 'Не подошёл логин или пароль',
+                html: '<p>Яндекс не принял данные. Проверьте по порядку:</p>' +
+                    '<ol style="padding-left:18px;margin:8px 0;">' +
+                    '<li>Пароль создан именно для <b>«Файлы WebDAV»</b>, а не для почты.</li>' +
+                    '<li>Логин — полная почта, как в Яндекс ID. Попробуйте и вариант без домена.</li>' +
+                    '<li>В пароле нет пробелов. Нажмите 👁 и посмотрите.</li>' +
+                    '<li>Для WebDAV нужен тариф <b>Яндекс 360</b>.</li>' +
+                    '<li>Новый пароль иногда начинает работать через 2–3 часа.</li>' +
+                    '</ol>' +
+                    '<p>Если Windows подключается с этим паролем, а приложение нет — напишите разработчику.</p>'
+            };
+        }
+
+        if (/интернет|unknownhost|связи|timeout|timed out/.test(low)) {
+            return {
+                title: 'Нет связи с облаком',
+                html: '<p>Проверьте интернет и адрес:</p>' +
+                    '<p><b>https://webdav.yandex.ru</b></p>' +
+                    '<p>Попробуйте выключить и включить Wi-Fi или мобильный интернет.</p>'
+            };
+        }
+
+        if (/404|адрес|папк/.test(low)) {
+            return {
+                title: 'Облако не нашло папку',
+                html: '<p>Проверьте адрес:</p>' +
+                    '<p><b>https://webdav.yandex.ru</b></p>' +
+                    '<p>Без лишних путей и пробелов. Для Mail.ru или Nextcloud адрес будет другой.</p>'
+            };
+        }
+
+        if (/409|создать папку/.test(low)) {
+            return {
+                title: 'Не удалось создать папку',
+                html: '<p>Облако не разрешило создать папку ALVENIMA.</p>' +
+                    '<p>Проверьте, что у аккаунта есть доступ к WebDAV и достаточно места.</p>'
+            };
+        }
+
+        return {
+            title: 'Не получилось подключиться',
+            html: '<p>' + esc(m || 'Неизвестная ошибка') + '</p>' +
+                '<p>Проверьте адрес, логин и пароль приложения. Если не поможет — напишите разработчику.</p>'
+        };
+    }
+
+    function maybeAutoBackup(status) {
+        if (autoTried) return;
+        if (localStorage.getItem('cloud_auto_daily') === '0') return;
+        if (!status || !status.configured) return;
+        if (!window.AndroidApp || typeof window.AndroidApp.cloudBackup !== 'function') return;
+
+        const last = Math.max(
+            Number(localStorage.getItem('cloud_last_backup') || 0),
+            Number(status.lastBackup || 0)
+        );
+        const today = new Date().toDateString();
+        if (last && new Date(last).toDateString() === today) return;
+
+        autoTried = true;
+        try {
+            const json = collectSnapshot();
+            cloudBusy = true;
+            window.AndroidApp.cloudBackup(json, true);
+        } catch (e) {}
+    }
+
+    window.onCloudConfigResult = function (ok, message, data) {
+        setBusy(false);
+
+        if (!ok) {
+            setSetupCollapsed(false, '');
+            setStatus(message || 'Не удалось сохранить настройки', true);
+            showCloudModal('Настройки не сохранены',
+                '<p>' + esc(message || 'Проверьте заполнение полей.') + '</p>' +
+                '<p>Поля не очищены — можно исправить и попробовать снова.</p>',
+                [{ label: 'Понятно' }]);
+            return;
+        }
+
+        setStatus('Настройки сохранены. Проверяю подключение...');
+
+        if (window.AndroidApp && typeof window.AndroidApp.cloudTest === 'function') {
+            setBusy(true);
+            window.AndroidApp.cloudTest();
+        } else {
+            showCloudModal('Настройки сохранены',
+                '<p>Теперь можно сделать первую копию.</p>',
+                [{ label: 'Хорошо' }]);
+        }
+    };
+
+    window.onCloudTestResult = function (ok, message, data) {
+        setBusy(false);
+
+        if (ok) {
+            const app = document.getElementById('cloud-app-password');
+            const p1 = document.getElementById('cloud-backup-password');
+            const p2 = document.getElementById('cloud-backup-password2');
+            const loginEl = document.getElementById('cloud-login');
+            const loginValue = loginEl ? loginEl.value.trim() : '';
+            if (app) app.value = '';
+            if (p1) p1.value = '';
+            if (p2) p2.value = '';
+
+            setSetupCollapsed(true, loginValue);
+            setStatus('Подключение работает. Настройки сохранены.');
+            loadVersions();
+
+            showCloudModal('Подключение работает',
+                '<p>Настройки сохранены, облако доступно.</p>' +
+                '<p>Сделаем первую копию?</p>',
+                [
+                    { label: 'Сохранить в облако', primary: true, action: function () { backupNow(); } },
+                    { label: 'Позже' }
+                ]);
+            return;
+        }
+
+        setSetupCollapsed(false, '');
+        const info = cloudErrorInfo(message || '');
+        setStatus(info.title, true);
+        showCloudModal(info.title, info.html, [
+            { label: 'Повторить проверку', primary: true, action: function () { testCloud(); } },
+            { label: 'Закрыть' }
+        ]);
+    };
+
+    window.onCloudBackupResult = function (ok, message, data) {
+        setBusy(false);
+        const screen = document.getElementById('cloud-backup-screen');
+        const visible = screen && screen.classList.contains('open');
+
+        if (!ok) {
+            setStatus(message || 'Копия не создана', true);
+            if (visible) {
+                showCloudModal('Копия не создана',
+                    '<p>' + esc(message || 'Проверьте подключение и попробуйте снова.') + '</p>',
+                    [
+                        { label: 'Повторить', primary: true, action: function () { backupNow(); } },
+                        { label: 'Закрыть' }
+                    ]);
+            }
+            return;
+        }
+
+        localStorage.setItem('cloud_last_backup', String(Date.now()));
+        const loginEl = document.getElementById('cloud-login');
+        setSetupCollapsed(true, loginEl ? loginEl.value.trim() : '');
+        setStatus('Копия создана' + (data ? ': ' + data : ''));
+        loadVersions();
+
+        if (visible) {
+            showCloudModal('Копия создана',
+                '<p>Файл <b>' + esc(data || '') + '</b> сохранён в облаке.</p>' +
+                '<p>Теперь данные можно восстановить на новом телефоне.</p>',
+                [{ label: 'Готово' }]);
+        }
+    };
+
+    window.onCloudVersionsResult = function (ok, message, data) {
+        setBusy(false);
+        if (!ok) {
+            setStatus(message || 'Не удалось получить версии', true);
+            return;
+        }
+
+        let list = [];
+        try { list = JSON.parse(data || '[]'); } catch (e) { list = []; }
+        renderVersions(list);
+        setStatus('Версий: ' + list.length);
+    };
+
+    window.onCloudRestoreResult = function (ok, message, data) {
+        setBusy(false);
+        if (!ok) {
+            setStatus(message || 'Не удалось восстановить копию', true);
+            return;
+        }
+        applyRestore(data);
+    };
+
+    window.onCloudDeleteResult = function (ok, message, data) {
+        setBusy(false);
+        setStatus(message || (ok ? 'Версия удалена' : 'Ошибка удаления'), !ok);
+        if (ok) loadVersions();
+    };
+
+    function maybeShowCloudSetupTip() {
+        if (localStorage.getItem('cloud_setup_tip_v1') === '1') return;
+
+        const cloud = document.getElementById('cloud-backup-screen');
+        if (cloud && cloud.classList.contains('open')) return;
+
+        if (document.getElementById('model-prompt') ||
+            document.getElementById('download-stage') ||
+            document.getElementById('cloud-result-modal') ||
+            document.getElementById('feature-tip-overlay')) {
+            setTimeout(maybeShowCloudSetupTip, 5000);
+            return;
+        }
+
+        localStorage.setItem('cloud_setup_tip_v1', '1');
+
+        showCloudModal('Облачная копия не настроена',
+            '<p>Сейчас все данные хранятся только в памяти телефона.</p>' +
+            '<p>Настройте копию в облако, чтобы не потерять сметы, склад и фото при потере телефона.</p>',
+            [
+                {
+                    label: 'Настроить',
+                    primary: true,
+                    action: function () {
+                        if (typeof window.switchView === 'function') window.switchView('settings');
+                        setTimeout(function () {
+                            if (typeof window.openCloudBackup === 'function') window.openCloudBackup();
+                        }, 350);
+                    }
+                },
+                { label: 'Позже' }
+            ]);
+    }
+
+    window.onCloudStatusResult = function (ok, message, data) {
+        setBusy(false);
+
+        if (!ok) {
+            setStatus(message || 'Ошибка настроек', true);
+            return;
+        }
+
+        let status = {};
+        try { status = JSON.parse(data || '{}'); } catch (e) { status = {}; }
+
+        const url = document.getElementById('cloud-url');
+        const login = document.getElementById('cloud-login');
+        if (url && status.url) url.value = status.url;
+        if (login && status.login) login.value = status.login;
+
+        const auto = document.getElementById('cloud-auto');
+        if (auto) auto.checked = localStorage.getItem('cloud_auto_daily') !== '0';
+
+        if (status.configured) {
+            setSetupCollapsed(true, status.login || '');
+            setStatus('Настройки сохранены. Можно делать копию.');
+            loadVersions();
+        } else {
+            setSetupCollapsed(false, '');
+            setStatus('Заполните адрес, логин, пароль приложения и пароль шифрования.');
+            setTimeout(maybeShowCloudSetupTip, 4500);
+        }
+
+        maybeAutoBackup(status);
+    };
+
+    window.onCloudClearResult = function (ok, message, data) {
+        setBusy(false);
+
+        if (!ok) {
+            setStatus(message || 'Не удалось удалить настройки', true);
+            showCloudModal('Не удалось выйти',
+                '<p>' + esc(message || 'Попробуйте ещё раз.') + '</p>',
+                [{ label: 'Закрыть' }]);
+            return;
+        }
+
+        ['cloud-login', 'cloud-app-password', 'cloud-backup-password', 'cloud-backup-password2']
+            .forEach(function (id) {
+                const el = document.getElementById(id);
+                if (el) el.value = '';
+            });
+
+        const url = document.getElementById('cloud-url');
+        if (url) url.value = 'https://webdav.yandex.ru';
+
+        localStorage.removeItem('cloud_last_backup');
+        localStorage.removeItem('cloud_setup_tip_v1');
+        autoTried = false;
+        setSetupCollapsed(false, '');
+        const versions = document.getElementById('cloud-versions');
+        if (versions) {
+            versions.innerHTML = '<div class="cloud-empty">Настройки удалены. Версии появятся после новой настройки.</div>';
+        }
+
+        setStatus('Настройки облака удалены. Можно настроить заново.');
+        showCloudModal('Выход выполнен',
+            '<p>Настройки удалены с телефона.</p><p>Копии в облаке остались — их можно подключить снова.</p>',
+            [{ label: 'Понятно' }]);
+    };
+
+    function initCloud() {
+        if (window.AndroidApp && typeof window.AndroidApp.cloudGetStatus === 'function') {
+            window.AndroidApp.cloudGetStatus();
+        }
+    }
+
+    const previousSwitch = window.switchView;
+    if (typeof previousSwitch === 'function' && !previousSwitch.__cloudBackupWrapped) {
+        window.switchView = function (viewId) {
+            const result = previousSwitch.apply(this, arguments);
+            if (viewId === 'settings') setTimeout(ensureSettingsButton, 0);
+            return result;
+        };
+        window.switchView.__cloudBackupWrapped = true;
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        setTimeout(ensureSettingsButton, 350);
+        setTimeout(initCloud, 1500);
+    });
+    window.addEventListener('load', function () {
+        setTimeout(ensureSettingsButton, 0);
+        setTimeout(initCloud, 1200);
+    });
+    setTimeout(ensureSettingsButton, 0);
+
+    function installCloudBack() {
+        const prev = window.handleAndroidBack;
+        if (typeof prev !== 'function' || prev.__cloudBackWrapped) return;
+
+        const wrapped = function () {
+            const screen = document.getElementById('cloud-backup-screen');
+            if (screen && screen.classList.contains('open')) {
+                closeCloudBackup();
+                return true;
+            }
+            return prev.apply(this, arguments);
+        };
+        wrapped.__cloudBackWrapped = true;
+        window.handleAndroidBack = wrapped;
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        setTimeout(installCloudBack, 0);
+    });
+    window.addEventListener('load', function () {
+        installCloudBack();
+        setTimeout(installCloudBack, 350);
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeCloudBackup();
+    });
+})();
+
+/* ============================================================
+   Подсказка после загрузки голосовой модели: что ещё умеет приложение.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    function tipOpen() {
+        return document.getElementById('feature-tip-overlay');
+    }
+
+    function anyOverlayOpen() {
+        if (tipOpen()) return true;
+        if (document.getElementById('cloud-result-modal')) return true;
+        const cloud = document.getElementById('cloud-backup-screen');
+        if (cloud && cloud.classList.contains('open')) return true;
+        const guide = document.getElementById('voice-guide');
+        if (guide && guide.classList.contains('open')) return true;
+        const catalog = document.getElementById('barcode-catalog');
+        if (catalog && catalog.classList.contains('open')) return true;
+        return false;
+    }
+
+    function closeTip() {
+        const el = tipOpen();
+        if (el) el.remove();
+    }
+
+    function showFeatureTip() {
+        if (localStorage.getItem('feature_tip_v1') === '1') return;
+        if (anyOverlayOpen()) {
+            setTimeout(showFeatureTip, 4000);
+            return;
+        }
+
+        localStorage.setItem('feature_tip_v1', '1');
+
+        const overlay = document.createElement('div');
+        overlay.id = 'feature-tip-overlay';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:10080;display:flex;align-items:center;justify-content:center;padding:16px;';
+
+        overlay.innerHTML =
+            '<div style="width:100%;max-width:440px;background:#151515;border:1px solid #333;border-radius:16px;padding:16px;box-sizing:border-box;">' +
+                '<div style="color:#00c2ff;font-size:18px;font-weight:700;margin-bottom:6px;">Голосовая модель готова!</div>' +
+                '<div style="color:#c8c8c8;font-size:13px;line-height:1.5;">Теперь можно ещё:</div>' +
+                '<div style="color:#e8e8e8;font-size:13px;line-height:1.6;margin-top:10px;">' +
+                    '<div style="margin-bottom:6px;">📷 <b>Добавлять материалы по штрихкоду</b> — на экране склада кнопка «Сканировать».</div>' +
+                    '<div style="margin-bottom:6px;">☁️ <b>Сохранять копии в облако</b> — Настройки → «Облачная копия».</div>' +
+                    '<div>📸 <b>Делать фотоотчёты</b> с подписями и PDF.</div>' +
+                '</div>' +
+                '<div style="display:flex;flex-direction:column;gap:8px;margin-top:16px;">' +
+                    '<button id="feature-tip-cloud" type="button" style="width:100%;padding:12px;border-radius:10px;border:1px solid #00c2ff;background:#0d2a33;color:#00c2ff;font-size:14px;font-weight:700;cursor:pointer;">Настроить облако</button>' +
+                    '<button id="feature-tip-close" type="button" style="width:100%;padding:12px;border-radius:10px;border:1px solid #444;background:#222;color:#aaa;font-size:14px;font-weight:700;cursor:pointer;">Понятно</button>' +
+                '</div>' +
+            '</div>';
+
+        document.body.appendChild(overlay);
+
+        const cloudBtn = overlay.querySelector('#feature-tip-cloud');
+        if (cloudBtn) cloudBtn.addEventListener('click', function () {
+            closeTip();
+            if (typeof window.switchView === 'function') window.switchView('settings');
+            setTimeout(function () {
+                if (typeof window.openCloudBackup === 'function') window.openCloudBackup();
+            }, 350);
+        });
+
+        const closeBtn = overlay.querySelector('#feature-tip-close');
+        if (closeBtn) closeBtn.addEventListener('click', closeTip);
+    }
+
+    const previousToggleMic = window.toggleMic;
+    if (typeof previousToggleMic === 'function' && !previousToggleMic.__pendingMicWrapped) {
+        window.toggleMic = function () {
+            const notRecording = (typeof isRecording === 'undefined') ? true : !isRecording;
+            const modelReady = !(window.AndroidApp && typeof window.AndroidApp.isModelReady === 'function')
+                || window.AndroidApp.isModelReady();
+
+            if (notRecording && !modelReady) {
+                window.__pendingMicStart = true;
+                try {
+                    if (window.AndroidApp && window.AndroidApp.startVosk) window.AndroidApp.startVosk();
+                } catch (e) {}
+                const status = document.getElementById('status');
+                if (status) status.innerText = 'Загружаю модель...';
+                return;
+            }
+
+            window.__pendingMicStart = false;
+            return previousToggleMic.apply(this, arguments);
+        };
+        window.toggleMic.__pendingMicWrapped = true;
+    }
+
+    const previousModelLoaded = window.onModelLoaded;
+    window.onModelLoaded = function () {
+        if (typeof previousModelLoaded === 'function') {
+            try { previousModelLoaded.apply(this, arguments); } catch (e) {}
+        }
+
+        if (window.__pendingMicStart && typeof window.toggleMic === 'function') {
+            window.__pendingMicStart = false;
+            setTimeout(function () { window.toggleMic(); }, 300);
+        }
+
+        setTimeout(showFeatureTip, 900);
+    };
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeTip();
+    });
+})();
+
+/* ============================================================
+   Первый запуск: скачать голосовую модель по мобильной сети.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    function applyWifiOnly(value) {
+        try {
+            if (typeof settings !== 'undefined' && settings) {
+                settings.componentsWifiOnly = !!value;
+                localStorage.setItem('my_settings', JSON.stringify(settings));
+            }
+        } catch (e) {}
+
+        const cb = document.getElementById('components-wifi-only');
+        if (cb) cb.checked = !!value;
+
+        try {
+            if (window.AndroidApp && window.AndroidApp.setComponentsWifiOnly) {
+                window.AndroidApp.setComponentsWifiOnly(!!value);
+            }
+        } catch (e) {}
+    }
+
+    function addMobileButton() {
+        const prompt = document.getElementById('model-prompt');
+        if (!prompt || document.getElementById('model-prompt-mobile')) return;
+
+        const later = prompt.querySelector('#model-prompt-later');
+        const dl = prompt.querySelector('#model-prompt-download');
+        if (dl) dl.textContent = 'Скачать по Wi-Fi';
+
+        const note = document.createElement('div');
+        note.style.cssText = 'color:#ffd54a;font-size:12px;line-height:1.4;margin:0 0 8px;';
+        note.textContent = 'Если вы не подключены к Wi-Fi, используйте кнопку ниже. Загрузка 44 МБ через мобильный интернет.';
+
+        const btn = document.createElement('button');
+        btn.id = 'model-prompt-mobile';
+        btn.type = 'button';
+        btn.textContent = 'Скачать по мобильной сети (44 МБ)';
+        btn.style.cssText = 'width:100%;padding:12px;border-radius:12px;border:1px solid #ffb300;background:#2a2110;color:#ffd54a;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:8px;';
+
+        btn.addEventListener('click', function () {
+            if (!confirm('Скачать голосовую модель 44 МБ по мобильной сети?')) return;
+            if (!window.AndroidApp || typeof window.AndroidApp.downloadComponent !== 'function') {
+                alert('Загрузка доступна только в приложении');
+                return;
+            }
+
+            let wasWifiOnly = true;
+            try {
+                wasWifiOnly = (typeof settings === 'undefined' || !settings)
+                    ? true
+                    : (settings.componentsWifiOnly !== false);
+            } catch (e) {}
+
+            window.__modelPrevWifiOnly = wasWifiOnly;
+            window.__modelMobileDownload = true;
+
+            applyWifiOnly(false);
+
+            setTimeout(function () {
+                if (window.__modelMobileDownload) {
+                    const restorePrev = window.__modelPrevWifiOnly !== false;
+                    window.__modelMobileDownload = false;
+                    window.__modelPrevWifiOnly = null;
+                    applyWifiOnly(restorePrev);
+                }
+            }, 15 * 60 * 1000);
+
+            const p = document.getElementById('model-prompt');
+            if (p) p.remove();
+
+            if (typeof window.showDownloadStage === 'function') window.showDownloadStage();
+
+            try {
+                window.AndroidApp.downloadComponent('vosk-ru');
+            } catch (e) {
+                alert('Не удалось начать загрузку: ' + e.message);
+            }
+        });
+
+        if (later && later.parentNode) {
+            later.parentNode.insertBefore(note, later);
+            later.parentNode.insertBefore(btn, later);
+        } else {
+            prompt.appendChild(note);
+            prompt.appendChild(btn);
+        }
+    }
+
+    const previousPrompt = window.__showModelPrompt;
+    window.__showModelPrompt = function () {
+        if (typeof previousPrompt === 'function') {
+            try { previousPrompt.apply(this, arguments); } catch (e) {}
+        }
+        setTimeout(addMobileButton, 50);
+    };
+
+    function translateComponentError(error) {
+        const m = String(error || '');
+        const low = m.toLowerCase();
+
+        if (/ssl handshake timed out|handshake timed out|ssl.*timeout/.test(low)) {
+            return 'Не удалось соединиться с сервером. Проверьте интернет и попробуйте ещё раз.';
+        }
+        if (/timeout|timed out/.test(low)) {
+            return 'Сервер не ответил. Проверьте интернет и попробуйте ещё раз.';
+        }
+        if (/unable to resolve host|unknownhost|no address/.test(low)) {
+            return 'Нет связи с интернетом. Проверьте Wi-Fi или мобильные данные.';
+        }
+        if (/connection reset|connection refused|failed to connect/.test(low)) {
+            return 'Не удалось подключиться к серверу. Попробуйте ещё раз.';
+        }
+        if (/http 5\d\d/.test(low)) {
+            return 'Сервер временно недоступен. Попробуйте позже.';
+        }
+        if (/загрузка прервана \(код \d+\)/i.test(m)) {
+            return 'Загрузка прервана. Проверьте интернет и свободное место.';
+        }
+        if (/[a-z]/i.test(m) && !/[а-яё]/i.test(m)) {
+            return 'Не удалось скачать модель. Проверьте интернет и попробуйте ещё раз.';
+        }
+        return m || 'Не удалось скачать модель. Попробуйте ещё раз.';
+    }
+
+    const previousState = window.onComponentState;
+    window.onComponentState = function (id, state, error) {
+        const translated = state === 'error' ? translateComponentError(error) : error;
+        if (typeof previousState === 'function') {
+            try { previousState.call(this, id, state, translated); } catch (e) {}
+        }
+
+        if (id === 'vosk-ru' && window.__modelMobileDownload &&
+            (state === 'installed' || state === 'error')) {
+            window.__modelMobileDownload = false;
+            const restore = window.__modelPrevWifiOnly !== false;
+            window.__modelPrevWifiOnly = null;
+            applyWifiOnly(restore);
+        }
+    };
+
+    setTimeout(function () {
+        if (document.getElementById('model-prompt')) addMobileButton();
+    }, 800);
+})();
+
+/* ============================================================
+   Отчёты: сначала озвучка, потом тяжёлая отрисовка экрана.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    const previousNavigate = window.voiceNavigate;
+    if (typeof previousNavigate !== 'function' || previousNavigate.__reportsVoiceWrapped) return;
+
+    window.voiceNavigate = function (viewId, label) {
+        if (viewId === 'reports') {
+            const status = document.getElementById('status');
+            if (status) status.innerText = 'Фотоотчёт';
+            if (typeof window.speak === 'function') window.speak('Фотоотчёт');
+
+            setTimeout(function () {
+                if (typeof window.switchView === 'function') window.switchView('reports');
+            }, 350);
+            return;
+        }
+
+        return previousNavigate.apply(this, arguments);
+    };
+
+    window.voiceNavigate.__reportsVoiceWrapped = true;
+})();

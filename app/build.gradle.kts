@@ -36,12 +36,15 @@ dependencies {
     implementation("com.google.android.material:material:1.10.0")
     implementation("com.alphacephei:vosk-android:0.3.75")
 
-    // Сканер штрихкодов: ML Kit + CameraX
+    // Сканер штрихкодов
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("androidx.camera:camera-core:1.4.2")
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
+
+    // WebDAV для облачных копий
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     implementation(platform("com.google.firebase:firebase-bom:32.7.0"))
     implementation("com.google.firebase:firebase-firestore")
