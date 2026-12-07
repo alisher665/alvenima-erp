@@ -1130,6 +1130,7 @@
                 btn.type = 'button';
                 btn.className = 'vg-help-btn';
                 btn.textContent = '📖 Все команды';
+                btn.style.cssText = 'width:100%;padding:12px;margin:4px 0 12px;border-radius:10px;border:1px solid #00c2ff;background:#0d2a33;color:#00c2ff;font-size:14px;font-weight:700;cursor:pointer;text-align:center;';
                 btn.onclick = function () { window.openVoiceGuide(); };
                 list.insertBefore(btn, list.firstChild);
             }
@@ -2533,6 +2534,7 @@
             '<div class="cloud-header">' +
                 '<button type="button" class="cloud-back" onclick="closeCloudBackup()">← Назад</button>' +
                 '<div class="cloud-title">Облачная копия</div>' +
+                '<button id="cloud-help-btn" type="button" style="margin-left:auto;width:34px;height:34px;border-radius:50%;border:1px solid #2e2e35;background:#151515;color:#00c2ff;font-size:18px;font-weight:700;cursor:pointer;">?</button>' +
             '</div>' +
             '<div class="cloud-content">' +
                 '<div class="cloud-note" id="cloud-setup-note">' +
@@ -2635,6 +2637,11 @@
 
         const resetBtn = document.getElementById('cloud-reset-setup');
         if (resetBtn) resetBtn.addEventListener('click', logoutCloud);
+
+        const helpBtn = document.getElementById('cloud-help-btn');
+        if (helpBtn) helpBtn.addEventListener('click', function () {
+            if (typeof window.openCloudHelp === 'function') window.openCloudHelp();
+        });
 
         const saveBtn = document.getElementById('cloud-save');
         if (saveBtn) saveBtn.addEventListener('click', saveConfig);
@@ -4035,4 +4042,193 @@
     document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') closeWizard();
     });
+})();
+
+/* ============================================================
+   Шпаргалка: раздел «Облако».
+   ============================================================ */
+(function () {
+    'use strict';
+
+    function cloudHelpHtml() {
+        return '' +
+            '<div id="voice-help-cloud" style="margin-bottom:16px;">' +
+                '<div style="color:#00c2ff;font-size:11px;font-weight:bold;letter-spacing:0.8px;margin-bottom:6px;">ОБЛАКО</div>' +
+
+                '<div style="padding:8px 0;border-bottom:1px solid #1e1e1e;">' +
+                    '<div style="color:#e8e8e8;font-size:14px;">Настроить облачную копию</div>' +
+                    '<div style="color:#8a8a8a;font-size:12px;margin-top:2px;">Настройки → «Облачная копия» → «Мастер настройки»</div>' +
+                '</div>' +
+                '<div style="padding:8px 0;border-bottom:1px solid #1e1e1e;">' +
+                    '<div style="color:#e8e8e8;font-size:14px;">Восстановить данные</div>' +
+                    '<div style="color:#8a8a8a;font-size:12px;margin-top:2px;">«Облачная копия» → список версий → «Восстановить»</div>' +
+                '</div>' +
+                '<div style="padding:8px 0;border-bottom:1px solid #1e1e1e;">' +
+                    '<div style="color:#e8e8e8;font-size:14px;">Выйти из облака</div>' +
+                    '<div style="color:#8a8a8a;font-size:12px;margin-top:2px;">«Облачная копия» → «Выйти». Копии в облаке останутся.</div>' +
+                '</div>' +
+
+                '<details style="margin:6px 0;border-bottom:1px solid #1e1e1e;padding:2px 0;">' +
+                    '<summary style="color:#00c2ff;font-size:13px;font-weight:700;cursor:pointer;padding:7px 0;">Яндекс.Диск</summary>' +
+                    '<div style="color:#8a8a8a;font-size:12px;line-height:1.55;padding:0 0 8px 4px;">' +
+                        '<div><b style="color:#e8e8e8;">Адрес:</b> https://webdav.yandex.ru</div>' +
+                        '<div><b style="color:#e8e8e8;">Логин:</b> полная почта Яндекс ID</div>' +
+                        '<div><b style="color:#e8e8e8;">Пароль:</b> пароль приложения «Файлы WebDAV»</div>' +
+                        '<div><b style="color:#e8e8e8;">Где взять:</b> id.yandex.ru → Безопасность → Доступ к данным → Пароли приложений</div>' +
+                        '<div><b style="color:#e8e8e8;">Важно:</b> нужен тариф Яндекс 360. Новый пароль иногда работает через 2–3 часа.</div>' +
+                    '</div>' +
+                '</details>' +
+
+                '<details style="margin:6px 0;border-bottom:1px solid #1e1e1e;padding:2px 0;">' +
+                    '<summary style="color:#00c2ff;font-size:13px;font-weight:700;cursor:pointer;padding:7px 0;">Облако Mail.ru</summary>' +
+                    '<div style="color:#8a8a8a;font-size:12px;line-height:1.55;padding:0 0 8px 4px;">' +
+                        '<div><b style="color:#e8e8e8;">Адрес:</b> https://webdav.cloud.mail.ru</div>' +
+                        '<div><b style="color:#e8e8e8;">Логин:</b> полная почта, например name@mail.ru</div>' +
+                        '<div><b style="color:#e8e8e8;">Пароль:</b> пароль для внешнего приложения, не обычный от почты</div>' +
+                        '<div><b style="color:#e8e8e8;">Где взять:</b> настройки почты Mail.ru → Безопасность → Способы входа → Пароли для внешних приложений. Тип — «Полный доступ к Облаку».</div>' +
+                    '</div>' +
+                '</details>' +
+
+                '<details style="margin:6px 0;border-bottom:1px solid #1e1e1e;padding:2px 0;">' +
+                    '<summary style="color:#00c2ff;font-size:13px;font-weight:700;cursor:pointer;padding:7px 0;">Свой сервер (Nextcloud, NAS)</summary>' +
+                    '<div style="color:#8a8a8a;font-size:12px;line-height:1.55;padding:0 0 8px 4px;">' +
+                        '<div><b style="color:#e8e8e8;">Адрес:</b> адрес WebDAV от вашего сервера, обычно начинается с https://</div>' +
+                        '<div><b style="color:#e8e8e8;">Логин:</b> ваш логин в облаке или Nextcloud</div>' +
+                        '<div><b style="color:#e8e8e8;">Пароль:</b> пароль приложения или пароль WebDAV</div>' +
+                        '<div><b style="color:#e8e8e8;">Nextcloud:</b> адрес часто такой: https://cloud.example.com/remote.php/dav/files/username/</div>' +
+                    '</div>' +
+                '</details>' +
+
+                '<div style="padding:8px 0;border-bottom:1px solid #1e1e1e;">' +
+                    '<div style="color:#e8e8e8;font-size:14px;">Почему не подключается</div>' +
+                    '<div style="color:#8a8a8a;font-size:12px;margin-top:2px;">Проверьте тип пароля, Яндекс 360, пробелы в пароле. Для Mail.ru — пароль для внешнего приложения. Новый пароль иногда работает через 2–3 часа.</div>' +
+                '</div>' +
+
+            '</div>';
+    }
+
+    function openCloudHelp() {
+        const old = document.getElementById('cloud-help-overlay');
+        if (old) old.remove();
+
+        const ov = document.createElement('div');
+        ov.id = 'cloud-help-overlay';
+        ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:10090;display:flex;align-items:center;justify-content:center;padding:16px;';
+
+        ov.innerHTML =
+            '<div style="width:100%;max-width:440px;max-height:88vh;background:#151515;border:1px solid #333;border-radius:16px;padding:14px;box-sizing:border-box;display:flex;flex-direction:column;">' +
+                '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">' +
+                    '<div style="color:#00c2ff;font-size:17px;font-weight:700;">Помощь: Облако</div>' +
+                    '<button id="cloud-help-close" type="button" style="background:none;border:none;color:#ff6b6b;font-size:22px;cursor:pointer;">✕</button>' +
+                '</div>' +
+                '<div style="overflow-y:auto;padding-right:4px;">' + cloudHelpHtml() + '</div>' +
+            '</div>';
+
+        document.body.appendChild(ov);
+
+        const close = function () { ov.remove(); };
+        const btn = ov.querySelector('#cloud-help-close');
+        if (btn) btn.addEventListener('click', close);
+        ov.addEventListener('click', function (e) {
+            if (e.target === ov) close();
+        });
+    }
+
+    window.openCloudHelp = openCloudHelp;
+
+    function installCloudHelpBack() {
+        const prev = window.handleAndroidBack;
+        if (typeof prev !== 'function' || prev.__cloudHelpBack) return;
+
+        const wrapped = function () {
+            const ov = document.getElementById('cloud-help-overlay');
+            if (ov) {
+                ov.remove();
+                return true;
+            }
+            return prev.apply(this, arguments);
+        };
+        wrapped.__cloudHelpBack = true;
+        window.handleAndroidBack = wrapped;
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        setTimeout(installCloudHelpBack, 0);
+    });
+    window.addEventListener('load', function () {
+        installCloudHelpBack();
+        setTimeout(installCloudHelpBack, 350);
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+            const ov = document.getElementById('cloud-help-overlay');
+            if (ov) ov.remove();
+        }
+    });
+})();
+
+/* ============================================================
+   Шпаргалка: увеличение шрифта.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    const KEY = 'help_zoom';
+    let zoom = parseFloat(localStorage.getItem(KEY) || '1');
+    if (!isFinite(zoom) || zoom < 0.8 || zoom > 1.6) zoom = 1;
+
+    function applyZoom(list) {
+        if (!list) return;
+        list.style.zoom = String(zoom);
+        list.style.width = (100 / zoom) + '%';
+        const label = document.getElementById('voice-help-zoom-label');
+        if (label) label.textContent = Math.round(zoom * 100) + '%';
+        localStorage.setItem(KEY, String(zoom));
+    }
+
+    function addControls() {
+        const list = document.getElementById('voice-help-list');
+        if (!list) return;
+
+        let bar = document.getElementById('voice-help-zoom');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'voice-help-zoom';
+            bar.style.cssText = 'display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:3;background:#151515;padding:6px 0 10px;margin-bottom:4px;';
+            list.insertBefore(bar, list.firstChild);
+        }
+
+        bar.innerHTML =
+            '<button id="voice-help-zoom-out" type="button" style="width:38px;height:34px;border-radius:8px;border:1px solid #444;background:#222;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">A−</button>' +
+            '<span id="voice-help-zoom-label" style="color:#8a8a8a;font-size:12px;min-width:42px;text-align:center;"></span>' +
+            '<button id="voice-help-zoom-in" type="button" style="width:38px;height:34px;border-radius:8px;border:1px solid #444;background:#222;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">A+</button>' +
+            '<button id="voice-help-zoom-reset" type="button" style="margin-left:auto;background:none;border:none;color:#8a8a8a;font-size:12px;cursor:pointer;">Сброс</button>';
+
+        const out = bar.querySelector('#voice-help-zoom-out');
+        const inc = bar.querySelector('#voice-help-zoom-in');
+        const reset = bar.querySelector('#voice-help-zoom-reset');
+
+        if (out) out.addEventListener('click', function () {
+            zoom = Math.max(0.8, Math.round((zoom - 0.1) * 10) / 10);
+            applyZoom(list);
+        });
+        if (inc) inc.addEventListener('click', function () {
+            zoom = Math.min(1.6, Math.round((zoom + 0.1) * 10) / 10);
+            applyZoom(list);
+        });
+        if (reset) reset.addEventListener('click', function () {
+            zoom = 1;
+            applyZoom(list);
+        });
+
+        applyZoom(list);
+    }
+
+    const previousHelp = window.openVoiceHelp;
+    if (typeof previousHelp !== 'function') return;
+
+    window.openVoiceHelp = function () {
+        previousHelp.apply(this, arguments);
+        setTimeout(addControls, 0);
+    };
 })();
