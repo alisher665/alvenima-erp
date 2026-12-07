@@ -46,6 +46,9 @@ dependencies {
     // WebDAV для облачных копий
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // Тесты
+    testImplementation("junit:junit:4.13.2")
+
     implementation(platform("com.google.firebase:firebase-bom:32.7.0"))
     implementation("com.google.firebase:firebase-firestore")
 }

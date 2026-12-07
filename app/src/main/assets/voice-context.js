@@ -2699,29 +2699,68 @@
         if (screen) screen.classList.remove('open');
     }
 
+    function syncCloudButtonWidth() {
+        const btn = document.getElementById('cloud-open-btn');
+        if (!btn) return;
+
+        let backupBtn = null;
+        document.querySelectorAll('button').forEach(function (b) {
+            if (String(b.textContent || '').indexOf('Создать бэкап') !== -1) backupBtn = b;
+        });
+        if (!backupBtn) return;
+
+        const rect = backupBtn.getBoundingClientRect();
+        if (!rect || rect.width <= 0) return;
+
+        btn.style.width = Math.round(rect.width) + 'px';
+        btn.style.maxWidth = Math.round(rect.width) + 'px';
+        btn.style.marginLeft = 'auto';
+        btn.style.marginRight = 'auto';
+        btn.style.display = 'block';
+    }
+
     function ensureSettingsButton() {
         const view = document.getElementById('view-settings');
-        if (!view || document.getElementById('cloud-open-btn')) return;
+        if (!view) return;
 
-        const buttons = view.querySelectorAll('button');
-        let anchor = null;
+        if (document.getElementById('cloud-open-btn')) {
+            setTimeout(syncCloudButtonWidth, 50);
+            return;
+        }
+
+        const buttons = document.querySelectorAll('button');
+        let backupBtn = null;
+        let saveBtn = null;
+
         buttons.forEach(function (b) {
-            if (String(b.textContent || '').indexOf('Создать бэкап') !== -1) anchor = b;
+            const text = String(b.textContent || '');
+            if (text.indexOf('Создать бэкап') !== -1) backupBtn = b;
+            if (text.indexOf('Сохранить настройки') !== -1) saveBtn = b;
         });
 
         const btn = document.createElement('button');
         btn.id = 'cloud-open-btn';
         btn.type = 'button';
+        btn.className = 'btn-add';
         btn.textContent = '☁️ Облачная копия';
-        btn.style.cssText = 'width:100%;padding:13px;margin-bottom:10px;background:#0d2a33;border:1px solid #00c2ff;border-radius:12px;color:#00c2ff;font-size:15px;font-weight:700;cursor:pointer;';
+        btn.style.cssText = 'background:#0d2a33;border:1px solid #00c2ff;color:#00c2ff;box-shadow:none;';
         btn.addEventListener('click', openCloudBackup);
 
-        if (anchor && anchor.parentNode) {
-            anchor.parentNode.insertBefore(btn, anchor);
+        if (backupBtn && backupBtn.parentNode) {
+            backupBtn.parentNode.insertBefore(btn, backupBtn);
+        } else if (saveBtn && saveBtn.parentNode) {
+            saveBtn.parentNode.insertBefore(btn, saveBtn.nextSibling);
         } else {
-            view.appendChild(btn);
+            const container = view.querySelector('.container') || document.querySelector('.container');
+            if (container) container.appendChild(btn);
+            else view.appendChild(btn);
         }
+
+        setTimeout(syncCloudButtonWidth, 50);
     }
+
+    window.addEventListener('resize', function () { setTimeout(syncCloudButtonWidth, 100); });
+    window.addEventListener('orientationchange', function () { setTimeout(syncCloudButtonWidth, 250); });
 
     window.openCloudBackup = openCloudBackup;
     window.closeCloudBackup = closeCloudBackup;
@@ -4229,6 +4268,72 @@
 
     window.openVoiceHelp = function () {
         previousHelp.apply(this, arguments);
+        setTimeout(addControls, 0);
+    };
+})();
+
+/* ============================================================
+   Справочник команд: увеличение шрифта.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    const KEY = 'guide_zoom';
+    let zoom = parseFloat(localStorage.getItem(KEY) || '1');
+    if (!isFinite(zoom) || zoom < 0.8 || zoom > 1.6) zoom = 1;
+
+    function applyZoom(content) {
+        if (!content) return;
+        content.style.zoom = String(zoom);
+        content.style.width = (100 / zoom) + '%';
+        const label = document.getElementById('guide-zoom-label');
+        if (label) label.textContent = Math.round(zoom * 100) + '%';
+        localStorage.setItem(KEY, String(zoom));
+    }
+
+    function addControls() {
+        const content = document.getElementById('voice-guide-content');
+        if (!content) return;
+
+        let bar = document.getElementById('guide-zoom');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'guide-zoom';
+            bar.style.cssText = 'display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:4;background:#0b0b0b;padding:6px 0 10px;margin-bottom:4px;';
+            content.insertBefore(bar, content.firstChild);
+        }
+
+        bar.innerHTML =
+            '<button id="guide-zoom-out" type="button" style="width:38px;height:34px;border-radius:8px;border:1px solid #444;background:#222;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">A−</button>' +
+            '<span id="guide-zoom-label" style="color:#8a8a8a;font-size:12px;min-width:42px;text-align:center;"></span>' +
+            '<button id="guide-zoom-in" type="button" style="width:38px;height:34px;border-radius:8px;border:1px solid #444;background:#222;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">A+</button>' +
+            '<button id="guide-zoom-reset" type="button" style="margin-left:auto;background:none;border:none;color:#8a8a8a;font-size:12px;cursor:pointer;">Сброс</button>';
+
+        const out = bar.querySelector('#guide-zoom-out');
+        const inc = bar.querySelector('#guide-zoom-in');
+        const reset = bar.querySelector('#guide-zoom-reset');
+
+        if (out) out.addEventListener('click', function () {
+            zoom = Math.max(0.8, Math.round((zoom - 0.1) * 10) / 10);
+            applyZoom(content);
+        });
+        if (inc) inc.addEventListener('click', function () {
+            zoom = Math.min(1.6, Math.round((zoom + 0.1) * 10) / 10);
+            applyZoom(content);
+        });
+        if (reset) reset.addEventListener('click', function () {
+            zoom = 1;
+            applyZoom(content);
+        });
+
+        applyZoom(content);
+    }
+
+    const previousOpen = window.openVoiceGuide;
+    if (typeof previousOpen !== 'function') return;
+
+    window.openVoiceGuide = function () {
+        previousOpen.apply(this, arguments);
         setTimeout(addControls, 0);
     };
 })();
