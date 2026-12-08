@@ -1196,3 +1196,225 @@ select option:hover {
     transform: translateX(20px);
     background: #00c2ff;
 }
+
+
+/* ============================================================
+   АДАПТИВНЫЙ ФУНДАМЕНТ
+   Телефоны 320-360, обычные, планшеты, вырезы и жесты.
+   ============================================================ */
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+
+body {
+    min-height: 100dvh;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+#view-home,
+#view-objects,
+#view-smeta,
+#view-finance,
+#view-diary,
+#view-reminders,
+#view-warehouse,
+#view-reports,
+#view-settings,
+#view-price-works,
+#view-price-materials {
+    width: 100%;
+    max-width: 100%;
+}
+
+.container,
+.dash-wrap,
+.stats-row,
+#view-reports {
+    width: 100%;
+    max-width: 560px;
+    padding-left: 16px;
+    padding-right: 16px;
+    margin-left: auto;
+    margin-right: auto;
+    box-sizing: border-box;
+}
+
+.home-header {
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+    padding-left: 16px;
+    padding-right: 16px;
+    box-sizing: border-box;
+}
+
+h2 {
+    font-size: clamp(20px, 5vw, 24px);
+}
+
+.form-card {
+    max-width: 100%;
+}
+
+/* Длинные суммы и названия не должны вылезать за карточку */
+.dash-value,
+.dash-estate-value,
+.dash-total,
+.stat-value,
+.item-name,
+.item-details,
+.wh-card-title,
+.wh-card-qty,
+.wh-card-buy,
+.wh-card-price {
+    overflow-wrap: anywhere;
+}
+
+/* Сетка главного меню остаётся 3x3, но не ломается на узком экране */
+.radial-menu {
+    width: 100%;
+    max-width: min(560px, 100%);
+    padding-left: clamp(8px, 3vw, 16px);
+    padding-right: clamp(8px, 3vw, 16px);
+    box-sizing: border-box;
+}
+
+.radial-menu .radial-btn {
+    max-width: 100%;
+}
+
+/* Планшеты: центральная колонка, не растягиваем на весь экран */
+@media (min-width: 700px) {
+    body {
+        align-items: center;
+    }
+
+    .container,
+    .dash-wrap,
+    .stats-row,
+    .home-header,
+    #view-reports {
+        max-width: 560px;
+    }
+}
+
+/* Маленькие телефоны 320-380 */
+@media (max-width: 380px) {
+    .container,
+    .dash-wrap,
+    .home-header {
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+
+    .form-card {
+        padding: 14px;
+        border-radius: 14px;
+    }
+
+    .input-wrapper input,
+    .input-wrapper select {
+        font-size: 15px;
+        padding: 13px 12px;
+    }
+
+    .radial-menu {
+        gap: 8px;
+        padding-left: 8px;
+        padding-right: 8px;
+    }
+
+    .radial-menu .radial-btn {
+        border-radius: 14px;
+    }
+
+    .radial-menu .radial-btn .text {
+        font-size: 10px;
+        letter-spacing: .3px;
+    }
+
+    .radial-menu .radial-btn .icon svg {
+        width: 26px;
+        height: 26px;
+    }
+
+    .dash-grid {
+        gap: 4px;
+    }
+
+    .dash-kpi {
+        padding: 8px 4px;
+    }
+
+    .dash-label {
+        font-size: 8px;
+        letter-spacing: 0;
+    }
+
+    .dash-value {
+        font-size: clamp(11px, 3.3vw, 14px);
+    }
+
+    .dash-estate-grid {
+        gap: 4px;
+    }
+
+    .dash-estate-value {
+        font-size: clamp(9px, 2.8vw, 11px);
+    }
+
+    .dash-journal-btn {
+        font-size: 12px;
+        padding: 10px 12px;
+    }
+
+    .btn, .btn-add, .btn-primary, .btn-secondary, .btn-pdf, .btn-share {
+        font-size: 13px;
+        padding-left: 10px;
+        padding-right: 10px;
+    }
+}
+
+/* Очень узкие экраны 320 и меньше */
+@media (max-width: 330px) {
+    .radial-menu {
+        gap: 6px;
+        padding-left: 6px;
+        padding-right: 6px;
+    }
+
+    .radial-menu .radial-btn .text {
+        font-size: 9px;
+    }
+
+    .dash-value {
+        font-size: 11px;
+    }
+
+    .dash-estate-value {
+        font-size: 9px;
+    }
+
+    .status,
+    #status {
+        font-size: 12px;
+        padding: 6px;
+    }
+}
+
+/* Горизонтальный режим: не даём элементам уезжать под клавиатуру/жесты */
+@media (orientation: landscape) and (max-height: 520px) {
+    .splash-container {
+        min-height: 100dvh;
+    }
+
+    .radial-menu {
+        max-width: 380px;
+    }
+
+    .form-card {
+        margin-bottom: 12px;
+    }
+}

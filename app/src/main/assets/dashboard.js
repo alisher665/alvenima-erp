@@ -48,18 +48,18 @@
 .dash-chip.active{border-color:#00c2ff;color:#00c2ff;background:#0d2430;}
 .dash-section{background:#141414;border:1px solid #262626;border-radius:16px;padding:14px;margin-bottom:12px;}
 .dash-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;}
-.dash-title{font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#8a949c;font-weight:700;}
+.dash-title{font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#cfd8de;font-weight:700;}
 .dash-total{font-size:12px;color:#00c2ff;font-weight:700;}
 .dash-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
 .dash-kpi{background:#0f1418;border:1px solid #22303a;border-radius:12px;padding:10px 8px;text-align:center;cursor:pointer;}
 .dash-kpi:active{transform:scale(.97);}
-.dash-label{font-size:9px;color:#7d8a94;text-transform:uppercase;letter-spacing:.4px;line-height:1.2;min-height:20px;display:flex;align-items:center;justify-content:center;}
+.dash-label{font-size:9px;color:#e8eef2;text-transform:uppercase;letter-spacing:.4px;line-height:1.2;min-height:20px;display:flex;align-items:center;justify-content:center;}
 .dash-value{font-size:15px;font-weight:800;margin-top:4px;white-space:nowrap;}
 .dash-value.income{color:#00ff88;}
 .dash-value.expense{color:#ff5252;}
 .dash-value.stock{color:#2ea8ff;}
 .dash-value.debt{color:#ffd54a;}
-.dash-sub{font-size:9px;color:#66727a;margin-top:3px;line-height:1.2;}
+.dash-sub{font-size:9px;color:#c7d0d6;margin-top:3px;line-height:1.2;}
 .dash-note{font-size:11px;color:#7d8a94;margin-top:10px;line-height:1.5;cursor:pointer;}
 .dash-note b{color:#cfd8de;}
 .dash-alert{margin-bottom:12px;background:rgba(255,82,82,.08);border:1px solid rgba(255,82,82,.4);border-radius:14px;padding:12px 14px;display:flex;justify-content:space-between;gap:10px;align-items:center;cursor:pointer;}
@@ -82,6 +82,31 @@
 .dashflow-row-amount{font-size:13px;font-weight:700;white-space:nowrap;}
 .dashflow-foot{padding:10px 16px;border-top:1px solid #262626;display:flex;justify-content:space-between;font-size:11px;color:#889;gap:10px;}
 .dashflow-empty{padding:24px 0;text-align:center;color:#667;font-size:13px;}
+.dash-total.income{color:#00ff88;}
+.dash-total.expense{color:#ff5252;}
+.dash-estate{background:#0f1418;border:1px solid #22303a;border-radius:12px;padding:10px;margin-top:10px;}
+.dash-estate-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+.dash-estate-cell{text-align:center;min-width:0;}
+.dash-estate-label{font-size:9px;color:#e8eef2;text-transform:uppercase;letter-spacing:.3px;}
+.dash-estate-value{font-size:12px;font-weight:800;color:#fff;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.dash-estate-value.paid{color:#00ff88;}
+.dash-estate-value.left{color:#ffd54a;}
+.dash-progress{height:6px;background:#22303a;border-radius:99px;margin-top:10px;overflow:hidden;}
+.dash-progress > div{height:100%;background:linear-gradient(90deg,#00c2ff,#00ff88);border-radius:99px;}
+.dash-journal-btn{display:flex;justify-content:space-between;align-items:center;width:100%;margin-top:10px;padding:11px 14px;background:#12212a;border:1px solid #2e4a5a;border-radius:10px;color:#00c2ff;font-size:13px;font-weight:700;cursor:pointer;}
+.dash-journal-btn:active{transform:scale(.99);}
+.dash-journal-btn .arrow{font-size:16px;line-height:1;}
+#dash-sales-line{font-size:12px !important;color:#fff !important;background:#0f1418;border:1px solid #22303a;border-radius:10px;padding:10px 12px;margin-top:10px;line-height:1.5;cursor:default;}
+#dash-sales-line b{font-weight:800;}
+#dash-sales-line b:nth-of-type(1){color:#00ff88;}
+#dash-sales-line b:nth-of-type(2){color:#ffd54a;}
+#dash-sales-line b:nth-of-type(3){color:#00ff88;}
+.dash-wrap{margin-bottom:8px;}
+.dash-section{padding:12px;margin-bottom:10px;}
+.dash-grid{gap:6px;}
+.radial-menu{max-width:520px;}
+.radial-menu .radial-btn .text{font-size:13px;letter-spacing:.6px;}
+.radial-menu .radial-btn .icon svg{width:36px;height:36px;}
 `;
         document.head.appendChild(st);
     }
@@ -250,10 +275,11 @@
             '<button class="dash-chip ' + (period === 'month' ? 'active' : '') + '" data-period="month">Этот месяц</button>' +
         '</div>';
 
+        const totalCls = d.balance > 0 ? ' income' : (d.balance < 0 ? ' expense' : '');
         html += '<div class="dash-section">' +
             '<div class="dash-head">' +
                 '<div class="dash-title">' + moneyTitle + '</div>' +
-                '<div class="dash-total">' + money(d.balance) + '</div>' +
+                '<div class="dash-total' + totalCls + '">' + money(d.balance) + '</div>' +
             '</div>' +
             '<div class="dash-grid">' +
                 kpi('Получено', money(d.income), 'income',
@@ -264,10 +290,17 @@
             '</div>';
 
         if (d.estSum > 0) {
-            html += '<div class="dash-note" data-go="smeta">' +
-                'Смета <b>' + money(d.estSum) + '</b> · ' +
-                'Оплачено <b>' + money(d.workPaid) + '</b> · ' +
-                'Осталось <b>' + money(d.estSum - d.workPaid) + '</b>' +
+            const paidPct = Math.max(0, Math.min(100, (d.workPaid / d.estSum) * 100));
+            html += '<div class="dash-estate" data-go="smeta">' +
+                '<div class="dash-estate-grid">' +
+                    '<div class="dash-estate-cell"><div class="dash-estate-label">Смета</div>' +
+                        '<div class="dash-estate-value">' + money(d.estSum) + '</div></div>' +
+                    '<div class="dash-estate-cell"><div class="dash-estate-label">Оплачено</div>' +
+                        '<div class="dash-estate-value paid">' + money(d.workPaid) + '</div></div>' +
+                    '<div class="dash-estate-cell"><div class="dash-estate-label">Осталось</div>' +
+                        '<div class="dash-estate-value left">' + money(d.estSum - d.workPaid) + '</div></div>' +
+                '</div>' +
+                '<div class="dash-progress"><div style="width:' + paidPct.toFixed(1) + '%;"></div></div>' +
             '</div>';
         }
         html += '</div>';
@@ -278,12 +311,14 @@
                 '<div class="dash-total">' + d.positions + ' поз.</div>' +
             '</div>' +
             '<div class="dash-grid">' +
-                kpi('Закуплено', money(d.purchased), 'stock', '', 'data-go="warehouse"') +
-                                kpi('На объект', money(d.consumed), 'debt',
+                kpi('Закуплено', money(d.purchased), 'income', '', 'data-go="warehouse"') +
+                                kpi('Списано', money(d.consumed), 'debt',
                                     d.soldCost > 0 ? 'продано ' + money(d.soldCost) : '', 'data-go="warehouse"') +
-                kpi('Остаток', money(d.stockCost), 'stock', 'на сейчас', 'data-go="warehouse"') +
+                kpi('Остаток', money(d.stockCost), Number(d.stockCost) > 0 ? 'stock' : 'expense', 'на складе', 'data-go="warehouse"') +
             '</div>' +
-            '<div class="dash-note" data-journal="1" style="color:#00c2ff;">Все операции →</div>' +
+            '<button type="button" class="dash-journal-btn" data-journal="1">' +
+                '<span>Все операции</span><span class="arrow">→</span>' +
+            '</button>' +
         '</div>';
 
         if (d.low.length) {
