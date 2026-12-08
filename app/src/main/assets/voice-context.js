@@ -4337,3 +4337,479 @@
         setTimeout(addControls, 0);
     };
 })();
+
+/* ============================================================
+   Голос: десятичные количества — «5,5», «пять запятая пять»,
+   «семь и три квадрата».
+   ============================================================ */
+(function () {
+    'use strict';
+
+    const FALLBACK_WORDS = [
+        'ноль','один','одна','два','две','три','четыре','пять','шесть','семь','восемь','девять','десять',
+        'одиннадцать','двенадцать','тринадцать','четырнадцать','пятнадцать','шестнадцать','семнадцать','восемнадцать','девятнадцать',
+        'двадцать','тридцать','сорок','пятьдесят','шестьдесят','семьдесят','восемьдесят','девяносто',
+        'сто','двести','триста','четыреста','пятьсот','шестьсот','семьсот','восемьсот','девятьсот',
+        'тысяча','тысячи','тысяч','полтора','полторы','половина'
+    ];
+
+    function numberWords() {
+        try {
+            if (typeof NUMBERS_MAP === 'object' && NUMBERS_MAP) return Object.keys(NUMBERS_MAP);
+        } catch (e) {}
+        return FALLBACK_WORDS;
+    }
+
+    function escRe(s) {
+        return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function readNum(text) {
+        try {
+            if (typeof getNumber === 'function') return getNumber(String(text || ''));
+        } catch (e) {}
+        const n = parseFloat(String(text || '').replace(',', '.'));
+        return isNaN(n) ? 0 : n;
+    }
+
+    function isNumWord(w) {
+        const x = String(w || '').toLowerCase().replace(/[^а-яё0-9.,]/g, '');
+        if (!x) return false;
+        if (/^\d+(?:[.,]\d+)?$/.test(x)) return true;
+        if (x === 'полтора' || x === 'полторы' || x === 'половина') return true;
+        return typeof NUMBERS_MAP !== 'undefined' && NUMBERS_MAP[x] !== undefined;
+    }
+
+    function isSingleDigitWord(w) {
+        const x = String(w || '').toLowerCase().replace(/[^а-яё0-9.,]/g, '');
+        if (/^[0-9]$/.test(x)) return true;
+        if (typeof NUMBERS_MAP === 'undefined') return false;
+        const v = NUMBERS_MAP[x];
+        return v !== undefined && v >= 0 && v <= 9;
+    }
+
+    function isPairStartWord(w) {
+        const x = String(w || '').toLowerCase().replace(/[^а-яё0-9.,]/g, '');
+        if (/^[0-9]+$/.test(x)) return true;
+        return isSingleDigitWord(w);
+    }
+
+    function hasNumberBefore(whole, offset) {
+        const before = String(whole || '').slice(0, offset).trim();
+        if (!before) return false;
+        const parts = before.split(/\s+/);
+        return isNumWord(parts[parts.length - 1]);
+    }
+
+    function normalize(text) {
+        let s = String(text || '');
+        const words = numberWords().slice().sort(function (a, b) { return b.length - a.length; });
+        const wordAlt = words.map(escRe).join('|');
+
+        const token = String.raw`(?:\d+(?:[.,]\d+)?|` + wordAlt + String.raw`)`;
+        const seq = String.raw`(?:` + token + String.raw`(?:\s+` + token + String.raw`)*)`;
+        const unit = String.raw`(?=(?:квадрат|кв\.?|метр|погон|штук|шт\.?|мешк|мешок|рулон|банк|упаков|пачк|ведр|литр|кг|килограмм|тонн|комплект|компл))`;
+
+        // «пять запятая пять», «5 точка 5», «пять целых пять десятых»
+        try {
+            const reDecimal = new RegExp(
+                String.raw`(^|\s)(` + seq + String.raw`)\s+(запятая|точка|целых)\s+(` + seq + String.raw`)(?:\s+десятых)?`,
+                'gi'
+            );
+            s = s.replace(reDecimal, function (m, pre, a, sep, b) {
+                const A = readNum(a);
+                const B = readNum(b);
+                if (isFinite(A) && isFinite(B)) return pre + A + '.' + B;
+                return m;
+            });
+        } catch (e) {}
+
+        // «семь и три квадрата» / «семь и три десятых»
+        try {
+            const reAnd = new RegExp(
+                String.raw`(^|\s)(` + seq + String.raw`)\s+и\s+(` + seq + String.raw`)(?:\s+десятых)?\s+` + unit,
+                'gi'
+            );
+            s = s.replace(reAnd, function (m, pre, a, b) {
+                const A = readNum(a);
+                const B = readNum(b);
+                if (isFinite(A) && isFinite(B)) return pre + A + '.' + B + ' ';
+                return m;
+            });
+        } catch (e) {}
+
+        // «семь и три» / «30 и 2» в конце фразы — десятичная запись.
+        // Это общее правило для сметы, склада и финансов.
+        try {
+            const reDialog = new RegExp(
+                String.raw`(^|\s)(` + seq + String.raw`)\s+и\s+(` + seq + String.raw`)\s*$`,
+                'i'
+            );
+            s = s.replace(reDialog, function (m, pre, a, b) {
+                const A = readNum(a);
+                const B = readNum(b);
+                if (isFinite(A) && isFinite(B)) return pre + A + '.' + B;
+                return m;
+            });
+        } catch (e) {}
+
+        // «5 5 квадрата», «пять пять квадрата» — два числа перед единицей
+        try {
+            const rePair = new RegExp(
+                String.raw`(^|\s)(` + token + String.raw`)\s+(` + token + String.raw`)\s+` + unit,
+                'gi'
+            );
+            s = s.replace(rePair, function (m, pre, a, b, offset, whole) {
+                if (hasNumberBefore(whole, offset + String(pre).length)) return m;
+                if (!isPairStartWord(a) || !isSingleDigitWord(b)) return m;
+                const A = readNum(a);
+                const B = readNum(b);
+                if (isFinite(A) && isFinite(B)) return pre + A + '.' + B + ' ';
+                return m;
+            });
+        } catch (e) {}
+
+        return s;
+    }
+
+    const previousGetNumber = window.getNumber;
+    if (typeof previousGetNumber === 'function' && !previousGetNumber.__decimalWrapped) {
+        window.getNumber = function (str) {
+            const m = String(str || '').match(/([0-9]+)[.,]([0-9]+)/);
+            if (m) return parseFloat(m[1] + '.' + m[2]);
+            return previousGetNumber.apply(this, arguments);
+        };
+        window.getNumber.__decimalWrapped = true;
+    }
+
+    const previousInput = window.handleVoiceInput;
+    if (typeof previousInput !== 'function') return;
+
+    function normalizeCancelCommand(text) {
+        const t = String(text || '').toLowerCase()
+            .replace(/ё/g, 'е')
+            .replace(/[.,!?;:]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        if (/^(отмена|отмени|отменить|отмените|отменяю|отменяем)(\s+пожалуйста)?$/.test(t)) {
+            return 'отмена';
+        }
+        if (/^(отмени|отмените|отменить)\s+(это|этот|ввод|действие|все|всё)(\s+пожалуйста)?$/.test(t)) {
+            return 'отмена';
+        }
+        if (/^отмена\s+ввода$/.test(t)) return 'отмена';
+
+        return text;
+    }
+
+    function normalizeDeleteCommand(text) {
+        const t = String(text || '').toLowerCase()
+            .replace(/ё/g, 'е')
+            .replace(/[.,!?;:]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        if (/^(удали|удалить|очисти|очистить)\s+(склад|объект|объекта)(\s+объекта)?$/.test(t)) {
+            return 'очисти объект';
+        }
+        if (/^(удали|удалить|очисти|очистить)\s+смету$/.test(t)) {
+            return 'удали смету';
+        }
+        if (/^очистить\s+поля$/.test(t)) {
+            return 'очисти поля';
+        }
+        return text;
+    }
+
+    window.handleVoiceInput = function (text) {
+        return previousInput.call(this, normalize(normalizeDeleteCommand(normalizeCancelCommand(text))));
+    };
+})();
+
+
+/* ============================================================
+   Кольцо вопросов сметы: раздел → количество → цена → раздел…
+   Заполненные поля пропускаются, незаполненные не пропускаются.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    const ORDER = { section: 0, qty: 1, price: 2 };
+
+    function setStatus(text) {
+        const el = document.getElementById('status');
+        if (el) el.innerText = text;
+    }
+
+    function say(text) {
+        try {
+            if (typeof window.speak === 'function') window.speak(text);
+        } catch (e) {}
+    }
+
+    function isMissing(field, draft) {
+        if (typeof window.voiceFieldMissing === 'function') {
+            return window.voiceFieldMissing(field, draft);
+        }
+        const v = draft ? draft[field.key] : undefined;
+        if (v === undefined || v === null || v === '') return true;
+        if (field.positive && !(Number(v) > 0)) return true;
+        return false;
+    }
+
+    function finishDialog(dlg) {
+        if (typeof window.finishVoiceDialog === 'function') {
+            window.finishVoiceDialog(dlg);
+            return;
+        }
+        window.__voiceAsk = null;
+        window.__voiceDialog = null;
+        if (dlg && dlg.spec && typeof dlg.spec.onDone === 'function') {
+            dlg.spec.onDone(dlg.draft);
+        }
+    }
+
+    function isSmetaSpec(spec) {
+        if (!spec || !Array.isArray(spec.fields)) return false;
+        const keys = spec.fields.map(function (f) { return f && f.key; });
+        return keys.indexOf('section') !== -1 &&
+            keys.indexOf('qty') !== -1 &&
+            keys.indexOf('price') !== -1;
+    }
+
+    const previousStart = window.startVoiceDialog;
+    const previousAsk = window.askNextVoiceField;
+    if (typeof previousStart !== 'function' || typeof previousAsk !== 'function') return;
+    if (previousStart.__ringWrapped) return;
+
+    window.startVoiceDialog = function (spec) {
+        if (isSmetaSpec(spec)) {
+            spec.fields = spec.fields.slice().sort(function (a, b) {
+                const ai = ORDER[a.key] === undefined ? 99 : ORDER[a.key];
+                const bi = ORDER[b.key] === undefined ? 99 : ORDER[b.key];
+                return ai - bi;
+            });
+            spec.__ring = true;
+
+            let lastFilled = -1;
+            spec.fields.forEach(function (f, i) {
+                if (!isMissing(f, spec.draft || {})) lastFilled = i;
+            });
+            spec.__ringStart = lastFilled >= 0
+                ? (lastFilled + 1) % spec.fields.length
+                : 0;
+        }
+        return previousStart.call(this, spec);
+    };
+    window.startVoiceDialog.__ringWrapped = true;
+
+    window.askNextVoiceField = function (dlg) {
+        if (!dlg || !dlg.spec || !dlg.spec.__ring) {
+            return previousAsk.call(this, dlg);
+        }
+
+        const fields = dlg.spec.fields || [];
+        if (!fields.length) {
+            finishDialog(dlg);
+            return;
+        }
+
+        if (dlg.spec.__ringStart !== undefined) {
+            dlg.index = dlg.spec.__ringStart;
+            delete dlg.spec.__ringStart;
+        }
+
+        const total = fields.length;
+        for (let checked = 0; checked < total; checked++) {
+            const idx = ((dlg.index % total) + total) % total;
+            const f = fields[idx];
+
+            if (isMissing(f, dlg.draft)) {
+                dlg.index = idx;
+                window.__voiceAsk = {
+                    smetaDialog: true,
+                    resolver: function (text) {
+                        return window.answerVoiceField(dlg, text);
+                    }
+                };
+                setStatus('📝 ' + (f.question || ''));
+                say(f.speak || f.question || '');
+                return;
+            }
+
+            dlg.index = idx + 1;
+        }
+
+        finishDialog(dlg);
+    };
+})();
+
+
+/* ============================================================
+   Очистка всех полей текущего экрана + мгновенный перенос
+   значений голосового диалога в поля формы.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    const CLEAR_FIELDS = {
+        smeta: ['work-name', 'work-qty', 'work-price', 'work-unit', 'work-section'],
+        finance: ['fin-category', 'fin-amount', 'fin-comment', 'fin-type', 'fin-bucket'],
+        warehouse: ['wh-name', 'wh-qty', 'wh-unit', 'wh-buy-price', 'wh-price', 'wh-category', 'wh-search', 'wh-base-unit', 'wh-factor'],
+        diary: ['diary-input'],
+        reminders: ['rem-text', 'rem-date', 'rem-time'],
+        'price-works': ['pw-name', 'pw-price', 'pw-unit', 'pw-section'],
+        'price-materials': ['pm-name', 'pm-price', 'pm-sale-price', 'pm-unit']
+    };
+
+    function setStatus(text) {
+        const el = document.getElementById('status');
+        if (el) el.innerText = text;
+    }
+
+    function say(text) {
+        try {
+            if (typeof window.speak === 'function') window.speak(text);
+        } catch (e) {}
+    }
+
+    function setValue(id, value) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (el.tagName === 'SELECT') {
+            const v = value === undefined || value === null ? '' : String(value);
+            const has = Array.from(el.options || []).some(function (o) { return o.value === v; });
+            el.value = has ? v : '';
+        } else {
+            el.value = value === undefined || value === null ? '' : value;
+        }
+    }
+
+    function clearScreenFields() {
+        let mode = '';
+        try {
+            if (typeof currentMicMode !== 'undefined') mode = currentMicMode;
+        } catch (e) {}
+
+        const ids = CLEAR_FIELDS[mode] || [];
+        ids.forEach(function (id) { setValue(id, ''); });
+
+        if (mode === 'warehouse') {
+            const link = document.getElementById('wh-link-finance');
+            if (link) link.checked = false;
+            const cl = document.getElementById('conversions-list');
+            if (cl) cl.innerHTML = '';
+            const il = document.getElementById('ingredients-list');
+            if (il) il.innerHTML = '';
+        }
+    }
+
+    function isClearFieldsCommand(text) {
+        const t = String(text || '').toLowerCase()
+            .replace(/ё/g, 'е')
+            .replace(/[.!?,;:]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        if (!/(очист|сброс|сотр|стер)/.test(t)) return false;
+        if (/(объект|склад|архив|смет|финанс|дневник|напомин|категор|материал|работ|истори|данн)/.test(t)) return false;
+        return true;
+    }
+
+    const previousInput = window.handleVoiceInput;
+    if (typeof previousInput === 'function' && !previousInput.__clearFieldsWrapped) {
+        window.handleVoiceInput = function (text) {
+            if (isClearFieldsCommand(text)) {
+                window.__voiceAsk = null;
+                window.__voiceDialog = null;
+                clearScreenFields();
+                setStatus('🧹 Поля очищены!');
+                say('Очищено');
+                return;
+            }
+            return previousInput.call(this, text);
+        };
+        window.handleVoiceInput.__clearFieldsWrapped = true;
+    }
+
+    const FIELD_IDS = {
+        smeta: {
+            name: 'work-name',
+            qty: 'work-qty',
+            price: 'work-price',
+            unit: 'work-unit',
+            section: 'work-section'
+        }
+    };
+
+    const previousAnswer = window.answerVoiceField;
+    if (typeof previousAnswer === 'function' && !previousAnswer.__syncFieldsWrapped) {
+        window.answerVoiceField = function (dlg, text) {
+            let answer = text;
+            try {
+                const f = dlg && dlg.spec && dlg.spec.fields ? dlg.spec.fields[dlg.index] : null;
+                if (f && f.key === 'section') {
+                    answer = String(text || '')
+                        .replace(/^(в\s+)?раздел\s+/i, '')
+                        .replace(/часов/gi, 'чистов');
+                }
+            } catch (e) {}
+
+            const result = previousAnswer.call(this, dlg, answer);
+            try {
+                let screen = dlg && dlg.spec ? dlg.spec.screen : '';
+                if (!screen) {
+                    try {
+                        if (typeof currentMicMode !== 'undefined') screen = currentMicMode;
+                    } catch (e) {}
+                }
+                const map = FIELD_IDS[screen] || {};
+                Object.keys(map).forEach(function (key) {
+                    if (dlg && dlg.draft && dlg.draft[key] !== undefined && dlg.draft[key] !== null) {
+                        setValue(map[key], dlg.draft[key]);
+                    }
+                });
+
+                if (screen === 'smeta' && dlg && dlg.draft && dlg.draft.section) {
+                    const sec = String(dlg.draft.section).trim();
+                    if (sec && typeof loadEstimateSections === 'function' &&
+                        typeof saveEstimateSections === 'function') {
+                        const list = loadEstimateSections();
+                        const has = list.some(function (s) {
+                            return String(s).toLowerCase() === sec.toLowerCase();
+                        });
+                        if (!has) {
+                            list.push(sec);
+                            saveEstimateSections(list);
+                            if (typeof renderEstimateSections === 'function') renderEstimateSections();
+                            if (typeof scheduleVoiceGrammar === 'function') scheduleVoiceGrammar();
+                        }
+                    }
+                }
+            } catch (e) {}
+            return result;
+        };
+        window.answerVoiceField.__syncFieldsWrapped = true;
+    }
+
+    function syncSpec(spec) {
+        if (!spec || !spec.draft) return;
+        const map = FIELD_IDS[spec.screen] || {};
+        Object.keys(map).forEach(function (key) {
+            if (spec.draft[key] !== undefined && spec.draft[key] !== null) {
+                setValue(map[key], spec.draft[key]);
+            }
+        });
+    }
+
+    const previousStart = window.startVoiceDialog;
+    if (typeof previousStart === 'function' && !previousStart.__syncDraftWrapped) {
+        window.startVoiceDialog = function (spec) {
+            const result = previousStart.call(this, spec);
+            try { syncSpec(spec); } catch (e) {}
+            return result;
+        };
+        window.startVoiceDialog.__syncDraftWrapped = true;
+    }
+})();

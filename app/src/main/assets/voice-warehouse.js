@@ -316,60 +316,247 @@
         }
     }
 
+    function materialPriceFromRef(name) {
+        try {
+            const list = JSON.parse(localStorage.getItem(getStorageKey('price_materials'))) || [];
+            const key = String(name || '').trim().toLowerCase();
+            return list.find(function (m) {
+                return String(m.name || '').trim().toLowerCase() === key;
+            }) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function rememberMaterialPrice(name, buy, sale, unit, category) {
+        const cleanName = String(name || '').trim();
+        if (!cleanName) return;
+        const key = cleanName.toLowerCase();
+
+        try {
+            let list = JSON.parse(localStorage.getItem(getStorageKey('price_materials'))) || [];
+            if (!Array.isArray(list)) list = [];
+            let found = list.find(function (m) {
+                return String(m.name || '').trim().toLowerCase() === key;
+            });
+            if (!found) {
+                found = { id: 'pm_' + Date.now(), name: cleanName, unit: unit || 'шт.' };
+                list.push(found);
+            }
+            if (buy > 0) found.price = buy;
+            if (sale > 0) found.salePrice = sale;
+            if (unit) found.unit = unit;
+            if (category) found.category = category;
+            localStorage.setItem(getStorageKey('price_materials'), JSON.stringify(list));
+        } catch (e) {}
+
+        try {
+            if (typeof priceMaterials !== 'undefined' && Array.isArray(priceMaterials)) {
+                let found = priceMaterials.find(function (m) {
+                    return String(m.name || '').trim().toLowerCase() === key;
+                });
+                if (!found) {
+                    found = { id: 'pm_' + Date.now(), name: cleanName, unit: unit || 'шт.' };
+                    priceMaterials.push(found);
+                }
+                if (buy > 0) found.price = buy;
+                if (sale > 0) found.salePrice = sale;
+                if (unit) found.unit = unit;
+                if (category) found.category = category;
+                if (typeof persistPriceMaterials === 'function') persistPriceMaterials();
+                if (typeof renderPriceMaterials === 'function') renderPriceMaterials();
+            }
+        } catch (e) {}
+    }
+
+    function ensureWhSaleField() {
+        if (document.getElementById('wh-price')) return;
+        const buy = document.getElementById('wh-buy-price');
+        if (!buy) return;
+        const box = buy.closest('.input-wrapper');
+        if (!box) return;
+        const wrap = document.createElement('div');
+        wrap.className = 'input-wrapper';
+        wrap.innerHTML = '<input type="text" inputmode="decimal" id="wh-price" placeholder=" ">' +
+            '<label>Цена продажи 0 (<span class="cur-symbol">₽</span>)</label>';
+        box.parentNode.insertBefore(wrap, box.nextSibling);
+    }
+
+    function setWhSelect(id, value) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const v = String(value || '');
+        if (!v) return;
+        if (!Array.prototype.some.call(el.options, function (o) { return o.value === v; })) {
+            const opt = document.createElement('option');
+            opt.value = v;
+            opt.textContent = v;
+            el.appendChild(opt);
+        }
+        el.value = v;
+    }
+
+    function syncInFields(state) {
+        try {
+            const set = function (id, value) {
+                const el = document.getElementById(id);
+                if (el) el.value = value === undefined || value === null ? '' : value;
+            };
+            ensureWhSaleField();
+            set('wh-name', state.name || '');
+            setWhSelect('wh-category', state.category);
+            set('wh-qty', state.qty > 0 ? state.qty : '');
+            setWhSelect('wh-unit', state.unit);
+            set('wh-buy-price', state.buy > 0 ? state.buy : '');
+            set('wh-price', state.sale > 0 ? state.sale : '');
+        } catch (e) {}
+    }
+
+    const IN_RING = ['category', 'qty', 'buy', 'sale'];
+
+    function inFilled(state, key) {
+        if (key === 'category') return !!String(state.category || '').trim();
+        if (key === 'qty') return state.qty > 0;
+        if (key === 'buy') return state.buy > 0;
+        if (key === 'sale') return state.sale > 0;
+        return false;
+    }
+
+    function inStartIndex(state) {
+        let last = -1;
+        IN_RING.forEach(function (key, i) {
+            if (inFilled(state, key)) last = i;
+        });
+        return last >= 0 ? (last + 1) % IN_RING.length : 0;
+    }
+
+    function askInField(state, field) {
+        const questions = {
+            name: 'Какой материал?',
+            category: 'В какую категорию?',
+            qty: 'Сколько?',
+            buy: 'Почем закупка?',
+            sale: 'Почем продажа?'
+        };
+
+        window.__voiceAsk = {
+            resolver: function (text) {
+                const raw = norm(text).replace(/[.!?]+$/, '').trim();
+                if (/^(отмена|отмени|отменить|стоп|не надо)$/.test(raw)) {
+                    window.__voiceAsk = null;
+                    say('Отменено');
+                    return true;
+                }
+
+                let t = tokens(raw);
+
+                if (field === 'name') {
+                    if (!t.length) { say('Какой материал?'); return false; }
+                    state.name = t.join(' ');
+                } else if (field === 'category') {
+                    const cat = findVoiceCategory(raw);
+                    if (!cat || cat === SYSTEM_CATEGORY) {
+                        say('Категория не найдена. Назовите категорию.');
+                        return false;
+                    }
+                    state.category = cat;
+                } else if (field === 'qty') {
+                    if (t[0] === 'по' || t[0] === 'за') t = t.slice(1);
+                    const n = readNumber(t, 0);
+                    if (!n || !(n.value > 0)) { say('Сколько?'); return false; }
+                    state.qty = n.value;
+                    const u = t[n.next];
+                    if (u && UNIT_MAP[u]) state.unit = UNIT_MAP[u];
+                } else if (field === 'buy' || field === 'sale') {
+                    if (t[0] === 'по' || t[0] === 'за') t = t.slice(1);
+                    const n = readNumber(t, 0);
+                    if (!n || !(n.value > 0)) {
+                        say(field === 'buy' ? 'Почем закупка?' : 'Почем продажа?');
+                        return false;
+                    }
+                    if (field === 'buy') state.buy = n.value;
+                    else state.sale = n.value;
+                }
+
+                if (field !== 'name') {
+                    state.ringIndex = (Number(state.ringIndex) || 0) + 1;
+                }
+                nextIn(state);
+                return false;
+            }
+        };
+
+        say(questions[field] || 'Повторите');
+    }
+
+    function nextIn(state) {
+        syncInFields(state);
+        if (!state.name) { askInField(state, 'name'); return; }
+
+        if (state.ringIndex === undefined || state.ringIndex === null) {
+            state.ringIndex = inStartIndex(state);
+        }
+
+        for (let step = 0; step < IN_RING.length; step++) {
+            const key = IN_RING[state.ringIndex % IN_RING.length];
+            if (!inFilled(state, key)) {
+                askInField(state, key);
+                return;
+            }
+            state.ringIndex = (state.ringIndex + 1) % IN_RING.length;
+        }
+
+        let item = state.item;
+        if (!item) {
+            item = WhCore.createItem({
+                name: state.name,
+                unit: state.unit || 'шт.',
+                category: state.category || SYSTEM_CATEGORY,
+                price: state.sale || 0
+            });
+        } else if (state.sale > 0) {
+            WhCore.updateItemMeta(item.id, { price: state.sale });
+        }
+
+        postIn(item, state.qty, state.unit, state.buy);
+        rememberMaterialPrice(item.name, state.buy, state.sale, item.unit || state.unit, state.category || item.category || '');
+    }
+
     function handleIn(tk) {
         window.__voiceAsk = null;
 
         const p = parseSlots(tk);
+        const state = {
+            name: p.name || '',
+            qty: p.qty || 0,
+            unit: p.unit || '',
+            category: p.category || '',
+            buy: p.price || 0,
+            sale: 0,
+            item: p.name ? findItem(p.name, false) : null
+        };
 
-        if (!p.name) {
-            window.__voiceAsk = {
-                resolver: function (text) {
-                    const t = tokens(norm(text));
-                    if (!t.length) { say('Какой материал?'); return false; }
-                    handleIn(tk.concat(t));
-                    return false;
-                }
-            };
-            say('Какой материал?');
-            return;
-        }
-
-        if (!(p.qty > 0)) {
-            window.__voiceAsk = {
-                resolver: function (text) {
-                    const t = tokens(norm(text));
-                    const n = readNumber(t, 0);
-                    if (!n || !(n.value > 0)) { say('Сколько?'); return false; }
-                    handleIn(tk.concat(t));
-                    return false;
-                }
-            };
-            say('Сколько?');
-            return;
-        }
-
-        let item = findItem(p.name, false);
-
-        if (!item) {
-            if (!p.category) {
-                awaitingWhCategory = {
-                    name: p.name,
-                    qty: p.qty,
-                    unit: p.unit || 'шт.',
-                    buyPrice: p.price || 0
-                };
-                say('В какую категорию добавить ' + p.name + '?');
-                return;
+        if (state.item) {
+            if (!(state.buy > 0)) {
+                state.buy = Number(state.item.avgCost) || Number(state.item.buyPrice) || 0;
             }
-
-            item = WhCore.createItem({
-                name: p.name,
-                unit: p.unit || 'шт.',
-                category: p.category
-            });
+            if (!(state.sale > 0)) {
+                state.sale = Number(state.item.price) || 0;
+            }
         }
 
-        postIn(item, p.qty, p.unit, p.price);
+        if (!state.category && state.item && state.item.category) {
+            state.category = String(state.item.category).trim();
+        }
+
+        const ref = materialPriceFromRef(state.name || (state.item && state.item.name));
+        if (ref) {
+            if (!(state.buy > 0) && Number(ref.price) > 0) state.buy = Number(ref.price);
+            if (!(state.sale > 0) && Number(ref.salePrice) > 0) state.sale = Number(ref.salePrice);
+            if (!state.category && ref.category) state.category = String(ref.category).trim();
+        }
+
+        nextIn(state);
     }
 
     function handleOut(tk) {
@@ -735,7 +922,7 @@
 
     function handleClearObject() {
         pendingClearObject = true;
-        say('Удалить все материалы, операции и финансы этого объекта? Да или Нет.');
+        say('Удалить склад? Да или Нет.');
     }
 
     function handleDeleteCategory(text) {
@@ -793,10 +980,11 @@
         }
 
         if (pendingClearObject) {
-            if (tk.indexOf('да') !== -1 || text.indexOf('подтверждаю') !== -1) {
+            if (tk.indexOf('да') !== -1 || tk.indexOf('удали') !== -1 || tk.indexOf('удалить') !== -1 ||
+                text.indexOf('подтверждаю') !== -1) {
                 if (window.WhCore) WhCore.purgeObject();
                 pendingClearObject = false;
-                say('Объект очищен');
+                say('Склад удалён');
             } else if (tk.indexOf('нет') !== -1 || text.indexOf('отмена') !== -1) {
                 pendingClearObject = false;
                 say('Отменено');
@@ -906,7 +1094,7 @@
             return;
         }
 
-        if (/(очисти|очистить|сбрось|сбросить)\b/.test(text) && /(склад|объект)/.test(text)) {
+        if (/(очисти|очистить|сбрось|сбросить)/.test(text) && /(склад|объект)/.test(text)) {
             handleClearObject();
             return;
         }

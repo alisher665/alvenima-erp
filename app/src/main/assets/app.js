@@ -1789,6 +1789,31 @@ function voiceNavigate(viewId, label) {
     speak(label);
 }
 
+/* Подтверждение голосом перед нежелательным действием */
+function confirmVoiceAction(question, speech, action) {
+    window.__voiceAsk = {
+        resolver: function (text) {
+            const t = String(text || '').toLowerCase().replace(/[.!?]+$/, '').trim();
+            if (/^(да|подтверждаю|верно|удали|удалить|давай)$/.test(t)) {
+                window.__voiceAsk = null;
+                try { action(); } catch (e) { statusDiv.innerText = '⚠️ ' + e.message; speak('Ошибка'); }
+                return true;
+            }
+            if (/^(нет|отмена|не надо|стоп|передумал)$/.test(t)) {
+                window.__voiceAsk = null;
+                statusDiv.innerText = 'Отменено.';
+                speak('Отменено');
+                return true;
+            }
+            statusDiv.innerText = question + ' Да или Нет.';
+            speak('Да или нет');
+            return false;
+        }
+    };
+    statusDiv.innerText = question + ' Да или Нет.';
+    speak(speech || 'Подтвердите');
+}
+
 function processVoiceCommand(text) {
     let lower = text.toLowerCase().replace(/,/g, '.');
         lower = lower.replace(/полторы?\s+тысяч[аи]?/g, ' 1500 ');
@@ -1968,10 +1993,12 @@ function processVoiceCommand(text) {
 
     /* --- Очистка полей и отмена ввода --- */
     const isCancelCmd = /^(отмена|отмени|отменить)$/.test(cleanText);
-    const isClearCmd = /(очисти|очистить|сбрось|сбросить)/.test(cleanText) ||
+    const warehouseWideClear = currentMicMode === 'warehouse' && /(архив|объект|склад)/.test(cleanText);
+    const isClearCmd = !warehouseWideClear && (
+        /(очисти|очистить|сбрось|сбросить)/.test(cleanText) ||
         (isCancelCmd && !window.__pendingReportsSend &&
             (currentMicMode === 'smeta' || currentMicMode === 'finance' || currentMicMode === 'diary' ||
-             currentMicMode === 'reminders' || currentMicMode === 'warehouse'));
+             currentMicMode === 'reminders' || currentMicMode === 'warehouse')));
 
     if (isClearCmd) {
         if (currentMicMode === 'smeta') {
@@ -2008,6 +2035,103 @@ function processVoiceCommand(text) {
         return;
     }
 
+    /* --- Объекты: список, выбор, создание --- */
+    const objNorm = function (s) {
+        return String(s || '').toLowerCase().replace(/ё/g, 'е')
+            .replace(/[^а-я0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    };
+    const objMatches = function (query) {
+        const q = objNorm(query);
+        if (!q) return [];
+        const exact = objectsList.filter(function (o) { return objNorm(o) === q; });
+        if (exact.length) return exact;
+        return objectsList.filter(function (o) {
+            const n = objNorm(o);
+            return n.indexOf(q) !== -1 || q.indexOf(n) !== -1;
+        });
+    };
+    const openObjectByName = function (name) {
+        selectObject(name);
+        statusDiv.innerText = 'Открыт объект: ' + name;
+        speak('Открываю объект ' + name);
+    };
+    const askObjectChoice = function (matches) {
+        window.__voiceAsk = {
+            resolver: function (answer) {
+                const cleanAnswer = String(answer || '').replace(/^\s*объект\s+/i, '').trim();
+                const found = objMatches(cleanAnswer);
+                const hit = found.find(function (o) { return matches.indexOf(o) !== -1; }) || found[0];
+                if (hit) {
+                    window.__voiceAsk = null;
+                    openObjectByName(hit);
+                    return true;
+                }
+                statusDiv.innerText = 'Не понял. Скажите название объекта.';
+                speak('Назовите объект');
+                return false;
+            }
+        };
+        statusDiv.innerText = 'Какой объект: ' + matches.join(' или ') + '?';
+        speak('Какой объект?');
+    };
+
+    if (/^(?:покажи|открой|список)\s+(?:все\s+)?объект(?:ы|ов)?$/.test(cleanText) || cleanText === 'объекты') {
+        switchView('objects');
+        statusDiv.innerText = 'Список объектов.';
+        speak('Объекты');
+        return;
+    }
+
+    if (/^(личный режим|личное|личный блок|для себя)$/.test(cleanText)) {
+        selectPersonalMode();
+        statusDiv.innerText = 'Открыт личный блок.';
+        speak('Личный блок');
+        return;
+    }
+
+    const openObjMatch = String(text).match(/^\s*(?:открой|открыть|переключись на|перейди на|зайди в)\s+объект\s+(.+)$/i);
+    if (openObjMatch) {
+        const query = openObjMatch[1].replace(/[.!?]+$/, '').trim();
+        const found = objMatches(query);
+        if (!found.length) {
+            statusDiv.innerText = 'Объект «' + query + '» не найден.';
+            speak('Объект не найден');
+        } else if (found.length === 1) {
+            openObjectByName(found[0]);
+        } else {
+            askObjectChoice(found);
+        }
+        return;
+    }
+
+    const createObjMatch = String(text).match(/^\s*(?:создай|создать|добавь|добавить|новый)\s+объект\s+(.+)$/i);
+    if (createObjMatch) {
+        let name = createObjMatch[1].replace(/[.!?]+$/, '').trim();
+        if (!name) {
+            statusDiv.innerText = 'Название объекта?';
+            speak('Название объекта?');
+            return;
+        }
+        name = name.charAt(0).toUpperCase() + name.slice(1);
+
+        const exactExisting = objectsList.find(function (o) { return objNorm(o) === objNorm(name); });
+        if (exactExisting) {
+            statusDiv.innerText = 'Объект «' + exactExisting + '» уже есть. Открываю.';
+            speak('Объект уже есть');
+            openObjectByName(exactExisting);
+            return;
+        }
+
+        confirmVoiceAction('Создать объект «' + name + '»?', 'Создать объект?', function () {
+            objectsList.push(name);
+            localStorage.setItem('my_objects', JSON.stringify(objectsList));
+            selectObject(name);
+            statusDiv.innerText = '✅ Объект создан: ' + name;
+            speak('Объект создан');
+        });
+        return;
+    }
+
     /* --- Навигация --- */
     if (/(главная|меню|назад)/.test(cleanText)) { voiceNavigate(currentObject ? 'home' : 'objects', currentObject ? 'Главная' : 'Объекты'); return; }
 
@@ -2035,6 +2159,30 @@ function processVoiceCommand(text) {
     }
     if (!navSkip && (/^отч[её]т(ы|ов)?$/.test(cleanText) || (navVerb && /отч[её]т/.test(cleanText)))) {
         voiceNavigate('reports', 'Отчёты'); return;
+    }
+
+    /* --- Удалить последнее напоминание --- */
+    if (currentMicMode === 'reminders' && /^(удали|удалить)\s+последн/.test(cleanText)) {
+        if (!remindersData.length) {
+            statusDiv.innerText = 'Напоминаний нет.';
+            speak('Напоминаний нет');
+            return;
+        }
+        const lastReminder = remindersData.slice().sort(function (a, b) {
+            return Number(b.id) - Number(a.id);
+        })[0];
+        confirmVoiceAction(
+            'Удалить напоминание «' + (lastReminder.text || '') + '»?',
+            'Удалить напоминание?',
+            function () {
+                remindersData = remindersData.filter(function (r) { return r.id !== lastReminder.id; });
+                localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData));
+                renderReminders();
+                statusDiv.innerText = '🗑 Напоминание удалено.';
+                speak('Удалено');
+            }
+        );
+        return;
     }
 
     /* --- Удаление раздела --- */
@@ -2492,87 +2640,68 @@ function processVoiceCommand(text) {
         }
     }
 
-        /* --- Удалить последнюю запись --- */
-        if (/^(удали|удалить)\s+последн/.test(cleanText)) {
-            if (currentMicMode === 'smeta') {
-                if (!currentEstimate.length) {
-                    statusDiv.innerText = 'Смета пуста.';
-                    speak('Смета пуста');
-                    return;
-                }
-                const removed = currentEstimate.pop();
+    /* --- Удалить последнюю запись (с подтверждением) --- */
+    if (/^(удали|удалить)\s+последн/.test(cleanText)) {
+        if (currentMicMode === 'smeta') {
+            if (!currentEstimate.length) { statusDiv.innerText = 'Смета пуста.'; speak('Смета пуста'); return; }
+            const removed = currentEstimate[currentEstimate.length - 1];
+            confirmVoiceAction('Удалить последнюю работу «' + (removed.name || '') + '»?', 'Удалить последнюю работу?', function () {
+                currentEstimate = currentEstimate.filter(function (i) { return i.id !== removed.id; });
                 localStorage.setItem(getStorageKey('estimate'), JSON.stringify(currentEstimate));
-                updateStats();
-                renderEstimate();
-                statusDiv.innerText = '🗑 Удалено: ' + (removed.name || 'работа');
-                speak('Удалено');
-                return;
-            }
-
-            if (currentMicMode === 'finance') {
-                let idx = -1;
-                for (let i = financeData.length - 1; i >= 0; i--) {
-                    const r = financeData[i];
-                    if (r.voided) continue;
-                    if (isWarehouseLinkedFinance(r)) continue;
-                    idx = i;
-                    break;
-                }
-                if (idx === -1) {
-                    statusDiv.innerText = 'Нет записей, которые можно удалить.';
-                    speak('Нечего удалять');
-                    return;
-                }
-                const removed = financeData[idx];
-                financeData.splice(idx, 1);
-                localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
-                renderFinance();
-                statusDiv.innerText = '🗑 Удалено: ' + (removed.category || 'запись');
-                speak('Удалено');
-                return;
-            }
-
-            if (currentMicMode === 'diary') {
-                if (!diaryData.length) {
-                    statusDiv.innerText = 'Дневник пуст.';
-                    speak('Дневник пуст');
-                    return;
-                }
-                diaryData.pop();
-                localStorage.setItem(getStorageKey('diary'), JSON.stringify(diaryData));
-                renderDiary();
-                statusDiv.innerText = '🗑 Последняя запись удалена.';
-                speak('Удалено');
-                return;
-            }
-
-            if (currentMicMode === 'warehouse') {
-                const ops = WhCore.getOps().filter(function (o) { return o.status !== 'voided'; });
-                if (!ops.length) {
-                    statusDiv.innerText = 'Операций на складе нет.';
-                    speak('Нечего отменять');
-                    return;
-                }
-                const lastOp = ops.reduce(function (a, b) {
-                    return String(a.ts) > String(b.ts) ? a : b;
-                });
-                try {
-                    WhCore.voidOp(lastOp.id);
-                    renderWarehouse();
-                    updateStats();
-                    statusDiv.innerText = '↩ Последняя операция отменена.';
-                    speak('Отменено');
-                } catch (e) {
-                    statusDiv.innerText = '⚠️ ' + e.message;
-                    speak('Нельзя отменить');
-                }
-                return;
-            }
-
-            statusDiv.innerText = 'На этом экране удалять нечего.';
-            speak('Нечего удалять');
+                updateStats(); renderEstimate();
+                statusDiv.innerText = '🗑 Удалено: ' + (removed.name || 'работа'); speak('Удалено');
+            });
             return;
         }
+
+        if (currentMicMode === 'finance') {
+            let removed = null;
+            for (let i = financeData.length - 1; i >= 0; i--) {
+                const r = financeData[i];
+                if (r.voided) continue;
+                if (isWarehouseLinkedFinance(r)) continue;
+                removed = r; break;
+            }
+            if (!removed) { statusDiv.innerText = 'Нет записей, которые можно удалить.'; speak('Нечего удалять'); return; }
+            confirmVoiceAction('Удалить «' + (removed.category || 'запись') + '» на ' +
+                Number(removed.amount || 0).toLocaleString('ru-RU') + ' ' + currencySymbol() + '?',
+                'Удалить последнюю запись?', function () {
+                    financeData = financeData.filter(function (r) { return r.id !== removed.id; });
+                    localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
+                    renderFinance();
+                    statusDiv.innerText = '🗑 Удалено: ' + (removed.category || 'запись'); speak('Удалено');
+                });
+            return;
+        }
+
+        if (currentMicMode === 'diary') {
+            if (!diaryData.length) { statusDiv.innerText = 'Дневник пуст.'; speak('Дневник пуст'); return; }
+            const removed = diaryData[diaryData.length - 1];
+            const shortText = String(removed.text || '').slice(0, 50);
+            confirmVoiceAction('Удалить последнюю запись «' + shortText + '»?', 'Удалить последнюю запись?', function () {
+                diaryData = diaryData.filter(function (i) { return i.id !== removed.id; });
+                localStorage.setItem(getStorageKey('diary'), JSON.stringify(diaryData));
+                renderDiary();
+                statusDiv.innerText = '🗑 Последняя запись удалена.'; speak('Удалено');
+            });
+            return;
+        }
+
+        if (currentMicMode === 'warehouse') {
+            const ops = WhCore.getOps().filter(function (o) { return o.status !== 'voided'; });
+            if (!ops.length) { statusDiv.innerText = 'Операций на складе нет.'; speak('Нечего отменять'); return; }
+            const lastOp = ops.reduce(function (a, b) { return String(a.ts) > String(b.ts) ? a : b; });
+            confirmVoiceAction('Отменить последнюю операцию по складу?', 'Отменить последнюю операцию?', function () {
+                try {
+                    WhCore.voidOp(lastOp.id); renderWarehouse(); updateStats();
+                    statusDiv.innerText = '↩ Последняя операция отменена.'; speak('Отменено');
+                } catch (e) { statusDiv.innerText = '⚠️ ' + e.message; speak('Нельзя отменить'); }
+            });
+            return;
+        }
+
+        statusDiv.innerText = 'На этом экране удалять нечего.'; speak('Нечего удалять'); return;
+    }
 
     /* --- Делегирование парсерам --- */
     if (currentMicMode === 'smeta')          parseSmetaVoice(lower);
@@ -3400,6 +3529,24 @@ function parseSmetaVoice(lower) {
 
     if (!price && savedPrice) price = savedPrice;
 
+    let savedSection = '';
+    try {
+        if (typeof priceWorks !== 'undefined' && Array.isArray(priceWorks)) {
+            const workKey = finalName.trim().toLowerCase();
+            const foundWork = priceWorks.find(function (w) {
+                return String(w.name || '').trim().toLowerCase() === workKey;
+            });
+            if (foundWork) {
+                if (!price && Number(foundWork.price) > 0) price = Number(foundWork.price);
+                if (foundWork.section) savedSection = String(foundWork.section).trim();
+            }
+        }
+    } catch (e) {}
+
+    if (sectionEl && !String(sectionEl.value || '').trim() && savedSection) {
+        sectionEl.value = savedSection;
+    }
+
     nameEl.value = finalName;
     if (unit && ESTIMATE_UNITS.indexOf(unit) === -1) unit = null;
     if (unit && unitEl) setEstimateUnit(unitEl, unit);
@@ -3939,6 +4086,24 @@ function handleFinanceVoiceCommands(lower) {
     }
     const bucketEl = document.getElementById('fin-bucket');
 
+    if (currentMicMode === 'finance') {
+        const wantsExpense = /(покажи|показать|фильтр|только)\s+(расход|расходы|траты)/.test(finRaw) ||
+            /^(расходы|траты)$/.test(finRaw);
+        const wantsIncome = /(покажи|показать|фильтр|только)\s+(доход|доходы|приход|приходы|поступления)/.test(finRaw) ||
+            /^(доходы|приходы|поступления)$/.test(finRaw);
+        const wantsAll = /(покажи|показать)\s+(все|всё|все записи)/.test(finRaw);
+
+        if (wantsExpense || wantsIncome || wantsAll) {
+            const mode = wantsExpense ? 'expense' : (wantsIncome ? 'income' : 'all');
+            if (typeof setFinanceFilter === 'function') setFinanceFilter(mode);
+            const label = mode === 'expense' ? 'Показаны расходы'
+                : (mode === 'income' ? 'Показаны доходы' : 'Показаны все записи');
+            statusDiv.innerText = label;
+            speak(label);
+            return true;
+        }
+    }
+
     if (currentMicMode !== 'finance' &&
         /^(?:выдай|выплати|запиши|добавь|внеси)?\s*аванс\b/.test(finRaw)) {
         statusDiv.innerText = 'Аванс записывается в финансах. Скажите «Открой финансы».';
@@ -4134,7 +4299,7 @@ function handleFinanceVoiceCommands(lower) {
             ' (' + other.count + ' ' + plural(other.count, 'запись', 'записи', 'записей') + ')';
 
         statusDiv.innerText = (wantIncome ? '💰 ' : '💸 ') + mainPhrase + ' · ' + otherPhrase;
-        speak(mainPhrase);
+        speak(mainPhrase + '. ' + otherPhrase);
         return true;
     }
 
@@ -5307,6 +5472,7 @@ function startEditWarehouse(id) {
     setVal('wh-name', item.name || '');
     setVal('wh-qty', item.qty != null ? item.qty : '');
     setVal('wh-buy-price', item.avgCost != null ? item.avgCost : (item.buyPrice || ''));
+    setVal('wh-price', item.price != null ? item.price : '');
 
     const catEl = document.getElementById('wh-category');
     if (catEl && item.category) catEl.value = item.category;
@@ -5407,6 +5573,8 @@ function addWarehouseManual() {
     const unit = (unitSel && unitSel.value) ? unitSel.value : 'шт.';
     const priceEl = el('wh-buy-price');
     const buyPrice = priceEl ? (parseFloat(String(priceEl.value).replace(',', '.')) || 0) : 0;
+    const saleEl = el('wh-price');
+    const salePrice = saleEl ? (parseFloat(String(saleEl.value).replace(',', '.')) || 0) : 0;
     const catEl = el('wh-category');
     const category = catEl ? catEl.value : 'Без категории';
 
@@ -5416,7 +5584,7 @@ function addWarehouseManual() {
         if (editingWarehouseId !== null) {
             const current = WhCore.getItem(editingWarehouseId);
 
-            WhCore.updateItemMeta(editingWarehouseId, { name, unit, category });
+            WhCore.updateItemMeta(editingWarehouseId, { name, unit, category, price: salePrice });
 
             if (current && Math.abs(qty - Number(current.qty)) > 1e-9) {
                 WhCore.post({
@@ -5441,7 +5609,8 @@ function addWarehouseManual() {
             }
 
             let item = WhCore.findByName(name, unit);
-            if (!item) item = WhCore.createItem({ name, unit, category });
+            if (!item) item = WhCore.createItem({ name, unit, category, price: salePrice });
+            else if (salePrice > 0) WhCore.updateItemMeta(item.id, { price: salePrice });
 
             WhCore.post({
                 itemId: item.id,
@@ -5459,6 +5628,9 @@ function addWarehouseManual() {
         setVal('wh-qty', '');
         setVal('wh-buy-price', '');
         setVal('wh-price', '');
+        if (salePrice > 0 && typeof window.savePriceMaterialFromWarehouse === 'function') {
+            try { window.savePriceMaterialFromWarehouse(name, buyPrice, unit, salePrice); } catch (e) {}
+        }
         if (catEl) catEl.selectedIndex = 0;
 
         logStatus('Проведено');
@@ -5515,6 +5687,161 @@ function addConversionRow() {
             });
         }
     }
+}
+
+/* ---------- Голосовой парсер склада ---------- */
+function parseWarehouseVoice(lower) {
+    statusDiv.innerText = '🔍 Услышано: ' + lower;
+
+    /* --- Ожидание категории --- */
+    if (awaitingWhCategory) {
+        const pending = awaitingWhCategory;
+        awaitingWhCategory = null;
+        if (lower.includes('отмена') || lower.includes('нет')) {
+            statusDiv.innerText = '❌ Отменено.'; speak('Отменено'); return;
+        }
+        const stripped = lower.replace(/^\s*(в|во|из)\s+/, '');
+        const cat = findVoiceCategory(stripped);
+        const chosen = cat || SYSTEM_CATEGORY;
+
+        try {
+            const item = WhCore.findByName(pending.name, pending.unit)
+                || WhCore.createItem({ name: pending.name, unit: pending.unit, category: chosen });
+
+            WhCore.post({
+                itemId: item.id,
+                type: 'in',
+                qty: pending.qty,
+                unitCost: pending.buyPrice || 0,
+                source: 'voice',
+                note: 'Голос'
+            });
+
+            openAccordions.warehouse.add(chosen);
+            logStatus(`✅ Добавлено: ${pending.name} — ${pending.qty} ${pending.unit}, категория: ${chosen}`);
+            speak(cat ? `Категория ${cat}` : 'Без категории');
+        } catch (e) {
+            statusDiv.innerText = '⚠️ ' + e.message;
+            speak('Не получилось');
+        }
+        return;
+    }
+
+    /* --- Фильтры --- */
+    if (lower.includes('покажи все') || lower.includes('все материалы')) {
+        setWarehouseFilter('all'); statusDiv.innerText = 'Показаны все материалы'; speak('Показаны все материалы'); return;
+    }
+    if (lower.includes('покажи заканчивающиеся') || lower.includes('что заканчивается') || lower.includes('мало осталось')) {
+        setWarehouseFilter('low'); statusDiv.innerText = 'Показаны заканчивающиеся материалы'; speak('Показаны заканчивающиеся материалы'); return;
+    }
+    if (lower.includes('покажи отсутствующие') || lower.includes('нет в наличии') || lower.includes('что кончилось')) {
+        setWarehouseFilter('out'); statusDiv.innerText = 'Показаны отсутствующие материалы'; speak('Показаны отсутствующие материалы'); return;
+    }
+
+    let text = lower.replace(/[^а-яё0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    let words = text.split(' ').filter(w => w.length > 0);
+
+    const isIncome  = /(добавь|приход|купил|закупи)/.test(lower);
+    const isExpense = /(расход|спиши|спеши|потратил|израсходовал)/.test(lower);
+    if (!isIncome && !isExpense) {
+        statusDiv.innerText = "⚠️ Не понял команду. Скажите 'Добавь 5 мешков цемента по 200' или 'Расход 2 кг гвоздей'.";
+        return;
+    }
+
+    /* --- Цена закупки: "... по 250" --- */
+    let buyPrice = 0;
+    const poIdx = words.indexOf('по');
+    if (poIdx !== -1 && poIdx + 1 < words.length) {
+        buyPrice = getNumber(words.slice(poIdx + 1).join(' '));
+        if (buyPrice > 0) {
+            text = words.slice(0, poIdx).join(' ');
+            words = text.split(' ').filter(w => w.length > 0);
+        } else {
+            buyPrice = 0;
+        }
+    }
+
+    /* --- Категория "в Электрику" --- */
+    let recognizedCategory = null;
+    const catMatch = text.match(/(?:^|\s)(в|во|из)\s+([а-яё0-9\s\-]+)$/);
+    if (catMatch) {
+        recognizedCategory = findVoiceCategory(catMatch[2].trim());
+        if (recognizedCategory) {
+            text = text.slice(0, catMatch.index).trim();
+            words = text.split(' ').filter(w => w.length > 0);
+        }
+    }
+
+    /* --- Разбор количества, единицы и названия --- */
+    const nameWords = [];
+    let qty = 0;
+    let unit = 'шт.';
+    const skipWords = ['добавь','приход','купил','закупи','расход','спиши','потратил','израсходовал','материал','на','со','склада','склад','и','в','во','из'];
+
+    for (const word of words) {
+        const w = word.replace(/[^а-яё0-9]/g, '');
+        if (!w) continue;
+        if (skipWords.includes(w)) continue;
+        if (w.match(/^\d+$/) || NUMBERS_MAP[w] !== undefined) { qty += getNumber(w); continue; }
+        if (['мешок','мешка','мешков','меш'].includes(w))       { unit = 'меш.'; continue; }
+        if (['кг','килограмм','килограмма','килограммов'].includes(w)) { unit = 'кг'; continue; }
+        if (['метр','метра','метров'].includes(w))              { unit = 'м.'; continue; }
+        if (['штука','штуки','штук'].includes(w))               { unit = 'шт.'; continue; }
+        if (['литр','литра','литров'].includes(w))              { unit = 'л.'; continue; }
+        nameWords.push(word);
+    }
+
+    let finalName = nameWords.join(' ').trim();
+    if (finalName.length > 0) finalName = finalName.charAt(0).toUpperCase() + finalName.slice(1);
+    else { statusDiv.innerText = '⚠️ Не понял название материала.'; speak('Не понял название'); return; }
+    if (qty <= 0) { statusDiv.innerText = "⚠️ Не понял количество. Скажите, например: 'Добавь 5 цемента'."; speak('Не понял количество'); return; }
+
+    /* --- Применение --- */
+    let data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
+    const item = data.find(i => i.name.toLowerCase().includes(finalName.toLowerCase()));
+
+    if (isIncome) {
+        if (item) {
+            const oldQty = Number(item.qty) || 0;
+            const oldBuy = Number(item.buyPrice) || 0;
+            if (buyPrice > 0 && (oldQty + qty) > 0) {
+                item.buyPrice = Math.round(((oldQty * oldBuy) + (qty * buyPrice)) / (oldQty + qty) * 100) / 100;
+            }
+            item.qty = oldQty + qty;
+            logMovement('in', item, qty);
+            if (buyPrice > 0) addWhFinanceRecord(item.name, qty, buyPrice);
+            logStatus(`Приход: ${item.name} +${qty} ${unit}. Теперь ${item.qty}`);
+            speak(`Принято ${qty} ${unit} ${item.name}`);
+        } else if (recognizedCategory) {
+            const newItem = { id: Date.now(), name: finalName, category: recognizedCategory, qty, unit, price: 0, buyPrice };
+            data.push(newItem);
+            logMovement('in', newItem, qty);
+            if (buyPrice > 0) addWhFinanceRecord(finalName, qty, buyPrice);
+            openAccordions.warehouse.add(recognizedCategory);
+            logStatus(`Добавлен новый материал: ${finalName} (${recognizedCategory}) — ${qty} ${unit}`);
+            speak(`Добавлен новый материал ${finalName}`);
+        } else {
+            awaitingWhCategory = { name: finalName, qty, unit, buyPrice };
+            statusDiv.innerText = '📦 В какую категорию добавить? Скажите название категории.';
+            speak('В какую категорию?');
+            return;
+        }
+    } else if (isExpense) {
+        if (!item) { statusDiv.innerText = `⚠️ Материал "${finalName}" не найден.`; speak('Материал не найден'); return; }
+        if (item.qty < qty) {
+            statusDiv.innerText = `⚠️ На складе только ${item.qty} ${item.unit}. Нельзя списать ${qty}.`;
+            speak(`На складе только ${item.qty}`);
+            return;
+        }
+        item.qty = (Number(item.qty) || 0) - qty;
+        logMovement('out', item, qty);
+        logStatus(`Расход: ${item.name} −${qty} ${unit}. Остаток ${item.qty}`);
+        speak(`Списано ${qty} ${unit} ${item.name}. Остаток ${item.qty}`);
+    }
+
+    localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(data));
+    renderWarehouse();
+    if (typeof updateStats === 'function') updateStats();
 }
 
 /* ---------- Утилиты денег ---------- */
@@ -6152,12 +6479,14 @@ function addToEstimate() {
             if (existingWork) {
                 existingWork.price = price;
                 existingWork.unit = unit;
+                existingWork.section = section;
             } else {
                 priceWorks.push({
                     id: 'pw_' + Date.now(),
                     name: workName,
                     price: price,
-                    unit: unit
+                    unit: unit,
+                    section: section
                 });
             }
 
@@ -8181,7 +8510,25 @@ window.saveSelectedReports = function () {
 
 /* ---------- Справочник работ ---------- */
 function loadPriceWorks() {
-    priceWorks = JSON.parse(localStorage.getItem(getStorageKey('price_works'))) || [];
+    const raw = JSON.parse(localStorage.getItem(getStorageKey('price_works'))) || [];
+    let est = [];
+    try {
+        est = JSON.parse(localStorage.getItem(getStorageKey('estimate'))) || [];
+        if (!Array.isArray(est)) est = [];
+    } catch (e) { est = []; }
+
+    priceWorks = Array.isArray(raw) ? raw.map(function (w) {
+        let section = String(w.section || '').trim();
+        if (!section) {
+            const name = String(w.name || '').trim().toLowerCase();
+            const found = est.find(function (i) {
+                return String(i.name || '').trim().toLowerCase() === name &&
+                    String(i.section || '').trim();
+            });
+            if (found) section = String(found.section).trim();
+        }
+        return Object.assign({}, w, { section: section });
+    }) : [];
 }
 function persistPriceWorks() {
     localStorage.setItem(getStorageKey('price_works'), JSON.stringify(priceWorks));
@@ -8193,13 +8540,16 @@ window.addPriceWork = function () {
     const unit = unitEl ? unitEl.value : 'шт.';
     if (!name) { logStatus('❌ Введите название работы'); return; }
     if (isNaN(price) || price < 0) { logStatus('❌ Введите корректную цену'); return; }
+    const sectionEl = document.getElementById('pw-section');
+    const section = sectionEl ? String(sectionEl.value || '').trim() : '';
     const existing = priceWorks.find(w => w.name.toLowerCase() === name.toLowerCase());
     if (existing) {
         existing.price = price;
         existing.unit = unit;
+        if (section) existing.section = section;
         logStatus('✅ Цена обновлена');
     } else {
-        priceWorks.push({ id: 'pw_' + Date.now(), name, price, unit });
+        priceWorks.push({ id: 'pw_' + Date.now(), name, price, unit, section });
         logStatus('✅ Работа добавлена');
     }
     persistPriceWorks();
@@ -8250,29 +8600,82 @@ function renderPriceWorks() {
         return;
     }
 
-    container.innerHTML = list.map(function (w) {
-        const nameArg = String(w.name || '').replace(/'/g, "\\'");
-        return `<div class="estimate-item" style="margin-bottom:8px;padding:12px;cursor:pointer;" onclick="applyWorkFromBase('${nameArg}', ${Number(w.price) || 0}, '${w.unit || ''}')">
-            <div class="item-info">
-                <div class="item-name" style="font-size:14px;">${w.name}</div>
-                <div class="item-details" style="font-size:12px;">${w.price} ${currencySymbol()}${w.unit ? ' / ' + w.unit : ''}</div>
-            </div>
-            <button class="delete-item-btn" onclick="event.stopPropagation(); deletePriceWork('${w.id}')">✕</button>
-        </div>`;
+    function escHtml(v) {
+        return String(v == null ? '' : v)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+    function jsArg(v) {
+        return String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
+    const groups = [];
+    const byName = {};
+    list.forEach(function (w) {
+        const section = String(w.section || '').trim() || 'Без раздела';
+        if (!byName[section]) {
+            byName[section] = { name: section, items: [] };
+            groups.push(byName[section]);
+        }
+        byName[section].items.push(w);
+    });
+    groups.sort(function (a, b) {
+        if (a.name === 'Без раздела') return 1;
+        if (b.name === 'Без раздела') return -1;
+        return a.name.localeCompare(b.name, 'ru');
+    });
+
+    container.innerHTML = groups.map(function (g) {
+        const title = '<div style="margin:14px 0 8px;padding:8px 10px;background:#151515;border-left:3px solid #00ff88;' +
+            'border-radius:6px;color:#00ff88;font-size:13px;font-weight:700;">' + escHtml(g.name) + '</div>';
+        const items = g.items.map(function (w) {
+            return `<div class="estimate-item" style="margin-bottom:8px;padding:12px;cursor:pointer;" onclick="applyWorkFromBase('${jsArg(w.name)}', ${Number(w.price) || 0}, '${jsArg(w.unit || '')}', '${jsArg(w.section || '')}')">
+                <div class="item-info">
+                    <div class="item-name" style="font-size:14px;">${escHtml(w.name)}</div>
+                    <div class="item-details" style="font-size:12px;">${escHtml(w.price)} ${currencySymbol()}${w.unit ? ' / ' + escHtml(w.unit) : ''}</div>
+                </div>
+                <button class="delete-item-btn" onclick="event.stopPropagation(); deletePriceWork('${jsArg(w.id)}')">✕</button>
+            </div>`;
+        }).join('');
+        return title + items;
     }).join('');
 }
 
 /* ---------- Справочник материалов ---------- */
 function loadPriceMaterials() {
-    priceMaterials = JSON.parse(localStorage.getItem(getStorageKey('price_materials'))) || [];
+    const raw = JSON.parse(localStorage.getItem(getStorageKey('price_materials'))) || [];
+    let wh = [];
+    try {
+        wh = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
+        if (!Array.isArray(wh)) wh = [];
+    } catch (e) { wh = []; }
+
+    priceMaterials = (Array.isArray(raw) ? raw : []).map(function (m) {
+        let category = String(m.category || '').trim();
+        let salePrice = Number(m.salePrice) || 0;
+
+        if (!category || !salePrice) {
+            const name = String(m.name || '').trim().toLowerCase();
+            const found = wh.find(function (i) {
+                return String(i.name || '').trim().toLowerCase() === name;
+            });
+            if (found) {
+                if (!category) category = String(found.category || '').trim();
+                if (!salePrice) salePrice = Number(found.price) || 0;
+            }
+        }
+
+        return Object.assign({}, m, { category: category, salePrice: salePrice });
+    });
 }
 function persistPriceMaterials() {
     localStorage.setItem(getStorageKey('price_materials'), JSON.stringify(priceMaterials));
 }
 
-window.savePriceMaterialFromWarehouse = function (name, price, unit) {
+window.savePriceMaterialFromWarehouse = function (name, price, unit, salePrice) {
     const cleanName = String(name || '').trim();
     const value = Number(price);
+    const sale = Number(salePrice);
 
     if (!cleanName || !(value > 0)) return;
     if (typeof priceMaterials === 'undefined' || !Array.isArray(priceMaterials)) return;
@@ -8285,12 +8688,14 @@ window.savePriceMaterialFromWarehouse = function (name, price, unit) {
     if (existing) {
         existing.price = value;
         if (unit) existing.unit = unit;
+        if (sale > 0) existing.salePrice = sale;
     } else {
         priceMaterials.push({
             id: 'pm_' + Date.now(),
             name: cleanName,
             price: value,
-            unit: unit || 'шт.'
+            unit: unit || 'шт.',
+            salePrice: sale > 0 ? sale : 0
         });
     }
 
@@ -8301,20 +8706,24 @@ window.addPriceMaterial = function () {
     const name  = document.getElementById('pm-name').value.trim();
     const price = parseFloat(document.getElementById('pm-price').value);
     const unit  = document.getElementById('pm-unit').value;
+    const saleEl = document.getElementById('pm-sale-price');
+    const sale  = saleEl ? (parseFloat(saleEl.value) || 0) : 0;
     if (!name) { logStatus('❌ Введите название материала'); return; }
     if (isNaN(price) || price < 0) { logStatus('❌ Введите корректную цену'); return; }
     const existing = priceMaterials.find(m => m.name.toLowerCase() === name.toLowerCase());
     if (existing) {
         existing.price = price; existing.unit = unit;
+        if (sale > 0) existing.salePrice = sale;
         logStatus('✅ Цена обновлена');
     } else {
-        priceMaterials.push({ id: 'pm_' + Date.now(), name, price, unit });
+        priceMaterials.push({ id: 'pm_' + Date.now(), name, price, unit, salePrice: sale });
         logStatus('✅ Материал добавлен');
     }
     persistPriceMaterials();
     renderPriceMaterials();
     document.getElementById('pm-name').value = '';
     document.getElementById('pm-price').value = '';
+    if (saleEl) saleEl.value = '';
 };
 window.deletePriceMaterial = function (id) {
     if (!confirm('Удалить этот материал из базы?')) return;
@@ -8359,24 +8768,72 @@ function renderPriceMaterials() {
         return;
     }
 
-    container.innerHTML = list.map(function (m) {
-        const nameArg = String(m.name || '').replace(/'/g, "\\'");
-        return `<div class="estimate-item" style="margin-bottom:8px;padding:12px;cursor:pointer;" onclick="applyMaterialFromBase('${nameArg}', ${Number(m.price) || 0}, '${m.unit}')">
-            <div class="item-info">
-                <div class="item-name" style="font-size:14px;">${m.name}</div>
-                <div class="item-details" style="font-size:12px;">${m.price} ${currencySymbol()} / ${m.unit}</div>
-            </div>
-            <button class="delete-item-btn" onclick="event.stopPropagation(); deletePriceMaterial('${m.id}')">✕</button>
-        </div>`;
+    function escHtml(v) {
+        return String(v == null ? '' : v)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+    function jsArg(v) {
+        return String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
+    const groups = [];
+    const byName = {};
+    list.forEach(function (m) {
+        const category = String(m.category || '').trim() || 'Без категории';
+        if (!byName[category]) {
+            byName[category] = { name: category, items: [] };
+            groups.push(byName[category]);
+        }
+        byName[category].items.push(m);
+    });
+    groups.sort(function (a, b) {
+        if (a.name === 'Без категории') return 1;
+        if (b.name === 'Без категории') return -1;
+        return a.name.localeCompare(b.name, 'ru');
+    });
+
+    container.innerHTML = groups.map(function (g) {
+        const title = '<div style="margin:14px 0 8px;padding:8px 10px;background:#151515;border-left:3px solid #00ff88;' +
+            'border-radius:6px;color:#00ff88;font-size:13px;font-weight:700;">' + escHtml(g.name) + '</div>';
+        const items = g.items.map(function (m) {
+            const sale = Number(m.salePrice) || 0;
+            const saleText = sale > 0 ? ' · продажа ' + sale + ' ' + currencySymbol() : '';
+            return `<div class="estimate-item" style="margin-bottom:8px;padding:12px;cursor:pointer;" onclick="applyMaterialFromBase('${jsArg(m.name)}', ${Number(m.price) || 0}, '${jsArg(m.unit)}', ${sale}, '${jsArg(m.category || '')}')">
+                <div class="item-info">
+                    <div class="item-name" style="font-size:14px;">${escHtml(m.name)}</div>
+                    <div class="item-details" style="font-size:12px;">${escHtml(m.price)} ${currencySymbol()} / ${escHtml(m.unit)}${saleText}</div>
+                </div>
+                <button class="delete-item-btn" onclick="event.stopPropagation(); deletePriceMaterial('${jsArg(m.id)}')">✕</button>
+            </div>`;
+        }).join('');
+        return title + items;
     }).join('');
 }
 
-window.applyMaterialFromBase = function (name, price, unit) {
+window.applyMaterialFromBase = function (name, price, unit, salePrice, category) {
     const nameEl = document.getElementById('wh-name');
     if (nameEl) nameEl.value = name;
 
     const priceEl = document.getElementById('wh-buy-price');
     if (priceEl) priceEl.value = price;
+
+    const saleEl = document.getElementById('wh-price');
+    if (saleEl) saleEl.value = Number(salePrice) > 0 ? salePrice : '';
+
+    if (category) {
+        const catEl = document.getElementById('wh-category');
+        if (catEl) {
+            const value = String(category);
+            if (!Array.prototype.some.call(catEl.options, function (o) { return o.value === value; })) {
+                const opt = document.createElement('option');
+                opt.value = value;
+                opt.textContent = value;
+                catEl.appendChild(opt);
+            }
+            catEl.value = value;
+        }
+    }
 
     const unitSel = document.getElementById('wh-unit');
     if (unitSel) {
@@ -8405,17 +8862,28 @@ window.onWorkNameInput = function () {
     const matches = priceWorks.filter(w => w.name.toLowerCase().includes(val)).slice(0, 5);
     if (matches.length === 0) { dd.classList.add('hidden'); return; }
     dd.innerHTML = matches.map(w =>
-        `<div onclick="applyWorkFromBase('${w.name.replace(/'/g, "\\'")}', ${w.price}, '${w.unit || ''}')"
+        `<div onclick="applyWorkFromBase('${w.name.replace(/'/g, "\\'")}', ${w.price}, '${w.unit || ''}', '${(w.section || '').replace(/'/g, "\\'")}')"
               style="padding:10px 15px;border-bottom:1px solid #222;cursor:pointer;color:#fff;font-size:14px;">
-            ${w.name} <span style="color:#888;font-size:12px;">— ${w.price} ${currencySymbol()}${w.unit ? '/' + w.unit : ''}</span>
+            ${w.name} <span style="color:#888;font-size:12px;">— ${w.section ? w.section + ' · ' : ''}${w.price} ${currencySymbol()}${w.unit ? '/' + w.unit : ''}</span>
         </div>`
     ).join('');
     dd.classList.remove('hidden');
 };
 
-window.applyWorkFromBase = function (name, price, unit) {
+window.applyWorkFromBase = function (name, price, unit, section) {
     document.getElementById('work-name').value = name;
     document.getElementById('work-price').value = price;
+
+    if (!section && typeof priceWorks !== 'undefined' && Array.isArray(priceWorks)) {
+        const found = priceWorks.find(function (w) {
+            return String(w.name || '').trim().toLowerCase() === String(name || '').trim().toLowerCase();
+        });
+        if (found && found.section) section = found.section;
+    }
+    if (section) {
+        const secEl = document.getElementById('work-section');
+        if (secEl) secEl.value = section;
+    }
 
     if (unit) {
         const unitSelect = document.getElementById('work-unit');
@@ -8447,7 +8915,7 @@ const VOICE_HELP = {
         ['Открой склад', 'перейти на склад'],
         ['Открой смету', 'перейти в смету'],
         ['Открой финансы', 'перейти в финансы'],
-        ['Назад', 'предыдущий экран'],
+        ['Назад', 'на главную'],
         ['Помощь', 'открыть эту шпаргалку']
     ],
     warehouse: [
@@ -8456,61 +8924,74 @@ const VOICE_HELP = {
         ['Продай 5 шт. цемента по 700', 'продажа'],
         ['Верни 3 рулона плёнки', 'возврат'],
         ['Инвентаризация цемент 18', 'пересчёт остатка'],
-        ['Удали цемент', 'убрать материал в архив'],
-        ['Очисти архив', 'удалить все архивные карточки'],
+        ['Удали цемент', 'в архив, спросит подтверждение'],
+        ['Верни цемент из архива', 'восстановить материал'],
+        ['Очисти архив', 'удалить архивные карточки, спросит'],
         ['Переименуй цемент в цемент м500', 'новое название'],
         ['Перенеси цемент в категорию Материалы', 'смена категории'],
         ['Найди цемент', 'поиск по складу'],
         ['История цемента', 'операции по материалу'],
-        ['Покажи заканчивается', 'фильтр остатков'],
+        ['Отслеживай цемент', 'включить или выключить предупреждения'],
+        ['Покажи заканчивающиеся', 'фильтр остатков'],
+        ['Покажи архив', 'архивные материалы'],
         ['Стоимость склада', 'сумма остатков'],
-        ['Отправь PDF склада', 'поделиться PDF']
+        ['Отправь PDF склада', 'поделиться PDF'],
+        ['Очисти объект', 'удалить склад и финансы объекта, спросит']
     ],
     smeta: [
-        ['Добавь работу Штукатурка стен 20 м² по 450 в Черновые', 'работа с количеством и ценой'],
+        ['Добавь работу Штукатурка стен 20 м² по 450', 'дальше спросит раздел'],
         ['Добавь работу Стяжка пола 30 м² по 380', 'без раздела — спросит'],
         ['Сколько в смете', 'итог и количество позиций'],
-        ['Удали работу Штукатурка', 'удалить позицию'],
-        ['Убери раздел Черновые', 'удалить раздел'],
+        ['Удали работу Штукатурка', 'удалить позицию, спросит'],
+        ['Перенеси Штукатурка в Черновые', 'перенести работу в раздел'],
+        ['Убери раздел Черновые', 'удалить раздел, спросит'],
         ['Переименуй раздел Черновые в Подготовку', 'переименовать раздел'],
+        ['Очисти поля', 'очистить форму'],
         ['Сохрани PDF сметы', 'сохранить файл'],
         ['Отправь PDF сметы', 'поделиться файлом'],
-        ['Удали смету', 'очистить все позиции и разделы']
+        ['Удали смету', 'очистить всё, спросит']
     ],
     finance: [
-        ['Аванс Ивану 5000', 'записать аванс (только на экране финансов); категория создастся сама'],
+        ['Аванс Ивану 5000', 'записать аванс (только на экране финансов)'],
         ['Добавь расход 5000 на материалы', 'записать расход'],
         ['Добавь приход 10000 от заказчика', 'записать доход'],
         ['Покажи расходы', 'фильтр расходов'],
         ['Покажи доходы', 'фильтр доходов'],
-        ['Сколько потратил', 'итог расходов']
+        ['Сколько я потратил за сегодня', 'озвучит расход и приход за период'],
+        ['Сколько я заработал за месяц', 'озвучит приход и расход за период'],
+        ['Удали последнюю', 'удалить последнюю запись, спросит']
     ],
     diary: [
         ['Запиши в дневник залили стяжку', 'добавить запись'],
         ['Покажи дневник', 'открыть записи'],
-        ['Удали запись', 'удалить последнюю']
+        ['Удали последнюю', 'удалить последнюю запись, спросит']
     ],
     reminders: [
         ['Напомни завтра в 10 позвонить заказчику', 'создать напоминание'],
         ['Покажи напоминания', 'открыть список'],
-        ['Удали напоминание', 'удалить последнее']
+        ['Удали последнее напоминание', 'удалить последнее добавленное, спросит']
     ],
     reports: [
         ['Сними фото', 'открыть камеру'],
         ['Добавь из галереи', 'выбрать фото из памяти'],
         ['Покажи за сегодня', 'фильтр за сегодня'],
+        ['Покажи последнее фото', 'открыть последний снимок'],
+        ['Следующее / Предыдущее', 'листать фото в просмотре'],
         ['Сколько фото', 'количество фото'],
-        ['Отправь фотоотчёт', 'поделиться PDF'],
+        ['Отправь новые фото', 'отправить появившиеся после прошлой отправки'],
+        ['Отправь фотоотчёт', 'поделиться PDF, спросит'],
         ['Сохрани фотоотчёт', 'сохранить PDF']
     ],
     settings: [
         ['Открой настройки', 'перейти в настройки'],
+        ['Разблокируй карманный режим', 'выключить блокировку экрана'],
         ['Помощь', 'показать команды']
     ],
     objects: [
-        ['Создай объект Дача', 'новый объект'],
+        ['Создай объект Дача', 'новый объект, спросит подтверждение'],
         ['Открой объект Дача', 'переключить объект'],
-        ['Покажи объекты', 'список объектов']
+        ['Покажи объекты', 'список объектов'],
+        ['Личный режим', 'открыть личный блок']
     ],
     home: [
         ['Открой склад', 'перейти на склад'],
@@ -8553,7 +9034,8 @@ function openVoiceHelp() {
 
     let html = '';
     html += voiceHelpSection('Как пользоваться', [
-        ['Скажи «Помощь»', 'открыть эту шпаргалку']
+        ['Скажи «Помощь»', 'открыть эту шпаргалку'],
+        ['Перед удалением', 'приложение спросит «Да» или «Нет»']
     ]);
     html += voiceHelpSection(screen, VOICE_HELP[view] || VOICE_HELP.home);
     html += voiceHelpSection('Общие', VOICE_HELP.common);
