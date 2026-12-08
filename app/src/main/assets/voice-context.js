@@ -4813,3 +4813,243 @@
         window.startVoiceDialog.__syncDraftWrapped = true;
     }
 })();
+
+
+/* ============================================================
+   Подсказки только по кнопке ▾: без автопоказа datalist.
+   Материал, работа, категория финансов.
+   ============================================================ */
+(function () {
+    'use strict';
+
+    let panel = null;
+    let activeInput = null;
+
+    function isVisible(el) {
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+    }
+
+    function closePanel() {
+        if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+        panel = null;
+        activeInput = null;
+    }
+
+    function readArray(key) {
+        try {
+            const raw = JSON.parse(localStorage.getItem(getStorageKey(key)));
+            return Array.isArray(raw) ? raw : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function workGroups() {
+        const list = (typeof priceWorks !== 'undefined' && Array.isArray(priceWorks))
+            ? priceWorks : readArray('price_works');
+        const groups = {};
+        list.forEach(function (w) {
+            const sec = String(w.section || '').trim() || 'Без раздела';
+            if (!groups[sec]) groups[sec] = [];
+            groups[sec].push(w);
+        });
+        return groups;
+    }
+
+    function materialGroups() {
+        const list = (typeof priceMaterials !== 'undefined' && Array.isArray(priceMaterials))
+            ? priceMaterials : readArray('price_materials');
+        const groups = {};
+        list.forEach(function (m) {
+            const cat = String(m.category || '').trim() || 'Без категории';
+            if (!groups[cat]) groups[cat] = [];
+            groups[cat].push(m);
+        });
+        return groups;
+    }
+
+    function financeGroups() {
+        try {
+            const all = loadFinanceSubcats();
+            return {
+                'Работы': all.work || [],
+                'Материалы': all.materials || []
+            };
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function makePanel(input, groups, onPick, kind) {
+        closePanel();
+        activeInput = input;
+
+        const rect = input.getBoundingClientRect();
+        panel = document.createElement('div');
+        panel.id = 'ac-arrow-panel';
+        panel.style.cssText = 'position:fixed;z-index:100000;background:#141414;border:1px solid #333;' +
+            'border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.6);max-height:260px;overflow-y:auto;' +
+            'padding:6px;box-sizing:border-box;';
+        panel.style.left = Math.max(8, rect.left) + 'px';
+        panel.style.width = Math.min(rect.width, window.innerWidth - 16) + 'px';
+        const below = window.innerHeight - rect.bottom;
+        if (below < 180 && rect.top > below) {
+            panel.style.bottom = (window.innerHeight - rect.top + 6) + 'px';
+        } else {
+            panel.style.top = (rect.bottom + 6) + 'px';
+        }
+
+        const keys = Object.keys(groups);
+        let count = 0;
+
+        keys.forEach(function (groupName) {
+            const items = groups[groupName];
+            if (!items || !items.length) return;
+
+            const h = document.createElement('div');
+            h.textContent = groupName;
+            h.style.cssText = 'padding:7px 10px;color:#00ff88;font-size:12px;font-weight:700;';
+            panel.appendChild(h);
+
+            items.forEach(function (item) {
+                const name = kind === 'finance' ? String(item || '') : String(item.name || '');
+                if (!name) return;
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.style.cssText = 'display:block;width:100%;text-align:left;background:none;border:none;' +
+                    'color:#fff;padding:9px 10px;font-size:14px;border-radius:6px;cursor:pointer;';
+                btn.onmouseenter = function () { btn.style.background = '#242424'; };
+                btn.onmouseleave = function () { btn.style.background = 'none'; };
+
+                if (kind === 'finance') {
+                    btn.textContent = name;
+                } else {
+                    const price = Number(item.price) || 0;
+                    const unit = item.unit ? ' / ' + item.unit : '';
+                    btn.textContent = name + (price ? ' — ' + price + ' ' + currencySymbol() + unit : '');
+                }
+
+                btn.onclick = function (e) {
+                    e.stopPropagation();
+                    try { onPick(item, name); } catch (err) {}
+                    closePanel();
+                };
+                panel.appendChild(btn);
+                count++;
+            });
+        });
+
+        if (!count) {
+            const empty = document.createElement('div');
+            empty.textContent = 'Нет данных';
+            empty.style.cssText = 'padding:12px;color:#777;text-align:center;';
+            panel.appendChild(empty);
+        }
+
+        document.body.appendChild(panel);
+    }
+
+    function openFor(input) {
+        if (input.id === 'work-name') {
+            makePanel(input, workGroups(), function (item) {
+                if (typeof window.applyWorkFromBase === 'function') {
+                    window.applyWorkFromBase(item.name, Number(item.price) || 0, item.unit || '', item.section || '');
+                } else {
+                    input.value = item.name || '';
+                }
+            }, 'work');
+        } else if (input.id === 'wh-name') {
+            makePanel(input, materialGroups(), function (item) {
+                if (typeof window.applyMaterialFromBase === 'function') {
+                    window.applyMaterialFromBase(item.name, Number(item.price) || 0, item.unit || '',
+                        Number(item.salePrice) || 0, item.category || '');
+                } else {
+                    input.value = item.name || '';
+                }
+            }, 'material');
+        } else if (input.id === 'work-section') {
+            let list = [];
+            try {
+                if (typeof loadEstimateSections === 'function') list = loadEstimateSections();
+            } catch (e) { list = []; }
+            makePanel(input, { 'Разделы': list }, function (item, name) {
+                input.value = name;
+            }, 'finance');
+        } else if (input.id === 'fin-category') {
+            makePanel(input, financeGroups(), function (item, name) {
+                input.value = name;
+                try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+            }, 'finance');
+        }
+    }
+
+    function setupInput(input) {
+        if (!input || input.dataset.acArrow === '1') return;
+        input.dataset.acArrow = '1';
+        input.removeAttribute('list');
+        input.setAttribute('autocomplete', 'off');
+        input.style.paddingRight = '42px';
+
+        if (input.id === 'work-name') {
+            input.oninput = null;
+            const old = document.getElementById('work-name-suggestions');
+            if (old) old.style.display = 'none';
+        }
+
+        const wrap = input.closest('.input-wrapper') || input.parentNode;
+        if (!wrap) return;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ac-arrow';
+        btn.setAttribute('aria-label', 'Показать подсказки');
+        btn.textContent = '▾';
+        btn.style.cssText = 'position:absolute;right:8px;top:50%;transform:translateY(-50%);' +
+            'width:30px;height:30px;border:none;background:transparent;color:#888;' +
+            'font-size:18px;line-height:30px;padding:0;cursor:pointer;z-index:3;';
+
+        btn.onclick = function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (panel && activeInput === input) {
+                closePanel();
+            } else {
+                openFor(input);
+            }
+        };
+
+        wrap.appendChild(btn);
+    }
+
+    function setupAll() {
+        ['wh-name', 'work-name', 'work-section', 'fin-category'].forEach(function (id) {
+            const input = document.getElementById(id);
+            if (isVisible(input)) setupInput(input);
+        });
+    }
+
+    document.addEventListener('click', function (e) {
+        if (!panel) return;
+        if (panel.contains(e.target)) return;
+        if (e.target.closest && e.target.closest('.ac-arrow')) return;
+        closePanel();
+    }, true);
+
+    window.addEventListener('resize', closePanel);
+    window.addEventListener('scroll', closePanel, true);
+
+    const mo = new MutationObserver(function () {
+        ['wh-name', 'work-name', 'work-section', 'fin-category'].forEach(function (id) {
+            const input = document.getElementById(id);
+            if (input && input.hasAttribute('list')) input.removeAttribute('list');
+        });
+    });
+    mo.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['list'] });
+
+    document.addEventListener('DOMContentLoaded', setupAll);
+    window.addEventListener('load', setupAll);
+    setInterval(setupAll, 1200);
+})();

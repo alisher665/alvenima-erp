@@ -3670,6 +3670,29 @@ function startFinanceEntryFlow(category, bucket, isNew) {
         comment: ''
     };
 
+    const RING = ['category', 'amount', 'type', 'comment'];
+    const filled = {
+        category: !!String(category || '').trim(),
+        amount: false,
+        type: false,
+        comment: false
+    };
+    let ringIndex = 0;
+
+    function nextFinance() {
+        for (let step = 0; step < RING.length; step++) {
+            const key = RING[ringIndex % RING.length];
+            if (!filled[key]) {
+                if (key === 'category') { askCategory(); return; }
+                if (key === 'amount') { askAmount(); return; }
+                if (key === 'type') { askType(); return; }
+                if (key === 'comment') { askComment(); return; }
+            }
+            ringIndex = (ringIndex + 1) % RING.length;
+        }
+        askConfirm();
+    }
+
     function readMoney(text) {
         const t = String(text || '').toLowerCase().replace(/[^а-яё0-9\s.,]/g, ' ').replace(/\s+/g, ' ').trim();
         if (!t) return 0;
@@ -3745,14 +3768,21 @@ function startFinanceEntryFlow(category, bucket, isNew) {
                 }
                 const comEl = document.getElementById('fin-comment');
                 if (comEl) comEl.value = draft.comment || '';
-                askConfirm();
+                filled.comment = true;
+                ringIndex = (ringIndex + 1) % RING.length;
+                nextFinance();
                 return false;
             }
         );
     }
 
     function askType() {
-        if (draft.type) { askComment(); return; }
+        if (draft.type) {
+            filled.type = true;
+            ringIndex = (ringIndex + 1) % RING.length;
+            nextFinance();
+            return;
+        }
         setAsk(
             'Приход или расход?',
             'Приход или расход?',
@@ -3762,18 +3792,40 @@ function startFinanceEntryFlow(category, bucket, isNew) {
                     draft.type = 'income';
                     const typeEl = document.getElementById('fin-type');
                     if (typeEl) typeEl.value = 'income';
-                    askComment();
+                    filled.type = true;
+                    ringIndex = (ringIndex + 1) % RING.length;
+                    nextFinance();
                     return false;
                 }
                 if (/(расход|потрат|истрат|куп|оплат|заплат|отдал|выплат)/.test(t)) {
                     draft.type = 'expense';
                     const typeEl = document.getElementById('fin-type');
                     if (typeEl) typeEl.value = 'expense';
-                    askComment();
+                    filled.type = true;
+                    ringIndex = (ringIndex + 1) % RING.length;
+                    nextFinance();
                     return false;
                 }
                 statusDiv.innerText = 'Приход или расход?';
                 speak('Приход или расход?');
+                return false;
+            }
+        );
+    }
+
+    function askCategory() {
+        setAsk(
+            'Какая категория?',
+            'Какая категория?',
+            function (text) {
+                const value = String(text || '').trim();
+                if (!value) { statusDiv.innerText = 'Какая категория?'; speak('Какая категория?'); return false; }
+                draft.category = value.charAt(0).toUpperCase() + value.slice(1);
+                const catEl = document.getElementById('fin-category');
+                if (catEl) catEl.value = draft.category;
+                filled.category = true;
+                ringIndex = (ringIndex + 1) % RING.length;
+                nextFinance();
                 return false;
             }
         );
@@ -3810,13 +3862,16 @@ function startFinanceEntryFlow(category, bucket, isNew) {
                 draft.amount = v;
                 const amtEl = document.getElementById('fin-amount');
                 if (amtEl) amtEl.value = v;
-                askType();
+                filled.amount = true;
+                ringIndex = (ringIndex + 1) % RING.length;
+                nextFinance();
                 return false;
             }
         );
     }
 
-    askAmount();
+    ringIndex = filled.category ? 1 : 0;
+    nextFinance();
 }
 
 
@@ -8572,7 +8627,7 @@ window.openWorksRef = function () {
     if (search) search.value = '';
     modal.style.display = 'flex';
     renderPriceWorks();
-    setTimeout(function () { if (search) search.focus(); }, 150);
+    try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
 };
 
 window.closeWorksRef = function () {
@@ -8740,7 +8795,7 @@ window.openMaterialsRef = function () {
     if (search) search.value = '';
     modal.style.display = 'flex';
     renderPriceMaterials();
-    setTimeout(function () { if (search) search.focus(); }, 150);
+    try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
 };
 
 window.closeMaterialsRef = function () {
