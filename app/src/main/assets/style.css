@@ -1418,3 +1418,314 @@ h2 {
         margin-bottom: 12px;
     }
 }
+
+
+/* ============================================================
+   ALVENIMA RESPONSIVE 2.0
+   Телефоны 280-480, планшеты 600-1366, landscape, safe-area.
+   Блок стоит последним и перекрывает старые фиксированные ширины.
+   ============================================================ */
+:root {
+    --app-max: 560px;
+    --app-pad: clamp(12px, 4vw, 20px);
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+}
+
+html {
+    min-height: 100%;
+}
+
+body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding-top: var(--safe-top);
+    padding-right: var(--safe-right);
+    padding-bottom: var(--safe-bottom);
+    padding-left: var(--safe-left);
+}
+
+.splash-container {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 16px) calc(var(--safe-left) + 16px);
+}
+
+.splash-container .logo {
+    font-size: clamp(30px, 9vw, 52px);
+}
+
+/* Единая колонка контента: телефон -> планшет -> большой планшет */
+.container,
+.list-container,
+.stats-row,
+.home-header,
+#view-reports,
+.dash-wrap,
+.ops-wrap {
+    width: 100%;
+    max-width: var(--app-max) !important;
+    padding-left: var(--app-pad);
+    padding-right: var(--app-pad);
+    margin-left: auto;
+    margin-right: auto;
+    box-sizing: border-box;
+}
+
+.object-list {
+    max-width: min(560px, 100%);
+}
+
+h2 {
+    font-size: clamp(20px, 2.2vw + 14px, 30px);
+}
+
+/* Главное меню: не квадрат на планшете, кнопки растут вместе с экраном */
+body .radial-menu {
+    width: 100%;
+    max-width: calc(var(--app-max) - 8px) !important;
+    padding-left: var(--app-pad);
+    padding-right: var(--app-pad);
+    gap: clamp(8px, 2vw, 16px);
+    aspect-ratio: auto;
+    grid-template-rows: repeat(3, auto);
+    align-content: center;
+    box-sizing: border-box;
+}
+
+body .radial-menu .radial-btn {
+    width: clamp(80px, 26vw, 128px);
+    height: clamp(80px, 26vw, 128px);
+    max-width: 100%;
+    border-radius: clamp(14px, 3vw, 22px);
+}
+
+body .radial-menu .radial-btn .text {
+    display: block;
+    width: 100%;
+    font-size: clamp(9px, 1.8vw, 13px);
+    letter-spacing: 0;
+    line-height: 1.1;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+body .radial-menu .radial-btn .icon svg {
+    width: clamp(26px, 3.6vw, 38px);
+    height: clamp(26px, 3.6vw, 38px);
+}
+
+/* Позицию микрофона задаёт app.js: он перетаскивается и сохраняет X/Y.
+   Здесь меняем только размер, чтобы не сломать drag. */
+#floating-mic {
+    width: clamp(56px, 10vw, 68px);
+    height: clamp(56px, 10vw, 68px);
+    font-size: clamp(22px, 3vw, 30px);
+}
+
+/* Кнопки сохранения/бэкапа в настройках не должны оставаться 550px */
+#view-settings .btn-add {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+/* Планшеты: шире колонка, крупнее элементы */
+@media (min-width: 700px) {
+    :root {
+        --app-max: 720px;
+        --app-pad: 24px;
+    }
+
+    body #view-home .back-link {
+        top: calc(20px + var(--safe-top)) !important;
+        left: max(20px, calc((100vw - var(--app-max)) / 2)) !important;
+    }
+
+    body .radial-menu {
+        max-width: calc(var(--app-max) - 16px) !important;
+        gap: 18px;
+    }
+
+    body .radial-menu .radial-btn {
+        width: 150px;
+        height: 150px;
+        border-radius: 20px;
+    }
+
+    body .radial-menu .radial-btn .text {
+        font-size: 13px;
+        letter-spacing: .6px;
+    }
+
+    body .radial-menu .radial-btn .icon svg {
+        width: 40px;
+        height: 40px;
+    }
+
+    h2 {
+        font-size: clamp(26px, 3vw, 32px);
+    }
+
+    .stat-card {
+        padding: 16px 12px;
+    }
+
+    .stat-label {
+        font-size: 12px;
+    }
+
+    .stat-value {
+        font-size: 19px;
+    }
+
+    .form-card {
+        padding: 24px;
+    }
+
+    .estimate-item,
+    .warehouse-item,
+    .finance-item,
+    .diary-item,
+    .reminder-item {
+        padding: 18px;
+    }
+}
+
+/* Большие планшеты и ноутбуки */
+@media (min-width: 1100px) {
+    :root {
+        --app-max: 800px;
+        --app-pad: 28px;
+    }
+
+    body .radial-menu {
+        max-width: calc(var(--app-max) - 16px) !important;
+    }
+
+    body .radial-menu .radial-btn {
+        width: 160px;
+        height: 160px;
+    }
+}
+
+/* Узкие телефоны */
+@media (max-width: 380px) {
+    :root {
+        --app-pad: 12px;
+    }
+
+    body .radial-menu {
+        gap: 8px;
+    }
+
+    body .radial-menu .radial-btn {
+        width: clamp(80px, 27vw, 104px);
+        height: clamp(80px, 27vw, 104px);
+    }
+
+    body .radial-menu .radial-btn .text {
+        font-size: 9px;
+        letter-spacing: 0;
+    }
+
+    .stat-label {
+        font-size: 10px;
+    }
+
+    .stat-value {
+        font-size: 14px;
+    }
+}
+
+@media (max-width: 330px) {
+    body .radial-menu {
+        gap: 6px;
+    }
+
+    body .radial-menu .radial-btn {
+        width: 80px;
+        height: 80px;
+        border-radius: 12px;
+    }
+
+    body .radial-menu .radial-btn .text {
+        font-size: 8.5px;
+        letter-spacing: 0;
+    }
+
+    body .radial-menu .radial-btn .icon svg {
+        width: 24px;
+        height: 24px;
+    }
+}
+
+/* Горизонтальный телефон: экономим высоту, не ломаем меню */
+@media (orientation: landscape) and (max-height: 520px) {
+    :root {
+        --app-pad: 12px;
+    }
+
+    .splash-container .logo {
+        font-size: 32px;
+    }
+
+    body .radial-menu {
+        max-width: min(680px, 94vw) !important;
+        gap: 10px 14px;
+    }
+
+    body .radial-menu .radial-btn {
+        width: clamp(86px, 14vw, 112px);
+        height: clamp(58px, 15vh, 72px);
+        border-radius: 14px;
+        gap: 4px;
+        padding: 4px 6px;
+    }
+
+    body .radial-menu .radial-btn .text {
+        font-size: clamp(9px, 2vh, 11px);
+        letter-spacing: 0;
+        line-height: 1.1;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
+
+    body .radial-menu .radial-btn .icon svg {
+        width: 24px;
+        height: 24px;
+    }
+
+    .view {
+        padding-bottom: calc(72px + var(--safe-bottom));
+    }
+
+    #floating-mic {
+        width: 52px;
+        height: 52px;
+        font-size: 22px;
+    }
+
+    .container {
+        padding-top: 10px;
+    }
+
+    .form-card {
+        margin-bottom: 12px;
+    }
+}
+
+/* Поля не должны уменьшаться ниже 16px на телефонах */
+.input-wrapper input,
+.input-wrapper select,
+.input-wrapper textarea {
+    font-size: 16px !important;
+}

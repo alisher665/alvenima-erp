@@ -2765,11 +2765,21 @@
     window.openCloudBackup = openCloudBackup;
     window.closeCloudBackup = closeCloudBackup;
 
+    // Служебные ключи лицензии не попадают в облачную копию
+    // и не затираются при восстановлении.
+    function isLicenseStorageKey(key) {
+        if (typeof window.isAlvenimaLicenseKey === 'function') {
+            return window.isAlvenimaLicenseKey(key);
+        }
+        return key === 'alvenima_license_v1' || key === 'alvenima_install_id';
+    }
+
     function collectSnapshot() {
         const data = {};
         for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i);
             if (!k || k.indexOf('cloud_') === 0) continue;
+            if (isLicenseStorageKey(k)) continue;
             data[k] = localStorage.getItem(k);
         }
         return JSON.stringify({
@@ -2943,13 +2953,14 @@
         const remove = [];
         for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i);
-            if (k && k.indexOf('cloud_') !== 0) remove.push(k);
+            if (k && k.indexOf('cloud_') !== 0 && !isLicenseStorageKey(k)) remove.push(k);
         }
         try {
             remove.forEach(function (k) { localStorage.removeItem(k); });
 
             Object.keys(data).forEach(function (k) {
                 if (k.indexOf('cloud_') === 0) return;
+                if (isLicenseStorageKey(k)) return;
                 const v = data[k];
                 if (v !== undefined && v !== null) localStorage.setItem(k, String(v));
             });

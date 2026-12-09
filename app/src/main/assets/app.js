@@ -192,6 +192,15 @@ function getStorageKey(baseName) {
     return obj + '_' + baseName;
 }
 
+// Служебные ключи лицензии не участвуют в бэкапах и не удаляются
+// вместе с объектами или очисткой данных.
+function isLicenseStorageKey(key) {
+    if (typeof window.isAlvenimaLicenseKey === 'function') {
+        return window.isAlvenimaLicenseKey(key);
+    }
+    return key === 'alvenima_license_v1' || key === 'alvenima_install_id';
+}
+
 function renameObjectData(oldName, newName) {
     if (!oldName || oldName === newName) return;
     const oldPrefix = oldName + '_';
@@ -199,6 +208,7 @@ function renameObjectData(oldName, newName) {
     const keys = [];
     for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
     keys.forEach(key => {
+        if (isLicenseStorageKey(key)) return;
         if (key.startsWith(oldPrefix)) {
             const value = localStorage.getItem(key);
             localStorage.removeItem(key);
@@ -909,6 +919,7 @@ window.exportData = function () {
     let backupData = {};
     for (let i = 0; i < localStorage.length; i++) {
         let key = localStorage.key(i);
+        if (isLicenseStorageKey(key)) continue;
         backupData[key] = localStorage.getItem(key);
     }
     let jsonStr = JSON.stringify(backupData, null, 2);
@@ -956,7 +967,13 @@ window.onBackupSaved = function (ok, info) {
 
 window.clearAllAppData = function () {
     if (confirm('ВНИМАНИЕ! Это удалит ВСЕ объекты, сметы и настройки. Вы уверены?')) {
+        const keep = {};
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (isLicenseStorageKey(key)) keep[key] = localStorage.getItem(key);
+        }
         localStorage.clear();
+        Object.keys(keep).forEach(key => localStorage.setItem(key, keep[key]));
         location.reload();
     }
 };
@@ -1061,6 +1078,7 @@ window.deleteObject = function (name) {
         let keysToRemove = [];
         for (let i = 0; i < localStorage.length; i++) {
             let key = localStorage.key(i);
+            if (isLicenseStorageKey(key)) continue;
             if (key.startsWith(name + '_')) keysToRemove.push(key);
         }
         keysToRemove.forEach(k => localStorage.removeItem(k));
