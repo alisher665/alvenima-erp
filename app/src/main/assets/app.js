@@ -9433,7 +9433,7 @@ function applyMenuOrder() {
     let order = [];
     try { order = JSON.parse(localStorage.getItem(MENU_KEY)) || []; } catch (e) { order = []; }
     if (!Array.isArray(order)) order = [];
-    const ids = ['settings', 'smeta', 'finance', 'reminders', 'diary', 'warehouse', 'reports'];
+    const ids = ['settings', 'smeta', 'finance', 'reminders', 'diary', 'warehouse', 'reports', 'operations'];
     const full = order.filter(id => ids.includes(id)).concat(ids.filter(id => !order.includes(id)));
     full.forEach(id => {
         const btn = menu.querySelector('[data-id="' + id + '"]');

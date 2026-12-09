@@ -5053,3 +5053,111 @@
     window.addEventListener('load', setupAll);
     setInterval(setupAll, 1200);
 })();
+
+
+/* ============================================================
+   Диагностика TTS и безопасная верхняя зона
+   ============================================================ */
+(function () {
+    'use strict';
+
+    const started = Date.now();
+
+    function setSafeTop() {
+        // Отступ сверху оставляем системному safe-area.
+        // Принудительный сдвиг на высоту статус-бара давал двойной отступ
+        // на телефонах, где контент уже расположен ниже строки состояния.
+    }
+
+    function removeBanner() {
+        const old = document.getElementById('tts-warning');
+        if (old) old.remove();
+    }
+
+    function showBanner(status) {
+        const view = document.getElementById('view-settings');
+        if (!view) return;
+        if (document.getElementById('tts-warning')) return;
+
+        const box = view.querySelector('.container') || view;
+        const div = document.createElement('div');
+        div.id = 'tts-warning';
+        div.style.cssText = 'margin:0 0 14px;padding:12px 14px;border-radius:12px;' +
+            'background:rgba(255,82,82,.1);border:1px solid rgba(255,82,82,.45);' +
+            'color:#ffd6d6;font-size:13px;line-height:1.45;';
+
+        const title = document.createElement('div');
+        title.style.cssText = 'font-weight:700;color:#ff8a8a;margin-bottom:4px;';
+        title.textContent = status === 'no_ru'
+            ? 'Русский голос не установлен'
+            : 'Озвучка пока не готова';
+
+        const text = document.createElement('div');
+        text.textContent = status === 'no_ru'
+            ? 'Настройка «Озвучка» включена, но в системе нет русского голоса. Установите TTS-движок и русский голос.'
+            : 'Система не подтвердила готовность синтеза речи. Проверьте настройки озвучки Android.';
+
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;';
+
+        const setup = document.createElement('button');
+        setup.type = 'button';
+        setup.textContent = 'Настроить озвучку';
+        setup.style.cssText = 'padding:9px 12px;border-radius:9px;border:1px solid #ff8a8a;' +
+            'background:#2a1010;color:#fff;font-size:12px;font-weight:700;';
+        setup.onclick = function () {
+            try {
+                if (window.AndroidApp && typeof window.AndroidApp.openTtsSettings === 'function') {
+                    window.AndroidApp.openTtsSettings();
+                }
+            } catch (e) {}
+        };
+
+        const test = document.createElement('button');
+        test.type = 'button';
+        test.textContent = 'Проверить голос';
+        test.style.cssText = 'padding:9px 12px;border-radius:9px;border:1px solid #555;' +
+            'background:#1b1b1b;color:#fff;font-size:12px;font-weight:700;';
+        test.onclick = function () {
+            try {
+                if (window.AndroidApp && typeof window.AndroidApp.testTts === 'function') {
+                    window.AndroidApp.testTts();
+                }
+            } catch (e) {}
+        };
+
+        row.appendChild(setup);
+        row.appendChild(test);
+        div.appendChild(title);
+        div.appendChild(text);
+        div.appendChild(row);
+        box.insertBefore(div, box.firstChild);
+    }
+
+    function check() {
+        setSafeTop();
+        if (!window.AndroidApp || typeof window.AndroidApp.getTtsStatus !== 'function') return;
+
+        let status = '';
+        try { status = String(window.AndroidApp.getTtsStatus() || ''); } catch (e) { return; }
+
+        if (status === 'ready') {
+            removeBanner();
+            return;
+        }
+
+        if (status === 'initializing' && Date.now() - started < 6000) return;
+
+        showBanner(status === 'no_ru' ? 'no_ru' : 'not_ready');
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        setSafeTop();
+        setTimeout(check, 1200);
+    });
+    window.addEventListener('load', function () {
+        setSafeTop();
+        setTimeout(check, 800);
+    });
+    setInterval(check, 2500);
+})();

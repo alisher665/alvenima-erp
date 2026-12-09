@@ -93,6 +93,7 @@ public class MainActivity extends AppCompatActivity {
 
     private TextToSpeech tts;
     private boolean isTtsReady = false;
+    private String ttsStatus = "initializing";
 
     // Поле для колбэка выбора файла из WebView
     private ValueCallback<Uri[]> mFilePathCallback;
@@ -195,6 +196,8 @@ public class MainActivity extends AppCompatActivity {
                 int result = tts.setLanguage(ru);
 
                 if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    ttsStatus = "no_ru";
+                    isTtsReady = false;
                     Log.e(TAG, "Русский язык не поддерживается TTS");
                 } else {
                     Voice bestLocal = null;
@@ -247,6 +250,7 @@ public class MainActivity extends AppCompatActivity {
                     tts.setPitch(1.0f);
 
                     isTtsReady = true;
+                    ttsStatus = "ready";
 
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override
@@ -357,13 +361,13 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public boolean onJsAlert(WebView view, String url, String message, final JsResult result) {
-                showStyledDialog("Сметчик", message, "ОК", null, false, null, value -> result.confirm());
+                showStyledDialog("ALVENIMA", message, "ОК", null, false, null, value -> result.confirm());
                 return true;
             }
 
             @Override
             public boolean onJsConfirm(WebView view, String url, String message, final JsResult result) {
-                showStyledDialog("Сметчик", message, "ОК", "Отмена", false, null, value -> {
+                showStyledDialog("ALVENIMA", message, "ОК", "Отмена", false, null, value -> {
                     if (value != null) result.confirm(); else result.cancel();
                 });
                 return true;
@@ -372,7 +376,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public boolean onJsPrompt(WebView view, String url, String message, String defaultValue,
                                       final JsPromptResult result) {
-                showStyledDialog("Сметчик", message, "ОК", "Отмена", true, defaultValue, value -> {
+                showStyledDialog("ALVENIMA", message, "ОК", "Отмена", true, defaultValue, value -> {
                     if (value != null) result.confirm(value); else result.cancel();
                 });
                 return true;
@@ -893,6 +897,11 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public boolean isModelLoading() {
+            return modelLoading;
+        }
+
+        @JavascriptInterface
         public void preloadModel() {
             if (model == null && !modelLoading) loadVoskModel();
         }
@@ -1037,6 +1046,45 @@ public class MainActivity extends AppCompatActivity {
                 showToast("Ошибка: нет разрешения на будильник");
             }
 
+        }
+
+        @JavascriptInterface
+        public String getTtsStatus() {
+            return ttsStatus;
+        }
+
+        @JavascriptInterface
+        public void openTtsSettings() {
+            try {
+                Intent intent = new Intent("com.android.settings.TTS_SETTINGS");
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            } catch (Exception e) {
+                try {
+                    Intent intent = new Intent(android.provider.Settings.ACTION_SETTINGS);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception ignored) {}
+            }
+        }
+
+        @JavascriptInterface
+        public void testTts() {
+            if (isTtsReady && tts != null) {
+                tts.speak("Проверка голоса", TextToSpeech.QUEUE_FLUSH, null, "TTS_TEST");
+            } else {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                        "Русский голос не установлен", Toast.LENGTH_LONG).show());
+            }
+        }
+
+        @JavascriptInterface
+        public int getStatusBarHeight() {
+            try {
+                int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+                if (id > 0) return getResources().getDimensionPixelSize(id);
+            } catch (Exception ignored) {}
+            return 0;
         }
 
         @JavascriptInterface
@@ -1189,6 +1237,47 @@ public class MainActivity extends AppCompatActivity {
                     e.printStackTrace();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void savePdfAndOpen(String base64Image) {
+            try {
+                String base64Data = base64Image.substring(base64Image.indexOf(",") + 1);
+                byte[] decodedBytes = Base64.decode(base64Data, Base64.DEFAULT);
+                String fileName = "Чек_" + System.currentTimeMillis() + ".pdf";
+                Uri uri = null;
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf");
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri != null) {
+                        try (OutputStream outputStream = getContentResolver().openOutputStream(uri)) {
+                            outputStream.write(decodedBytes);
+                        }
+                    }
+                } else {
+                    File file = new File(getCacheDir(), fileName);
+                    try (FileOutputStream fos = new FileOutputStream(file)) {
+                        fos.write(decodedBytes);
+                    }
+                    uri = FileProvider.getUriForFile(MainActivity.this,
+                            getPackageName() + ".fileprovider", file);
+                }
+
+                if (uri != null) {
+                    Intent intent = new Intent(Intent.ACTION_VIEW);
+                    intent.setDataAndType(uri, "application/pdf");
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } else {
+                    showToast("Не удалось открыть PDF");
+                }
+            } catch (Exception e) {
+                showToast("Ошибка при открытии PDF: " + e.getMessage());
+            }
         }
 
         @JavascriptInterface
