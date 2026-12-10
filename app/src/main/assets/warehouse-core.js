@@ -789,14 +789,14 @@
         });
 
         overlay.querySelectorAll('button[data-op]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                if (!confirm('Отменить операцию? Остаток будет пересчитан, запись останется в истории.')) return;
+            btn.addEventListener('click', async () => {
+                if (!(await window.alvConfirm('Отменить операцию? Остаток будет пересчитан, запись останется в истории.', { title: 'Отмена операции', ok: 'Отменить' }))) return;
                 try {
                     voidOp(btn.getAttribute('data-op'));
                     close();
                     openHistory(item.id);
                 } catch (e) {
-                    alert(e.message);
+                    window.alvAlert(e.message, { title: 'Ошибка' });
                 }
             });
         });

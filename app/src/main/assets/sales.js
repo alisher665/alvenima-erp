@@ -210,7 +210,7 @@
 
         const stock = num(item.qty);
         if (stock <= 0) {
-            alert('На складе нет остатка для продажи');
+            window.alvAlert('На складе нет остатка для продажи', { title: 'Склад' });
             return;
         }
 
@@ -558,7 +558,7 @@
 
             const stock = num(item.qty);
             if (stock <= 0) {
-                alert('На складе нет остатка');
+                window.alvAlert('На складе нет остатка', { title: 'Склад' });
                 return;
             }
 

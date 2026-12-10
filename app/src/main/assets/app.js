@@ -189,7 +189,7 @@ let reportsSelected = new Set();
 
 function getStorageKey(baseName) {
     let obj = currentObject ? currentObject : 'default';
-    const scoped = ['warehouse', 'wh_ops', 'movements', 'finance', 'catalog', 'price_materials', 'retail_receipts', 'retail_open_tabs', 'retail_shifts'];
+    const scoped = ['warehouse', 'wh_ops', 'movements', 'finance', 'catalog', 'price_materials', 'retail_receipts', 'retail_open_tabs', 'retail_shifts', 'finance_cat_types'];
     let mode = 'foreman';
     if (scoped.indexOf(baseName) !== -1) {
         try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
@@ -560,7 +560,7 @@ function renderComponents() {
     }
 }
 
-window.componentAction = function (id, action) {
+window.componentAction = async function (id, action) {
     try {
         if (!window.AndroidApp) return;
 
@@ -572,7 +572,7 @@ window.componentAction = function (id, action) {
         }
 
         if (action === 'remove' && window.AndroidApp.removeComponent) {
-            if (!confirm('Удалить компонент? Голосовые функции могут стать недоступны.')) return;
+            if (!(await window.alvConfirm('Удалить компонент? Голосовые функции могут стать недоступны.', { title: 'Компонент', ok: 'Удалить' }))) return;
             window.AndroidApp.removeComponent(id);
         }
     } catch (e) {}
@@ -971,8 +971,8 @@ window.onBackupSaved = function (ok, info) {
     setTimeout(() => { statusDiv.innerText = ''; statusDiv.style.color = ''; }, 5000);
 };
 
-window.clearAllAppData = function () {
-    if (confirm('ВНИМАНИЕ! Это удалит ВСЕ объекты, сметы и настройки. Вы уверены?')) {
+window.clearAllAppData = async function () {
+    if (await window.alvConfirm('ВНИМАНИЕ! Это удалит ВСЕ объекты, сметы и настройки. Вы уверены?', { title: 'Удаление всех данных', ok: 'Удалить' })) {
         const keep = {};
         for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
@@ -1079,8 +1079,8 @@ function renderSplash() {
     });
 }
 
-window.deleteObject = function (name) {
-    if (confirm(`Вы уверены, что хотите удалить объект "${name}" и ВСЕ его данные?`)) {
+window.deleteObject = async function (name) {
+    if (await window.alvConfirm(`Вы уверены, что хотите удалить объект "${name}" и ВСЕ его данные?`, { title: 'Удаление объекта', ok: 'Удалить' })) {
         let keysToRemove = [];
         for (let i = 0; i < localStorage.length; i++) {
             let key = localStorage.key(i);
@@ -1098,8 +1098,8 @@ window.deleteObject = function (name) {
     }
 };
 
-window.addNewObjectPrompt = function () {
-    let name = prompt('Введите адрес или название объекта:');
+window.addNewObjectPrompt = async function () {
+    let name = await window.alvPrompt('Введите адрес или название объекта:', '', { title: 'Новый объект' });
     if (name && name.trim() !== '') {
         name = name.trim();
         if (!objectsList.includes(name)) {
@@ -1193,6 +1193,11 @@ function migrateFinanceSubcats() {
 
         if (!exists) {
             data[bucket].push(name);
+            const types = loadFinanceCatTypes();
+            if (!types[financeCatTypeKey(bucket, name)]) {
+                types[financeCatTypeKey(bucket, name)] = r.type === 'income' ? 'income' : 'expense';
+                saveFinanceCatTypes(types);
+            }
             changed = true;
         }
     });
@@ -1200,14 +1205,38 @@ function migrateFinanceSubcats() {
     if (changed) saveFinanceSubcats(data);
 }
 
+function financeCatTypesKey() {
+    return getStorageKey('finance_cat_types');
+}
+function loadFinanceCatTypes() {
+    try { return JSON.parse(localStorage.getItem(financeCatTypesKey())) || {}; }
+    catch (e) { return {}; }
+}
+function saveFinanceCatTypes(obj) {
+    try { localStorage.setItem(financeCatTypesKey(), JSON.stringify(obj || {})); } catch (e) {}
+}
+function financeCatTypeKey(bucket, name) {
+    return String(bucket) + '|' + String(name || '').trim().toLowerCase();
+}
+
 function renderFinanceSubcats() {
     const input = document.getElementById('fin-category');
     const bucketEl = document.getElementById('fin-bucket');
     if (!input || !bucketEl) return;
 
+    const typeEl = document.getElementById('fin-type');
+    if (typeEl && typeEl.dataset.bound !== '1') {
+        typeEl.dataset.bound = '1';
+        typeEl.addEventListener('change', renderFinanceSubcats);
+    }
+
     const bucket = bucketEl.value === 'materials' ? 'materials' : 'work';
+    const curType = typeEl ? typeEl.value : '';
+    const types = loadFinanceCatTypes();
     const list = (loadFinanceSubcats()[bucket] || []).filter(function (c) {
-        return !isSystemFinanceCategory(c);
+        if (isSystemFinanceCategory(c)) return false;
+        const t = types[financeCatTypeKey(bucket, c)];
+        return !t || !curType || t === curType;
     });
 
     const dl = document.getElementById('fin-subcats');
@@ -1275,13 +1304,13 @@ function renderFinanceSubcats() {
     }
 }
 
-window.addFinanceSubcat = function () {
+window.addFinanceSubcat = async function () {
     const input = document.getElementById('fin-category');
     const bucketEl = document.getElementById('fin-bucket');
     if (!input || !bucketEl) return;
 
     let name = String(input.value || '').trim();
-    if (!name) name = (prompt('Название категории:') || '').trim();
+    if (!name) name = ((await window.alvPrompt('Название категории:', '', { title: 'Новая категория' })) || '').trim();
     if (!name) return;
 
     name = name.charAt(0).toUpperCase() + name.slice(1);
@@ -1295,13 +1324,18 @@ window.addFinanceSubcat = function () {
 
     data[bucket].push(name);
     saveFinanceSubcats(data);
+
+    const typeSel = document.getElementById('fin-type');
+    const types = loadFinanceCatTypes();
+    types[financeCatTypeKey(bucket, name)] = typeSel && typeSel.value === 'income' ? 'income' : 'expense';
+    saveFinanceCatTypes(types);
     input.value = name;
     renderFinanceSubcats();
     statusDiv.innerText = '✅ Категория добавлена: ' + name;
     speak('Добавлено');
 };
 
-window.deleteFinanceSubcat = function () {
+window.deleteFinanceSubcat = async function () {
     const input = document.getElementById('fin-category');
     const bucketEl = document.getElementById('fin-bucket');
     if (!input || !bucketEl) return;
@@ -1323,10 +1357,14 @@ window.deleteFinanceSubcat = function () {
         return;
     }
 
-    if (!confirm('Удалить категорию "' + data[bucket][idx] + '" из списка?\nЗаписи и суммы останутся.')) return;
+    if (!(await window.alvConfirm('Удалить категорию "' + data[bucket][idx] + '" из списка?\nЗаписи и суммы останутся.', { title: 'Удаление категории', ok: 'Удалить' }))) return;
 
     data[bucket].splice(idx, 1);
     saveFinanceSubcats(data);
+
+    const types = loadFinanceCatTypes();
+    delete types[financeCatTypeKey(bucket, name)];
+    saveFinanceCatTypes(types);
     input.value = '';
     renderFinanceSubcats();
     statusDiv.innerText = '🗑 Категория удалена из списка.';
@@ -4089,16 +4127,18 @@ function startFinanceCategoryEdit(category, bucket) {
             finDialog: true,
             resolver: function (text) {
                 const t = String(text || '').toLowerCase();
-                if (/(работ|смет)/.test(t)) { draft.bucket = 'work'; confirmChange('Раздел: Работы.'); return false; }
-                if (/(материал|закуп)/.test(t)) { draft.bucket = 'materials'; confirmChange('Раздел: Материалы.'); return false; }
-                statusDiv.innerText = 'Работы или материалы?';
-                speak('Работы или материалы?');
+                const vb = financeVoiceCfg();
+                if (vb.workRe.test(t)) { draft.bucket = 'work'; confirmChange('Раздел: ' + vb.work + '.'); return false; }
+                if (vb.matRe.test(t)) { draft.bucket = 'materials'; confirmChange('Раздел: ' + vb.mat + '.'); return false; }
+                statusDiv.innerText = vb.question;
+                speak(vb.question);
                 return false;
             }
         };
-        statusDiv.innerText = 'Сейчас раздел: ' + (draft.bucket === 'materials' ? 'Материалы' : 'Работы') +
-            '. Работы или материалы?';
-        speak('Работы или материалы?');
+        const vbNow = financeVoiceCfg();
+        statusDiv.innerText = 'Сейчас раздел: ' + (draft.bucket === 'materials' ? vbNow.mat : vbNow.work) +
+            '. ' + vbNow.question;
+        speak(vbNow.question);
     }
 
     function menu() {
@@ -4120,9 +4160,10 @@ function startFinanceCategoryEdit(category, bucket) {
                     askType();
                     return false;
                 }
-                if (/(раздел|работ|материал)/.test(t)) {
-                    if (/(работ|смет)/.test(t)) { draft.bucket = 'work'; confirmChange('Раздел: Работы.'); return false; }
-                    if (/(материал|закуп)/.test(t)) { draft.bucket = 'materials'; confirmChange('Раздел: Материалы.'); return false; }
+                const vbEdit = financeVoiceCfg();
+                if (/(раздел)/.test(t) || vbEdit.workRe.test(t) || vbEdit.matRe.test(t)) {
+                    if (vbEdit.workRe.test(t)) { draft.bucket = 'work'; confirmChange('Раздел: ' + vbEdit.work + '.'); return false; }
+                    if (vbEdit.matRe.test(t)) { draft.bucket = 'materials'; confirmChange('Раздел: ' + vbEdit.mat + '.'); return false; }
                     askSection();
                     return false;
                 }
@@ -4432,23 +4473,25 @@ function handleFinanceVoiceCommands(lower) {
                     finDialog: true,
                     resolver: function (text) {
                         const t = String(text || '').toLowerCase();
-                        if (/работ|смет/.test(t)) {
+                        const finVb = financeVoiceCfg();
+                        if (finVb.workRe.test(t)) {
                             openFinanceCategory(w, 'work');
                             startFinanceCategoryEdit(w, 'work');
                             return true;
                         }
-                        if (/материал|закуп/.test(t)) {
+                        if (finVb.matRe.test(t)) {
                             openFinanceCategory(m, 'materials');
                             startFinanceCategoryEdit(m, 'materials');
                             return true;
                         }
-                        statusDiv.innerText = 'Работы или материалы?';
-                        speak('Работы или материалы?');
+                        statusDiv.innerText = finVb.question;
+                        speak(finVb.question);
                         return false;
                     }
                 };
-                statusDiv.innerText = '«' + w + '» есть в обоих разделах. Открыть в Работах или Материалах?';
-                speak('Работы или материалы?');
+                const finVb2 = financeVoiceCfg();
+                statusDiv.innerText = '«' + w + '» есть в обоих разделах. Открыть в «' + finVb2.work + '» или «' + finVb2.mat + '»?';
+                speak(finVb2.question);
                 return true;
             }
 
@@ -4649,12 +4692,14 @@ function handleFinanceVoiceCommands(lower) {
         return true;
     }
 
-    if (/(раздел|куда отнести|отнеси|перенеси|перемести)/.test(finRaw) && /(работ|материал)/.test(finRaw)) {
-        const b = /материал/.test(finRaw) ? 'materials' : 'work';
+    const vbSec = financeVoiceCfg();
+    if (/(раздел|куда отнести|отнеси|перенеси|перемести)/.test(finRaw) &&
+        (vbSec.workRe.test(finRaw) || vbSec.matRe.test(finRaw))) {
+        const b = (vbSec.matRe.test(finRaw) && !vbSec.workRe.test(finRaw)) ? 'materials' : 'work';
         if (bucketEl) bucketEl.value = b;
         renderFinanceSubcats();
-        statusDiv.innerText = b === 'materials' ? 'Раздел: Материалы' : 'Раздел: Работы';
-        speak(b === 'materials' ? 'Материалы' : 'Работы');
+        statusDiv.innerText = 'Раздел: ' + (b === 'materials' ? vbSec.mat : vbSec.work);
+        speak(b === 'materials' ? vbSec.mat : vbSec.work);
         return true;
     }
 
@@ -4876,15 +4921,18 @@ function parseFinanceVoice(lower) {
     function askBucket(prefix) {
         window.__voiceAsk = {
             resolver: function (text) {
-                if (/работ|смет/.test(text)) { finishFinance('work'); return false; }
-                if (/материал|закуп/.test(text)) { finishFinance('materials'); return false; }
-                statusDiv.innerText = 'Работы или материалы?';
-                speak('Работы или материалы?');
+                const t = String(text || '').toLowerCase();
+                const vb = financeVoiceCfg();
+                if (vb.workRe.test(t)) { finishFinance('work'); return false; }
+                if (vb.matRe.test(t)) { finishFinance('materials'); return false; }
+                statusDiv.innerText = vb.question;
+                speak(vb.question);
                 return false;
             }
         };
-        statusDiv.innerText = 'В работы или материалы?';
-        speak((prefix ? prefix + '. ' : '') + 'Работы или материалы?');
+        const vbAsk = financeVoiceCfg();
+        statusDiv.innerText = 'Куда отнести: ' + vbAsk.work + ' или ' + vbAsk.mat + '?';
+        speak((prefix ? prefix + '. ' : '') + vbAsk.question);
     }
 
     const workMatch = longestMatch(subcats.work, finalName);
@@ -5208,9 +5256,9 @@ function ensureCategorySelectListener() {
     if (!categoryEl || categoryEl.dataset.catListener === '1') return;
     categoryEl.dataset.catListener = '1';
 
-    categoryEl.addEventListener('change', function () {
+    categoryEl.addEventListener('change', async function () {
         if (this.value !== '__add_new__') return;
-        const name = (prompt('Название новой категории:') || '').trim();
+        const name = ((await window.alvPrompt('Название новой категории:', '', { title: 'Новая категория' })) || '').trim();
         if (!name) { this.value = SYSTEM_CATEGORY; return; }
         const cats = loadUserCategories();
         if (name.toLowerCase() === SYSTEM_CATEGORY.toLowerCase() ||
@@ -5296,12 +5344,12 @@ window.addUserCategory = function () {
     speak('Категория добавлена');
 };
 
-window.deleteUserCategory = function (cat) {
+window.deleteUserCategory = async function (cat) {
     if (cat === SYSTEM_CATEGORY) {
         logStatus('"' + SYSTEM_CATEGORY + '" удалить нельзя — системная категория');
         return;
     }
-    if (!confirm('Удалить категорию "' + cat + '"?\nВсе её материалы будут переведены в "' + SYSTEM_CATEGORY + '".')) return;
+    if (!(await window.alvConfirm('Удалить категорию "' + cat + '"?\nВсе её материалы будут переведены в "' + SYSTEM_CATEGORY + '".', { title: 'Удаление категории', ok: 'Удалить' }))) return;
 
     let userCats = loadUserCategories();
     userCats = userCats.filter(c => c !== cat);
@@ -5518,7 +5566,7 @@ function changeWarehouseQty(id, delta) {
 }
 
 /* ---------- Удаление материала ---------- */
-function deleteWarehouseItem(id) {
+async function deleteWarehouseItem(id) {
     const item = WhCore.getItem(id);
     if (!item) return;
 
@@ -5528,7 +5576,7 @@ function deleteWarehouseItem(id) {
         ? 'Списать остаток ' + qty + ' ' + unit + ' и убрать «' + item.name + '» в архив?\nИстория операций и финансы сохранятся.'
         : 'Убрать «' + item.name + '» в архив?';
 
-    if (!confirm(msg)) return;
+    if (!(await window.alvConfirm(msg, { title: 'Склад', ok: 'Убрать' }))) return;
 
     WhCore.archiveItem(id);
     logStatus(qty > 0
@@ -6010,10 +6058,10 @@ function createWarehousePdfHtml() {
     return `<div style="font-family:'Times New Roman',Times,serif;color:#000;background:#fff;padding:30px;width:800px;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;">
             <div>
-                <h1 style="margin:0;font-size:24px;text-transform:uppercase;">Отчет по складу</h1>
-                <p style="margin:5px 0 0 0;font-size:14px;color:#555;">Дата: ${dateStr}<br>Объект: ${currentObject}</p>
+                <h1 style="margin:0;font-size:24px;text-transform:uppercase;">${reportModeWords().warehouse}</h1>
+                <p style="margin:5px 0 0 0;font-size:14px;color:#555;">Дата: ${dateStr}<br>${reportModeWords().obj}: ${currentObject}</p>
             </div>
-            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}Исполнитель${phoneStr}</p></div>
+            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}${reportModeWords().performer}${phoneStr}</p></div>
         </div>
         <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px;">
             <thead><tr style="background:#eee;">
@@ -6030,8 +6078,8 @@ function createWarehousePdfHtml() {
             <div style="display:inline-block;border:2px solid #000;padding:10px 24px;font-size:18px;font-weight:bold;">ИТОГО: ${total.toLocaleString('ru-RU')} ${currencySymbol()}</div>
         </div>
         <div style="display:flex;justify-content:space-between;margin-top:30px;font-size:14px;">
-            <div style="width:45%;"><p style="margin:0 0 20px 0;"><b>Сдал (Кладовщик):</b></p><div style="border-bottom:1px solid #000;width:100%;margin-bottom:5px;"></div><p style="margin:0;font-size:12px;text-align:center;color:#555;">(подпись)</p></div>
-            <div style="width:45%;"><p style="margin:0 0 20px 0;"><b>Принял (Прораб):</b></p><div style="border-bottom:1px solid #000;width:100%;margin-bottom:5px;"></div><p style="margin:0;font-size:12px;text-align:center;color:#555;">(подпись)</p></div>
+            <div style="width:45%;"><p style="margin:0 0 20px 0;"><b>${reportModeWords().leftRole}:</b></p><div style="border-bottom:1px solid #000;width:100%;margin-bottom:5px;"></div><p style="margin:0;font-size:12px;text-align:center;color:#555;">(подпись)</p></div>
+            <div style="width:45%;"><p style="margin:0 0 20px 0;"><b>${reportModeWords().rightRole}:</b></p><div style="border-bottom:1px solid #000;width:100%;margin-bottom:5px;"></div><p style="margin:0;font-size:12px;text-align:center;color:#555;">(подпись)</p></div>
         </div>
     </div>`;
 }
@@ -6127,7 +6175,7 @@ async function exportWarehousePDF() {
         logStatus('PDF сохранен! Итог: ' + pdf.total.toLocaleString('ru-RU') + ' ' + currencySymbol());
     } catch (error) {
         logStatus('Ошибка PDF: ' + error.message);
-        alert('Ошибка при создании PDF: ' + error.message);
+        window.alvAlert('Ошибка при создании PDF: ' + error.message);
     }
 }
 
@@ -6139,11 +6187,11 @@ async function shareWarehousePDF() {
             window.AndroidApp.sharePdf(pdf.base64);
             logStatus('PDF склада отправлен');
         } else {
-            alert('Отправка PDF недоступна на этом устройстве');
+            window.alvAlert('Отправка PDF недоступна на этом устройстве');
         }
     } catch (error) {
         logStatus('Ошибка PDF: ' + error.message);
-        alert('Ошибка при создании PDF: ' + error.message);
+        window.alvAlert('Ошибка при создании PDF: ' + error.message);
     }
 }
 
@@ -6191,8 +6239,8 @@ function updateWarehouseEconomyUI() {
     el('eco-plan').textContent = fmt(s.planTotal) + ' ' + cur;
 }
 
-function clearMovementsTmp() {
-    if (!confirm('Удалить ВСЕ операции склада, остатки и финансы этого объекта?')) return;
+async function clearMovementsTmp() {
+    if (!(await window.alvConfirm('Удалить ВСЕ операции склада, остатки и финансы этого объекта?', { title: 'Очистка склада', ok: 'Удалить' }))) return;
     WhCore.purgeObject();
     logStatus('Объект очищен');
 }
@@ -6335,7 +6383,7 @@ function renderEstimateSections() {
     scheduleVoiceGrammar();
 }
 
-function deleteEstimateSection(name) {
+async function deleteEstimateSection(name) {
     const list = loadEstimateSections();
     const found = list.find(function (s) { return s.toLowerCase() === String(name || '').toLowerCase(); });
     if (!found) return;
@@ -6344,7 +6392,7 @@ function deleteEstimateSection(name) {
         return String(it.section || '').toLowerCase() === found.toLowerCase();
     }).length;
 
-    if (!confirm('Убрать раздел «' + found + '»?\nРаботы (' + affected + ') перейдут в «Без раздела».')) return;
+    if (!(await window.alvConfirm('Убрать раздел «' + found + '»?\nРаботы (' + affected + ') перейдут в «Без раздела».', { title: 'Раздел сметы', ok: 'Убрать' }))) return;
 
     const next = list.filter(function (s) { return s.toLowerCase() !== found.toLowerCase(); });
     saveEstimateSections(next);
@@ -6360,7 +6408,7 @@ function deleteEstimateSection(name) {
     speak('Раздел убран');
 }
 
-function seedEstimateSections() {
+async function seedEstimateSections() {
     const defaults = ESTIMATE_EXAMPLE_SECTIONS;
     const list = loadEstimateSections();
 
@@ -6375,7 +6423,7 @@ function seedEstimateSections() {
             });
         }).length;
 
-        if (!confirm('Убрать примерные разделы?\nРаботы (' + affected + ') перейдут в «Без раздела».')) return;
+        if (!(await window.alvConfirm('Убрать примерные разделы?\nРаботы (' + affected + ') перейдут в «Без раздела».', { title: 'Разделы сметы', ok: 'Убрать' }))) return;
 
         const next = list.filter(function (s) {
             return !defaults.some(function (d) { return s.toLowerCase() === d.toLowerCase(); });
@@ -6523,7 +6571,7 @@ function addToEstimate() {
         return;
     }
 
-    if (!name || isNaN(qty) || isNaN(price)) { alert('Ошибка: заполните все поля!'); return; }
+    if (!name || isNaN(qty) || isNaN(price)) { window.alvAlert('Ошибка: заполните все поля!'); return; }
 
     const sections = loadEstimateSections();
     if (!sections.some(function (s) { return s.toLowerCase() === section.toLowerCase(); })) {
@@ -6791,7 +6839,7 @@ window.addFinanceManual = function () {
     const amount = parseFloat(String(amountRaw).replace(',', '.'));
 
     if (!category || isNaN(amount) || amount <= 0) {
-        alert('Заполните название и сумму!');
+        window.alvAlert('Заполните название и сумму!');
         return;
     }
 
@@ -6850,7 +6898,7 @@ window.deleteFinance = (id) => {
     const record = financeData.find(i => i.id === id);
 
     if (record && isWarehouseLinkedFinance(record)) {
-        alert(
+        window.alvAlert(
             'Эта запись связана со складской операцией.\n' +
             'Отмените операцию в истории материала (🕘) — тогда склад и финансы пересчитаются вместе.'
         );
@@ -6862,11 +6910,11 @@ window.deleteFinance = (id) => {
     renderFinance();
 };
 
-window.clearAllFinance = () => {
+window.clearAllFinance = async () => {
     const hasLinked = financeData.some(isWarehouseLinkedFinance);
 
     if (hasLinked) {
-        alert(
+        window.alvAlert(
             'В финансах есть записи, созданные складом.\n' +
             'Полная очистка удалит деньги, но оставит склад.\n\n' +
             'Отмените складские операции в истории материала (🕘) ' +
@@ -6875,7 +6923,7 @@ window.clearAllFinance = () => {
         return;
     }
 
-    if (!confirm('Удалить ВСЕ финансовые записи?')) return;
+    if (!(await window.alvConfirm('Удалить ВСЕ финансовые записи?', { title: 'Финансы', ok: 'Удалить' }))) return;
 
     financeData = [];
     localStorage.setItem(getStorageKey('finance'), '[]');
@@ -6923,9 +6971,105 @@ function financeCommentTag(item) {
     return ' <span style="color:#8a8a8a;font-weight:400;">«' + escapeHtml(comment) + '»</span>';
 }
 
+/* Финансы: разделы и стартовые категории зависят от режима */
+function financeModeConfig() {
+    let mode = 'foreman';
+    try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
+    const map = {
+        foreman: {
+            labels: { work: 'Работы', materials: 'Материалы' },
+            cats: {
+                work: ['Работы', 'Зарплата', 'Техника', 'Транспорт', 'Прочее'],
+                materials: ['Материалы', 'Аванс на материалы']
+            }
+        },
+        retail: {
+            labels: { work: 'Расходы', materials: 'Товар' },
+            cats: {
+                work: ['Зарплата', 'Аренда', 'Доставка', 'Налоги', 'Упаковка', 'Прочее'],
+                materials: ['Закупка товара']
+            }
+        },
+        bar: {
+            labels: { work: 'Бар', materials: 'Кухня' },
+            cats: {
+                work: ['Зарплата', 'Аренда', 'Коммуналка', 'Эквайринг', 'Ремонт', 'Прочее'],
+                materials: ['Закупка бара', 'Продукты']
+            }
+        }
+    };
+    return { mode: mode, cfg: map[mode] || map.foreman };
+}
+
+function reportModeWords() {
+    let mode = 'foreman';
+    try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
+    if (mode === 'foreman') {
+        return { obj: 'Объект', objGen: 'объекту', performer: 'Исполнитель',
+            warehouse: 'Отчет по складу', leftRole: 'Сдал (Кладовщик)', rightRole: 'Принял (Прораб)' };
+    }
+    return { obj: 'Точка', objGen: 'точке', performer: 'Продавец',
+        warehouse: 'Отчет по товарам', leftRole: 'Отпустил', rightRole: 'Получил' };
+}
+
+function financeVoiceCfg() {
+    const info = financeModeConfig();
+    const labels = info.cfg.labels;
+    let workRe, matRe, question;
+    if (info.mode === 'retail') {
+        workRe = /(расход)/;
+        matRe = /(товар|закуп)/;
+        question = 'Товар или расходы?';
+    } else if (info.mode === 'bar') {
+        workRe = /бар(?!бек)/;
+        matRe = /(кухн|продукт|закуп)/;
+        question = 'Бар или кухня?';
+    } else {
+        workRe = /(работ|смет)/;
+        matRe = /(материал|закуп)/;
+        question = 'Работы или материалы?';
+    }
+    return { mode: info.mode, work: labels.work, mat: labels.materials, workRe: workRe, matRe: matRe, question: question };
+}
+
+function applyFinanceMode() {
+    const info = financeModeConfig();
+    const cfg = info.cfg;
+
+    const sel = document.getElementById('fin-bucket');
+    if (sel) {
+        Array.from(sel.options).forEach(function (o) {
+            if (cfg.labels[o.value]) o.textContent = cfg.labels[o.value];
+        });
+    }
+
+    const seedKey = 'finance_seeded_v1_' + info.mode;
+    let seeded = false;
+    try { seeded = localStorage.getItem(seedKey) === '1'; } catch (e) {}
+    if (seeded) return;
+
+    const data = loadFinanceSubcats();
+    if (!data.work.length && !data.materials.length) {
+        data.work = cfg.cats.work.slice();
+        data.materials = cfg.cats.materials.slice();
+        saveFinanceSubcats(data);
+
+        const types = loadFinanceCatTypes();
+        ['work', 'materials'].forEach(function (b) {
+            data[b].forEach(function (c) {
+                if (!types[financeCatTypeKey(b, c)]) types[financeCatTypeKey(b, c)] = 'expense';
+            });
+        });
+        saveFinanceCatTypes(types);
+        try { renderFinanceSubcats(); } catch (e) {}
+    }
+    try { localStorage.setItem(seedKey, '1'); } catch (e) {}
+}
+
 function renderFinance() {
     const listDiv = document.getElementById('finance-list');
     if (!listDiv) return;
+    applyFinanceMode();
     renderFinanceWindows();
 
     const moneyOf = i => i.isMovement ? 0 : (i.type === 'expense' ? -i.amount : i.amount);
@@ -7309,7 +7453,7 @@ function createPdfHtml() {
                 <h1 style="margin:0;font-size:28px;text-transform:uppercase;">Смета на работы</h1>
                 <p style="margin:5px 0 0 0;font-size:14px;color:#555;">№ ${docNumber} от ${dateStr}<br>Объект: ${currentObject}</p>
             </div>
-            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}Исполнитель${phoneStr}</p></div>
+            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}${reportModeWords().performer}${phoneStr}</p></div>
         </div>
         <table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:20px;">
             <thead><tr style="background:#eee;">
@@ -7393,7 +7537,7 @@ window.shareEstimate = async () => {
     const doc = await generatePdfDoc();
     const pdfBase64 = doc.output('datauristring');
     if (window.AndroidApp) window.AndroidApp.sharePdf(pdfBase64);
-    else alert('Отправка файлов доступна только в приложении.');
+    else window.alvAlert('Отправка файлов доступна только в приложении.');
 };
 
 /* ============================================================
@@ -7481,8 +7625,8 @@ window.deleteDiary = (id) => {
     renderDiary();
 };
 
-window.clearAllDiary = () => {
-    if (!confirm('Удалить ВСЕ записи дневника?')) return;
+window.clearAllDiary = async () => {
+    if (!(await window.alvConfirm('Удалить ВСЕ записи дневника?', { title: 'Дневник', ok: 'Удалить' }))) return;
     diaryData = [];
     localStorage.setItem(getStorageKey('diary'), '[]');
     renderDiary();
@@ -7493,10 +7637,10 @@ window.addReminderManual = function () {
     const textInput = document.getElementById('rem-text').value.trim();
     const dateInput = document.getElementById('rem-date').value;
     const timeInput = document.getElementById('rem-time').value;
-    if (!textInput || !dateInput || !timeInput) { alert('Заполните текст, дату и время!'); return; }
+    if (!textInput || !dateInput || !timeInput) { window.alvAlert('Заполните текст, дату и время!'); return; }
     const targetDate = new Date(dateInput + 'T' + timeInput);
     const timestamp = targetDate.getTime();
-    if (timestamp < Date.now()) { alert('Нельзя ставить напоминание на прошлое время!'); return; }
+    if (timestamp < Date.now()) { window.alvAlert('Нельзя ставить напоминание на прошлое время!'); return; }
     if (window.AndroidApp && window.AndroidApp.setAlarm) window.AndroidApp.setAlarm(timestamp, textInput);
     remindersData.push({ id: Date.now(), text: textInput, time: timestamp, dateStr: targetDate.toLocaleString('ru-RU') });
     localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData));
@@ -7512,7 +7656,7 @@ window.addReminderManual = function () {
 function showReminder(rem) {
     const msg = '⏰ НАПОМИНАНИЕ: ' + (rem.text || 'Без названия');
     if (window.AndroidApp && window.AndroidApp.showToast) window.AndroidApp.showToast(msg);
-    else alert(msg);
+    else window.alvAlert(msg);
     logStatus('Сработало: ' + (rem.text || 'напоминание'));
 }
 
@@ -7565,8 +7709,8 @@ window.deleteReminder = (id) => {
     localStorage.setItem(getStorageKey('reminders'), JSON.stringify(remindersData));
     renderReminders();
 };
-window.clearAllReminders = () => {
-    if (!confirm('Удалить все напоминания?')) return;
+window.clearAllReminders = async () => {
+    if (!(await window.alvConfirm('Удалить все напоминания?', { title: 'Напоминания', ok: 'Удалить' }))) return;
     remindersData = [];
     localStorage.setItem(getStorageKey('reminders'), '[]');
     renderReminders();
@@ -7886,7 +8030,7 @@ window.toggleReportSelection = function (id) {
     renderReports();
 };
 
-window.deleteSelectedReports = function () {
+window.deleteSelectedReports = async function () {
     if (!reportsSelected.size) {
         statusDiv.innerText = 'Ничего не выбрано. Нажмите «Выбрать все» или фото.';
         speak('Ничего не выбрано');
@@ -7894,7 +8038,7 @@ window.deleteSelectedReports = function () {
     }
 
     const deleteCount = reportsSelected.size;
-    if (!confirm('Удалить выбранные фото: ' + deleteCount + '?')) return;
+    if (!(await window.alvConfirm('Удалить выбранные фото: ' + deleteCount + '?', { title: 'Фотоотчёты', ok: 'Удалить' }))) return;
 
     reportsData = reportsData.filter(function (i) {
         return !reportsSelected.has(Number(i.id));
@@ -7908,13 +8052,13 @@ window.deleteSelectedReports = function () {
     speak('Удалено');
 };
 
-window.clearAllReports = function () {
+window.clearAllReports = async function () {
     if (!reportsData.length) {
         statusDiv.innerText = 'Отчёт уже пуст.';
         return;
     }
 
-    if (!confirm('Удалить все фотоотчёты этого объекта?')) return;
+    if (!(await window.alvConfirm('Удалить все фотоотчёты этого объекта?', { title: 'Фотоотчёты', ok: 'Удалить' }))) return;
 
     reportsData = [];
     persistReports();
@@ -8174,11 +8318,11 @@ window.showReportOffset = function (dir) {
     renderReportViewerContent();
 };
 
-window.editReportCaption = function (id) {
+window.editReportCaption = async function (id) {
     const item = reportsData.find(i => i.id === id);
     if (!item) return;
 
-    const next = prompt('Подпись к фото:', item.caption || '');
+    const next = await window.alvPrompt('Подпись к фото:', item.caption || '', { title: 'Подпись' });
     if (next === null) return;
 
     item.caption = next.trim();
@@ -8194,8 +8338,8 @@ window.closeReportViewer = function () {
     if (viewer) { viewer.style.display = 'none'; viewer.innerHTML = ''; }
 };
 
-window.deleteReportMedia = function (id) {
-    if (!confirm('Удалить этот файл из отчёта?')) return;
+window.deleteReportMedia = async function (id) {
+    if (!(await window.alvConfirm('Удалить этот файл из отчёта?', { title: 'Фотоотчёт', ok: 'Удалить' }))) return;
     reportsData = reportsData.filter(i => i.id !== id);
     persistReports();
     closeReportViewer();
@@ -8225,7 +8369,7 @@ function restoreReports() {
             logStatus('✅ Отчёты восстановлены из бэкапа');
         }
     } catch (e) {
-        alert('Ошибка чтения бэкапа: ' + e.message);
+        window.alvAlert('Ошибка чтения бэкапа: ' + e.message);
     }
 }
 
@@ -8279,10 +8423,10 @@ function createReportsPdfHtml() {
     return `<div style="font-family:'Times New Roman',Times,serif;color:#000;background:#fff;padding:30px;width:800px;box-sizing:border-box;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;">
             <div>
-                <h1 style="margin:0;font-size:24px;text-transform:uppercase;">Фотоотчёт по объекту</h1>
-                <p style="margin:5px 0 0 0;font-size:14px;color:#555;">Дата: ${dateStr}<br>Объект: ${currentObject}</p>
+                <h1 style="margin:0;font-size:24px;text-transform:uppercase;">Фотоотчёт по ${reportModeWords().objGen}</h1>
+                <p style="margin:5px 0 0 0;font-size:14px;color:#555;">Дата: ${dateStr}<br>${reportModeWords().obj}: ${currentObject}</p>
             </div>
-            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}Исполнитель${phoneStr}</p></div>
+            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}${reportModeWords().performer}${phoneStr}</p></div>
         </div>
         ${bodyHtml}
     </div>`;
@@ -8290,7 +8434,7 @@ function createReportsPdfHtml() {
 
 async function buildReportsPdf(ids) {
     if (!window.jspdf || !window.html2canvas) {
-        alert('Библиотеки для PDF не загружены.');
+        window.alvAlert('Библиотеки для PDF не загружены.');
         return null;
     }
 
@@ -8301,7 +8445,7 @@ async function buildReportsPdf(ids) {
     }
 
     if (source.length === 0) {
-        alert('Отчёт пуст — сначала добавьте фото.');
+        window.alvAlert('Отчёт пуст — сначала добавьте фото.');
         return null;
     }
 
@@ -8366,10 +8510,10 @@ async function buildReportsPdf(ids) {
     const html = `<div style="font-family:'Times New Roman',Times,serif;color:#000;background:#fff;padding:30px;width:800px;box-sizing:border-box;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;">
             <div>
-                <h1 style="margin:0;font-size:24px;text-transform:uppercase;">Фотоотчёт по объекту</h1>
-                <p style="margin:5px 0 0 0;font-size:14px;color:#555;">Дата: ${dateStr}<br>Объект: ${currentObject}</p>
+                <h1 style="margin:0;font-size:24px;text-transform:uppercase;">Фотоотчёт по ${reportModeWords().objGen}</h1>
+                <p style="margin:5px 0 0 0;font-size:14px;color:#555;">Дата: ${dateStr}<br>${reportModeWords().obj}: ${currentObject}</p>
             </div>
-            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}Исполнитель${phoneStr}</p></div>
+            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}${reportModeWords().performer}${phoneStr}</p></div>
         </div>
         ${bodyHtml}
     </div>`;
@@ -8519,7 +8663,7 @@ async function buildReportsPdf(ids) {
         return { base64: doc.output('datauristring'), doc };
     } catch (error) {
         console.error('PDF error:', error);
-        alert('Ошибка PDF: ' + (error && error.message ? error.message : error));
+        window.alvAlert('Ошибка PDF: ' + (error && error.message ? error.message : error));
         return null;
     } finally {
         if (tempDiv.parentNode) tempDiv.parentNode.removeChild(tempDiv);
@@ -8537,7 +8681,7 @@ window.exportReportsPDF = async function (ids) {
 };
 
 async function sendPhotosReport(ids) {
-    if (!(window.AndroidApp && window.AndroidApp.sharePdf)) { alert('Отправка фото недоступна'); return; }
+    if (!(window.AndroidApp && window.AndroidApp.sharePdf)) { window.alvAlert('Отправка фото недоступна'); return; }
 
     const chosen = Array.isArray(ids) ? ids.map(Number) : Array.from(reportsSelected);
 
@@ -8626,8 +8770,8 @@ window.addPriceWork = function () {
     document.getElementById('pw-name').value = '';
     document.getElementById('pw-price').value = '';
 };
-window.deletePriceWork = function (id) {
-    if (!confirm('Удалить эту работу из базы?')) return;
+window.deletePriceWork = async function (id) {
+    if (!(await window.alvConfirm('Удалить эту работу из базы?', { title: 'Справочник работ', ok: 'Удалить' }))) return;
     priceWorks = priceWorks.filter(w => w.id !== id);
     persistPriceWorks();
     renderPriceWorks();
@@ -8800,8 +8944,8 @@ window.addPriceMaterial = function () {
     if (saleEl) saleEl.value = '';
     if (catEl) catEl.value = '';
 };
-window.deletePriceMaterial = function (id) {
-    if (!confirm('Удалить этот материал из базы?')) return;
+window.deletePriceMaterial = async function (id) {
+    if (!(await window.alvConfirm('Удалить этот материал из базы?', { title: 'Справочник материалов', ok: 'Удалить' }))) return;
     loadPriceMaterials();
     priceMaterials = priceMaterials.filter(m => m.id !== id);
     persistPriceMaterials();
@@ -9291,8 +9435,8 @@ window.clearWorkForm = function () {
     if (menu) menu.classList.add('hidden');
 };
 
-window.clearEstimateObject = function () {
-    if (!confirm('Удалить все позиции и разделы сметы этого объекта?')) return;
+window.clearEstimateObject = async function () {
+    if (!(await window.alvConfirm('Удалить все позиции и разделы сметы этого объекта?', { title: 'Смета', ok: 'Удалить' }))) return;
 
     currentEstimate = [];
     localStorage.setItem(getStorageKey('estimate'), '[]');
@@ -9484,7 +9628,7 @@ window.removeLogo = function () {
 /* ---------- Ярлык (Android) ---------- */
 function createAppShortcut() {
     if (window.AndroidApp && window.AndroidApp.createShortcut) window.AndroidApp.createShortcut();
-    else alert('Создание ярлыка доступно только в приложении.');
+    else window.alvAlert('Создание ярлыка доступно только в приложении.');
 }
 
 /* ---------- Финансы: базовые балансы ---------- */
@@ -9522,6 +9666,44 @@ function renderFinanceWindows() {
 
     const w = computeFinanceWindows(finCurObjectId());
     const b = getMainBalances();
+
+    let mode = 'foreman';
+    try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
+
+    if (mode !== 'foreman') {
+        let revenue = 0, expenses = 0;
+        (financeData || []).forEach(function (r) {
+            if (!r || r.voided) return;
+            const a = Number(r.amount) || 0;
+            if (r.type === 'income') revenue += a;
+            else if (r.type === 'expense') expenses += a;
+        });
+        const stock = Number(b.matProfit) || 0;
+        const profit = revenue - expenses;
+        const purchaseLabel = mode === 'bar' ? 'ЗАКУПКА БАРА' : 'ЗАКУПКА ТОВАРА';
+
+        const card = function (label, value, color) {
+            return '<div style="flex:1;min-width:150px;background:#062033;border:1px solid ' + color +
+                ';border-radius:12px;padding:12px">' +
+                '<div style="color:' + color + ';font-size:12px;opacity:.8">' + label + '</div>' +
+                '<div style="font-size:18px;font-weight:700;color:' + color + '">' + fmtMoney(value) + '</div></div>';
+        };
+
+        box.innerHTML =
+            '<div style="background:#063a24;border:1px solid #00ff88;border-radius:12px;padding:12px;margin:10px 0">' +
+                '<div style="color:#00ff88;font-size:12px;opacity:.8">ВЫРУЧКА</div>' +
+                '<div style="font-size:22px;font-weight:800;color:#c8f7dd">' + fmtMoney(revenue) + '</div>' +
+            '</div>' +
+            '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
+                card(purchaseLabel, w.purchases, '#2ea8ff') +
+                card('РАСХОДЫ', expenses, '#ff8a8a') +
+            '</div>' +
+            '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">' +
+                card('ОСТАТОК СКЛАДА', stock, '#2ea8ff') +
+                card('ПРИБЫЛЬ', profit, profit < 0 ? '#ff5a5a' : '#00ff88') +
+            '</div>';
+        return;
+    }
 
     // Осталось > 0 — работа ещё не оплачена, это долг: красный.
     // Оплачено больше сметы (осталось < 0) — аванс/переплата: зелёный.

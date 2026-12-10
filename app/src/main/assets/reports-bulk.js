@@ -136,9 +136,9 @@
                 applySelection();
             });
 
-            bar.querySelector('#rep-bulk-delete').addEventListener('click', function () {
+            bar.querySelector('#rep-bulk-delete').addEventListener('click', async function () {
                 if (!selected.size) return;
-                if (!confirm('Удалить выбранные фото (' + selected.size + ')?')) return;
+                if (!(await window.alvConfirm('Удалить выбранные фото (' + selected.size + ')?', { title: 'Фотоотчёты', ok: 'Удалить' }))) return;
 
                 reportsData = reportsData.filter(function (i) {
                     return !selected.has(i.id);

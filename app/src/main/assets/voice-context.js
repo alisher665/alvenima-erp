@@ -1290,7 +1290,7 @@
         if (scanBusy) return;
 
         if (!window.AndroidApp || typeof window.AndroidApp.scanBarcode !== 'function') {
-            alert('Сканер доступен только в приложении');
+            window.alvAlert('Сканер доступен только в приложении');
             return;
         }
 
@@ -1305,7 +1305,7 @@
             window.AndroidApp.scanBarcode();
         } catch (e) {
             resetScanBusy();
-            alert('Не удалось открыть сканер: ' + e.message);
+            window.alvAlert('Не удалось открыть сканер: ' + e.message);
             return;
         }
 
@@ -2019,11 +2019,11 @@
 
     function startCatalogScan(mode) {
         if (!window.AndroidApp || typeof window.AndroidApp.scanBarcode !== 'function') {
-            alert('Сканер доступен только в приложении');
+            window.alvAlert('Сканер доступен только в приложении');
             return;
         }
         if (typeof window.startBarcodeScan !== 'function') {
-            alert('Сканер не подключён');
+            window.alvAlert('Сканер не подключён');
             return;
         }
 
@@ -2031,14 +2031,14 @@
         window.startBarcodeScan();
     }
 
-    function attachCode(itemId, code) {
+    async function attachCode(itemId, code) {
         const c = String(code || '').trim();
         if (!c) return;
 
         const items = readItems();
         const item = items.find(function (i) { return String(i.id) === String(itemId); });
         if (!item) {
-            alert('Материал не найден');
+            window.alvAlert('Материал не найден');
             return;
         }
 
@@ -2049,13 +2049,13 @@
         });
 
         if (duplicate) {
-            alert('Этот код уже привязан к «' + (duplicate.name || 'другому материалу') + '»');
+            window.alvAlert('Этот код уже привязан к «' + (duplicate.name || 'другому материалу') + '»');
             return;
         }
 
         const old = codeOf(item);
         if (old && old !== c) {
-            if (!confirm('Заменить штрихкод «' + old + '» на «' + c + '»?')) return;
+            if (!(await window.alvConfirm('Заменить штрихкод «' + old + '» на «' + c + '»?', { title: 'Штрихкод', ok: 'Заменить' }))) return;
         }
         if (old === c) {
             setStatus('Этот код уже привязан к «' + (item.name || '') + '»');
@@ -2072,12 +2072,12 @@
         say('Код привязан');
     }
 
-    function removeCode(itemId) {
+    async function removeCode(itemId) {
         const items = readItems();
         const item = items.find(function (i) { return String(i.id) === String(itemId); });
         if (!item) return;
 
-        if (!confirm('Убрать штрихкод у «' + (item.name || '') + '»?')) return;
+        if (!(await window.alvConfirm('Убрать штрихкод у «' + (item.name || '') + '»?', { title: 'Штрихкод', ok: 'Убрать' }))) return;
 
         delete item.barcode;
         delete item.barcodes;
@@ -2122,7 +2122,7 @@
         const item = findByCode(c);
         if (item) {
             if (item.archived) {
-                alert('Этот код привязан к материалу в архиве: «' + (item.name || '') + '»');
+                window.alvAlert('Этот код привязан к материалу в архиве: «' + (item.name || '') + '»');
                 return;
             }
             highlightItem(item.id);
@@ -2907,10 +2907,10 @@
         box.innerHTML = html;
     }
 
-    function restoreVersion(name) {
+    async function restoreVersion(name) {
         if (cloudBusy) return;
         if (!name) return;
-        if (!confirm('Восстановить копию от ' + name + '?\nТекущие данные будут заменены.')) return;
+        if (!(await window.alvConfirm('Восстановить копию от ' + name + '?\nТекущие данные будут заменены.', { title: 'Восстановление', ok: 'Восстановить' }))) return;
 
         if (!window.AndroidApp || typeof window.AndroidApp.cloudRestore !== 'function') {
             setStatus('Облако доступно только в приложении', true);
@@ -2922,7 +2922,7 @@
         window.AndroidApp.cloudRestore(name);
     }
 
-    function applyRestore(dataString) {
+    async function applyRestore(dataString) {
         let payload;
         try {
             payload = JSON.parse(dataString || '{}');
@@ -2940,7 +2940,7 @@
             return;
         }
 
-        if (!confirm('Все текущие данные приложения будут заменены данными из копии. Продолжить?')) {
+        if (!(await window.alvConfirm('Все текущие данные приложения будут заменены данными из копии. Продолжить?', { title: 'Восстановление', ok: 'Продолжить' }))) {
             setBusy(false);
             setStatus('Восстановление отменено');
             return;
@@ -2974,9 +2974,9 @@
         setTimeout(function () { location.reload(); }, 700);
     }
 
-    function logoutCloud() {
+    async function logoutCloud() {
         if (cloudBusy) return;
-        if (!confirm('Удалить настройки облака на этом телефоне?\nКопии в облаке останутся.')) return;
+        if (!(await window.alvConfirm('Удалить настройки облака на этом телефоне?\nКопии в облаке останутся.', { title: 'Облако', ok: 'Удалить' }))) return;
 
         if (!window.AndroidApp || typeof window.AndroidApp.cloudClearConfig !== 'function') {
             setStatus('Облако доступно только в приложении', true);
@@ -2988,10 +2988,10 @@
         window.AndroidApp.cloudClearConfig();
     }
 
-    function deleteVersion(name) {
+    async function deleteVersion(name) {
         if (cloudBusy) return;
         if (!name) return;
-        if (!confirm('Удалить копию от ' + name + '?')) return;
+        if (!(await window.alvConfirm('Удалить копию от ' + name + '?', { title: 'Облако', ok: 'Удалить' }))) return;
 
         if (!window.AndroidApp || typeof window.AndroidApp.cloudDeleteVersion !== 'function') {
             setStatus('Облако доступно только в приложении', true);
@@ -3545,10 +3545,10 @@
         btn.textContent = 'Скачать по мобильной сети (44 МБ)';
         btn.style.cssText = 'width:100%;padding:12px;border-radius:12px;border:1px solid #ffb300;background:#2a2110;color:#ffd54a;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:8px;';
 
-        btn.addEventListener('click', function () {
-            if (!confirm('Скачать голосовую модель 44 МБ по мобильной сети?')) return;
+        btn.addEventListener('click', async function () {
+            if (!(await window.alvConfirm('Скачать голосовую модель 44 МБ по мобильной сети?', { title: 'Голосовая модель', ok: 'Скачать' }))) return;
             if (!window.AndroidApp || typeof window.AndroidApp.downloadComponent !== 'function') {
-                alert('Загрузка доступна только в приложении');
+                window.alvAlert('Загрузка доступна только в приложении');
                 return;
             }
 
@@ -3581,7 +3581,7 @@
             try {
                 window.AndroidApp.downloadComponent('vosk-ru');
             } catch (e) {
-                alert('Не удалось начать загрузку: ' + e.message);
+                window.alvAlert('Не удалось начать загрузку: ' + e.message);
             }
         });
 

@@ -1741,4 +1741,25 @@ body .radial-menu .radial-btn .icon svg {
 .back-btn,.back-link{min-height:44px;display:inline-flex;align-items:center;}
 .btn-add{min-height:52px;}
 .delete-item-btn{width:40px;height:40px;display:flex;align-items:center;justify-content:center;padding:0;}
+/* Единая кнопка «Назад» на всех экранах и во всех режимах */
+#view-settings > div:first-child,
+#view-reminders > div:first-child,
+#view-warehouse > div:first-child,
+#view-smeta > div:first-child,
+#view-finance > div:first-child,
+#view-diary > div:first-child,
+#view-reports > div:first-child{
+    max-width: var(--app-max) !important;
+    padding: 0 var(--app-pad) !important;
+    margin: 8px auto 6px !important;
+    box-sizing: border-box;
+}
+.back-btn{min-height:44px;padding:8px 0 !important;margin:0 !important;font-size:15px !important;}
+.home-header{display:flex;flex-direction:column;align-items:center;padding:0 var(--app-pad) 6px !important;}
+body #view-home .back-link,
+.back-link{
+    position:static !important;left:auto !important;top:auto !important;
+    align-self:flex-start;display:inline-flex;align-items:center;
+    min-height:44px;margin:8px 0 6px;padding:8px 0;font-size:15px;
+}
 
