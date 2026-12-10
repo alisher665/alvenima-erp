@@ -113,6 +113,14 @@
 .ops-head h2{margin:0;font-size:24px;line-height:1.15;color:#fff;}
 .ops-head .sub{font-size:11px;color:#8a949c;margin-top:3px;}
 .ops-back{display:inline-block;background:none;border:none;color:#00c2ff;font-size:14px;padding:2px 0;margin:0 0 7px;cursor:pointer;}
+.ops-catalog{display:flex;flex-direction:column;gap:8px;}
+.ops-catalog-row{display:flex;align-items:center;gap:10px;padding:12px;background:#141414;border:1px solid #242424;border-radius:12px;}
+.ops-catalog-row .nm{flex:1;min-width:0;}
+.ops-catalog-row .nm b{display:block;color:#fff;font-size:14px;overflow-wrap:anywhere;}
+.ops-catalog-row .nm span{display:block;color:#7d8a94;font-size:10px;margin-top:2px;}
+.ops-catalog-row .prices{display:flex;flex-direction:column;gap:2px;font-size:10px;color:#b8c3cb;white-space:nowrap;}
+.ops-catalog-row .prices span:last-child{color:#00ff88;}
+.ops-catalog-row .edit{width:34px;height:34px;border-radius:8px;border:1px solid #2e4a5a;background:#12212a;color:#00c2ff;cursor:pointer;font-size:16px;}
 .ops-balance{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;background:#141414;border:1px solid #262626;border-radius:14px;padding:12px 8px;margin-bottom:12px;}
 .ops-balance .cell{text-align:center;min-width:0;}
 .ops-balance .label{font-size:9px;color:#b8c3cb;text-transform:uppercase;letter-spacing:.4px;}
@@ -120,6 +128,8 @@
 .ops-balance .income{color:#00ff88;}
 .ops-balance .expense{color:#ff6b6b;}
 .ops-balance .stock{color:#2ea8ff;}
+.ops-balance .total{color:#ffd54a;}
+.ops-hint{font-size:10px;color:#7d8a94;line-height:1.4;margin:-4px 2px 12px;}
 .ops-potential-rows div:nth-child(2) b{color:#9fe8ff;font-size:17px;}
 .ops-potential-rows div:nth-child(1) b,.ops-potential-rows div:nth-child(3) b{font-size:11px;color:#b8c3cb;}
 .ops-potential{background:#141414;border:1px solid #2e4a5a;border-radius:12px;padding:12px 14px;margin-bottom:12px;}
@@ -258,20 +268,11 @@
     </div>
     <div id="ops-shift" class="ops-shift"></div>
     <div class="ops-balance">
-        <div class="cell"><div class="label">Получено</div><div class="value income" id="ops-in">0</div></div>
-        <div class="cell"><div class="label">Потрачено</div><div class="value expense" id="ops-out">0</div></div>
-        <div class="cell"><div class="label">Баланс</div><div class="value" id="ops-bal">0</div></div>
+        <div class="cell"><div class="label">Склад</div><div class="value stock" id="ops-stock">0</div></div>
+        <div class="cell"><div class="label">Продажа</div><div class="value income" id="ops-sale">0</div></div>
+        <div class="cell"><div class="label">Итог кассы</div><div class="value total" id="ops-total">0</div></div>
     </div>
-    <div class="ops-potential">
-        <div class="ops-potential-head">
-            <div><div class="label">Потенциал склада</div></div>
-        </div>
-        <div class="ops-potential-rows">
-            <div><span>Закупка</span><b id="ops-pot-cost">0</b></div>
-            <div><span>Продажа</span><b id="ops-pot-sale">0</b></div>
-            <div><span>Прибыль</span><b id="ops-pot-profit">0</b></div>
-        </div>
-    </div>
+    <div class="ops-hint">Склад — по закупке · Продажа — с учётом скидок · Итог — продажа + склад по продажной цене</div>
     <div class="ops-quick">
         <button type="button" data-op="buy"><span class="ico">📦</span><span>Купил</span></button>
         <button type="button" data-op="sell"><span class="ico">💰</span><span>Продал</span></button>
@@ -279,6 +280,7 @@
         <button type="button" data-op="receive"><span class="ico">💵</span><span>Получил</span></button>
     </div>
     <button type="button" class="ops-cash" id="ops-cash">🧾 Новая продажа · касса</button>
+    <button type="button" class="ops-receipts" id="ops-catalog">📚 Справочник товаров</button>
     <button type="button" class="ops-receipts" id="ops-receipts">История чеков</button>
     <button type="button" class="ops-receipts" id="ops-tabs">Открытые столы</button>
     <button type="button" class="ops-any" id="ops-any">＋ Другая операция: зарплата, списание…</button>
@@ -287,12 +289,17 @@
 </div>`;
         document.body.appendChild(view);
 
-        view.querySelector('#ops-back').onclick = function () { switchView('home'); };
+        view.querySelector('#ops-back').addEventListener('click', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof window.switchView === 'function') window.switchView('home');
+        });
         view.querySelectorAll('[data-op]').forEach(function (btn) {
             btn.onclick = function () { openForm(btn.getAttribute('data-op')); };
         });
         view.querySelector('#ops-any').onclick = openTypePicker;
         view.querySelector('#ops-cash').onclick = openCash;
+        view.querySelector('#ops-catalog').onclick = openCatalog;
         view.querySelector('#ops-receipts').onclick = openReceipts;
         view.querySelector('#ops-tabs').onclick = openTabs;
         return view;
@@ -346,8 +353,190 @@
                 }).join('') + '</select></div>';
         }
         const step = f.type === 'number' ? ' step="any" inputmode="decimal"' : '';
+        const listAttr = f.id === 'op-name' ? ' list="ops-product-list" autocomplete="off"' : '';
         return '<div class="ops-field"><label>' + esc(f.label) + '</label>' +
-            '<input id="' + f.id + '" type="' + f.type + '" placeholder="' + esc(f.placeholder || '') + '"' + step + '></div>';
+            '<input id="' + f.id + '" type="' + f.type + '" placeholder="' + esc(f.placeholder || '') + '"' + step + listAttr + '></div>';
+    }
+
+    function getCatalog() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(getStorageKey('price_materials'))) || [];
+            const list = Array.isArray(raw) ? raw : [];
+            return list.map(function (m) {
+                return {
+                    id: m.id || ('pm_' + Date.now() + '_' + Math.floor(Math.random() * 1000)),
+                    name: m.name || '',
+                    unit: m.unit || 'шт.',
+                    category: m.category || '',
+                    buyPrice: Number(m.price) || 0,
+                    salePrice: Number(m.salePrice) || 0
+                };
+            });
+        } catch (e) { return []; }
+    }
+
+    function saveCatalog(list) {
+        const raw = (list || []).map(function (i) {
+            return {
+                id: i.id || ('pm_' + Date.now()),
+                name: String(i.name || '').trim(),
+                unit: i.unit || 'шт.',
+                category: i.category || '',
+                price: Number(i.buyPrice) || 0,
+                salePrice: Number(i.salePrice) || 0
+            };
+        }).filter(function (i) { return i.name; });
+        try { localStorage.setItem(getStorageKey('price_materials'), JSON.stringify(raw)); } catch (e) {}
+        try { if (typeof priceMaterials !== 'undefined') priceMaterials = raw; } catch (e) {}
+        try { if (typeof renderPriceMaterials === 'function') renderPriceMaterials(); } catch (e) {}
+        renderCatalog();
+    }
+
+    function catalogFind(name) {
+        const n = String(name || '').trim().toLowerCase();
+        if (!n) return null;
+        return getCatalog().find(function (i) {
+            return String(i.name || '').trim().toLowerCase() === n;
+        }) || null;
+    }
+
+    function upsertCatalog(data) {
+        const name = String(data.name || '').trim();
+        if (!name) return null;
+        const list = getCatalog();
+        let item = list.find(function (i) {
+            return String(i.name || '').trim().toLowerCase() === name.toLowerCase();
+        });
+        if (!item) {
+            item = {
+                id: 'cat_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+                name: name, unit: '', category: '', buyPrice: 0, salePrice: 0
+            };
+            list.push(item);
+        }
+        item.name = name;
+        if (data.unit != null) item.unit = String(data.unit || '');
+        if (data.category != null) item.category = String(data.category || '');
+        if (data.buyPrice != null) item.buyPrice = Number(data.buyPrice) || 0;
+        if (data.salePrice != null) item.salePrice = Number(data.salePrice) || 0;
+        saveCatalog(list);
+        return item;
+    }
+
+    function openCatalog() {
+        ensureCatalogScreen();
+        switchView('catalog');
+        setTimeout(function () { renderCatalog(); }, 0);
+    }
+
+    function ensureCatalogScreen() {
+        let view = document.getElementById('view-catalog');
+        if (view) return view;
+        view = document.createElement('div');
+        view.id = 'view-catalog';
+        view.className = 'hidden';
+        view.innerHTML = `
+<div class="ops-wrap">
+    <div class="ops-head">
+        <button type="button" class="ops-back" id="cat-back">← Назад</button>
+        <div><h2>Справочник товаров</h2><div class="sub">Название, закупочная и продажная цена</div></div>
+    </div>
+    <div class="ops-field"><label>Поиск</label><input id="cat-search" type="search" placeholder="Название товара"></div>
+    <button type="button" class="ops-cash" id="cat-add">＋ Добавить товар</button>
+    <div id="cat-list" class="ops-catalog"></div>
+</div>`;
+        document.body.appendChild(view);
+        view.querySelector('#cat-back').onclick = function () { switchView('operations'); };
+        view.querySelector('#cat-search').oninput = function (e) { renderCatalog(e.target.value); };
+        view.querySelector('#cat-add').onclick = function () { openCatalogForm(null); };
+        return view;
+    }
+
+    function renderCatalog(query) {
+        const box = document.getElementById('cat-list');
+        if (!box) return;
+        const q = String(query || '').trim().toLowerCase();
+        let list = getCatalog().slice().sort(function (a, b) {
+            return String(a.name || '').localeCompare(String(b.name || ''), 'ru');
+        });
+        if (q) {
+            list = list.filter(function (i) {
+                return String(i.name || '').toLowerCase().indexOf(q) !== -1 ||
+                    String(i.category || '').toLowerCase().indexOf(q) !== -1;
+            });
+        }
+        if (!list.length) {
+            box.innerHTML = '<div class="cash-empty">Товаров нет. Нажмите «Добавить товар».</div>';
+            return;
+        }
+        box.innerHTML = list.map(function (i) {
+            return '<div class="ops-catalog-row" data-id="' + esc(i.id) + '">' +
+                '<div class="nm"><b>' + esc(i.name) + '</b><span>' + esc(i.unit || '') +
+                (i.category ? ' · ' + esc(i.category) : '') + '</span></div>' +
+                '<div class="prices"><span>Закупка: ' + money(i.buyPrice) + '</span>' +
+                '<span>Продажа: ' + money(i.salePrice) + '</span></div>' +
+                '<button type="button" class="edit" data-edit="' + esc(i.id) + '">✎</button>' +
+                '</div>';
+        }).join('');
+        box.querySelectorAll('[data-edit]').forEach(function (btn) {
+            btn.onclick = function () {
+                const id = btn.getAttribute('data-edit');
+                const item = getCatalog().find(function (x) { return String(x.id) === String(id); });
+                if (item) openCatalogForm(item);
+            };
+        });
+    }
+
+    function openCatalogForm(item) {
+        const isEdit = !!item;
+        const data = item || { name: '', unit: 'шт.', category: '', buyPrice: '', salePrice: '' };
+        const overlay = document.createElement('div');
+        overlay.className = 'ops-overlay';
+        overlay.innerHTML = `
+<div class="ops-sheet">
+    <div class="ops-sheet-head"><h3>${isEdit ? 'Товар' : 'Новый товар'}</h3><button type="button" class="ops-close">✕</button></div>
+    <div class="ops-field"><label>Название</label><input id="cat-name" type="text" value="${esc(data.name)}"></div>
+    <div class="ops-field"><label>Единица</label><input id="cat-unit" type="text" value="${esc(data.unit || '')}"></div>
+    <div class="ops-field"><label>Категория</label><input id="cat-category" type="text" value="${esc(data.category || '')}"></div>
+    <div class="ops-field"><label>Закупочная цена</label><input id="cat-buy" type="number" step="any" inputmode="decimal" value="${data.buyPrice || ''}"></div>
+    <div class="ops-field"><label>Продажная цена</label><input id="cat-sale" type="number" step="any" inputmode="decimal" value="${data.salePrice || ''}"></div>
+    <button type="button" class="ops-save" id="cat-save">Сохранить</button>
+</div>`;
+        document.body.appendChild(overlay);
+        overlay.querySelector('.ops-close').onclick = function () { overlay.remove(); };
+        overlay.onclick = function (e) { if (e.target === overlay) overlay.remove(); };
+        overlay.querySelector('#cat-save').onclick = function () {
+            const name = val('cat-name');
+            if (!name) {
+                try { statusDiv.innerText = '⚠️ Укажите название товара'; } catch (e) {}
+                return;
+            }
+            const list = getCatalog();
+            let target = null;
+            if (isEdit) {
+                target = list.find(function (x) { return String(x.id) === String(item.id); }) || null;
+            }
+            if (!target) {
+                target = list.find(function (x) {
+                    return String(x.name || '').trim().toLowerCase() === name.toLowerCase();
+                }) || null;
+            }
+            if (!target) {
+                target = { id: 'cat_' + Date.now() + '_' + Math.floor(Math.random() * 1000) };
+                list.push(target);
+            }
+            target.name = name;
+            target.unit = val('cat-unit') || 'шт.';
+            target.category = val('cat-category') || '';
+            target.buyPrice = num('cat-buy');
+            target.salePrice = num('cat-sale');
+            saveCatalog(list);
+            overlay.remove();
+        };
+        setTimeout(function () {
+            const f = overlay.querySelector('#cat-name');
+            if (f) { try { f.focus(); } catch (e) {} }
+        }, 100);
     }
 
     function openForm(type) {
@@ -365,6 +554,45 @@
     <button type="button" class="ops-save" id="ops-save">Сохранить</button>
 </div>`;
         document.body.appendChild(overlay);
+        if (cfg.fields.some(function (f) { return f.id === 'op-name'; })) {
+            const dl = document.createElement('datalist');
+            dl.id = 'ops-product-list';
+            dl.innerHTML = getCatalog().map(function (i) {
+                return '<option value="' + esc(i.name) + '"></option>';
+            }).join('');
+            overlay.appendChild(dl);
+
+            const nameInput = overlay.querySelector('#op-name');
+            const fillFromCatalog = function () {
+                const name = nameInput.value;
+                let item = catalogFind(name);
+                if (!item && window.WhCore) {
+                    const w = WhCore.findByName(name) || WhCore.findByName(name, val('op-unit'));
+                    if (w) {
+                        item = {
+                            unit: w.unit, category: w.category,
+                            buyPrice: w.buyPrice || w.avgCost || 0,
+                            salePrice: w.price || 0
+                        };
+                    }
+                }
+                if (!item) return;
+                const setVal = function (id, v) {
+                    const el = document.getElementById(id);
+                    if (el && v !== undefined && v !== null && v !== '') el.value = v;
+                };
+                setVal('op-unit', item.unit);
+                setVal('op-category', item.category);
+                setVal('op-buy', item.buyPrice);
+                setVal('op-sale', item.salePrice);
+                const ev = document.createEvent('Event');
+                ev.initEvent('input', true, true);
+                overlay.querySelectorAll('#ops-form-fields input').forEach(function (el) { el.dispatchEvent(ev); });
+            };
+            nameInput.addEventListener('change', fillFromCatalog);
+            nameInput.addEventListener('blur', fillFromCatalog);
+        }
+
 
         overlay.querySelector('.ops-close').onclick = function () { overlay.remove(); };
         overlay.onclick = function (e) { if (e.target === overlay) overlay.remove(); };
@@ -456,6 +684,7 @@
                     item = WhCore.createItem({ name: name, unit: unit, category: category, price: sale || 0 });
                 }
                 if (sale > 0) WhCore.updateItemMeta(item.id, { price: sale });
+                upsertCatalog({ name: name, unit: unit, category: category, buyPrice: buy, salePrice: sale || item.price || 0 });
                 WhCore.post({ itemId: item.id, type: 'in', qty: qty, unitCost: buy, paid: true, source: 'operations', note: 'Операции' });
 
             } else if (type === 'sell') {
@@ -1755,6 +1984,13 @@
         try { localStorage.setItem(MODE_KEY, mode); } catch (e) {}
         document.documentElement.setAttribute('data-app-mode', mode);
 
+        // Each mode has its own cash register and finance data.
+        try {
+            financeData = JSON.parse(localStorage.getItem(getStorageKey('finance'))) || [];
+            if (!Array.isArray(financeData)) financeData = [];
+        } catch (e) { financeData = []; }
+        try { if (typeof loadPriceMaterials === 'function') loadPriceMaterials(); } catch (e) {}
+
         const show = mode === 'foreman'
             ? ['settings', 'smeta', 'finance', 'reminders', 'diary', 'warehouse', 'reports']
             : ['settings', 'operations', 'warehouse', 'finance'];
@@ -1932,20 +2168,14 @@
         ensureScreen();
         renderShiftBlock();
 
-        const fin = getFin().filter(function (f) { return f && !f.voided; });
-        let income = 0, expense = 0;
-        fin.forEach(function (f) {
-            if (f.type === 'income') income += Number(f.amount) || 0;
-            else if (f.type === 'expense') expense += Number(f.amount) || 0;
-        });
-
+        const s = WhCore.summary();
         const set = function (id, v) { const el = document.getElementById(id); if (el) el.textContent = v; };
-        set('ops-in', money(income));
-        set('ops-out', money(expense));
-        const bal = document.getElementById('ops-bal');
-        if (bal) {
-            bal.textContent = money(income - expense);
-            bal.style.color = income - expense >= 0 ? '#00ff88' : '#ff6b6b';
+        set('ops-stock', money(s.stockCost));
+        set('ops-sale', money(s.salesRevenue));
+        set('ops-total', money(s.planTotal));
+        const total = document.getElementById('ops-total');
+        if (total) {
+            total.style.color = s.planTotal >= 0 ? '#ffd54a' : '#ff6b6b';
         }
 
         updateOpsButtons();
@@ -2065,6 +2295,7 @@
         window.switchView = function (id) {
             const result = previousSwitch.apply(this, arguments);
             if (id === 'operations') setTimeout(renderOperations, 0);
+            if (id === 'catalog') setTimeout(renderCatalog, 0);
             if (id === 'cash') setTimeout(renderCash, 0);
             if (id === 'receipts') setTimeout(renderReceipts, 0);
             if (id === 'tabs') setTimeout(renderTabs, 0);
@@ -2074,12 +2305,6 @@
             }
             if (id === 'warehouse') setTimeout(ensureWarehouseProfit, 0);
 
-            const mode = getMode();
-            if (id === 'home' && mode && mode !== 'foreman') {
-                setTimeout(function () {
-                    if (typeof currentView !== 'undefined' && currentView === 'home') switchView('operations');
-                }, 0);
-            }
             return result;
         };
     }

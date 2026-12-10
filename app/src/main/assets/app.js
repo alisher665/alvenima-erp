@@ -189,6 +189,12 @@ let reportsSelected = new Set();
 
 function getStorageKey(baseName) {
     let obj = currentObject ? currentObject : 'default';
+    const scoped = ['warehouse', 'wh_ops', 'movements', 'finance', 'catalog', 'price_materials'];
+    let mode = 'foreman';
+    if (scoped.indexOf(baseName) !== -1) {
+        try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
+        return obj + '_' + baseName + '__' + mode;
+    }
     return obj + '_' + baseName;
 }
 
@@ -1408,6 +1414,15 @@ window.switchView = function (viewId) {
     const target = document.getElementById('view-' + viewId);
     if (!target) { logStatus('Экран не найден: ' + viewId); return; }
     target.classList.remove('hidden');
+
+
+    // Новый экран открываем с верхней кромки, иначе кнопка «Назад»
+    // остаётся выше видимой области после прокрутки предыдущего экрана.
+    try {
+        window.scrollTo(0, 0);
+        document.documentElement.scrollTop = 0;
+        document.body.scrollTop = 0;
+    } catch (e) {}
 
     currentMicMode = viewId;
     currentView = viewId;
@@ -6165,34 +6180,15 @@ function calculateWarehouseEconomy() {
 
 function updateWarehouseEconomyUI() {
     const el = id => document.getElementById(id);
-    if (!el('eco-in-qty')) return;
+    if (!el('eco-stock-cost')) return;
 
     const s = WhCore.summary();
     const fmt = n => Number(n || 0).toLocaleString('ru-RU');
     const cur = currencySymbol();
 
-    el('eco-in-qty').textContent = fmt(s.inCost) + ' ' + cur;
-    el('eco-out-qty').textContent = fmt(s.outCost) + ' ' + cur;
-    el('eco-stock-qty').textContent = fmt(s.stockCost) + ' ' + cur;
-
-    const items = WhCore.getItems();
-    const units = new Set(items.map(i => (i.unit || 'шт.').trim() || 'шт.'));
-
-    const avgEl = el('eco-avg-price');
-    const covEl = el('eco-coverage');
-    const shareEl = el('eco-stock-share');
-
-    if (avgEl) {
-        avgEl.textContent = (units.size === 1 && s.stockQty > 0)
-            ? 'Средняя: ' + fmt(s.stockCost / s.stockQty) + ' ' + cur + '/' + [...units][0]
-            : '';
-    }
-    if (covEl) {
-        covEl.textContent = 'Списано: ' + (s.inCost > 0 ? Math.round(s.outCost / s.inCost * 100) : 0) + '%';
-    }
-    if (shareEl) {
-        shareEl.textContent = 'Остаток: ' + (s.inCost > 0 ? Math.round(s.stockCost / s.inCost * 100) : 0) + '%';
-    }
+    el('eco-stock-cost').textContent = fmt(s.stockCost) + ' ' + cur;
+    el('eco-sales').textContent = fmt(s.salesRevenue) + ' ' + cur;
+    el('eco-plan').textContent = fmt(s.planTotal) + ' ' + cur;
 }
 
 function clearMovementsTmp() {
@@ -8751,6 +8747,7 @@ window.savePriceMaterialFromWarehouse = function (name, price, unit, salePrice) 
     const sale = Number(salePrice);
 
     if (!cleanName || !(value > 0)) return;
+    loadPriceMaterials();
     if (typeof priceMaterials === 'undefined' || !Array.isArray(priceMaterials)) return;
 
     const key = cleanName.toLowerCase();
@@ -8776,6 +8773,7 @@ window.savePriceMaterialFromWarehouse = function (name, price, unit, salePrice) 
     if (typeof renderPriceMaterials === 'function') renderPriceMaterials();
 };
 window.addPriceMaterial = function () {
+    loadPriceMaterials();
     const name  = document.getElementById('pm-name').value.trim();
     const price = parseFloat(document.getElementById('pm-price').value);
     const unit  = document.getElementById('pm-unit').value;
@@ -8800,6 +8798,7 @@ window.addPriceMaterial = function () {
 };
 window.deletePriceMaterial = function (id) {
     if (!confirm('Удалить этот материал из базы?')) return;
+    loadPriceMaterials();
     priceMaterials = priceMaterials.filter(m => m.id !== id);
     persistPriceMaterials();
     renderPriceMaterials();
@@ -8811,6 +8810,7 @@ window.openMaterialsRef = function () {
     materialsRefQuery = '';
     const search = document.getElementById('materials-ref-search');
     if (search) search.value = '';
+    loadPriceMaterials();
     modal.style.display = 'flex';
     renderPriceMaterials();
     try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}

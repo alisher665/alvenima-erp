@@ -457,12 +457,28 @@
         const items = allItems.filter(i => !i.archived);
         const stockQty = items.reduce((s, i) => s + num(i.qty), 0);
         const stockCost = items.reduce((s, i) => s + num(i.qty) * num(i.avgCost), 0);
+        const stockSaleValue = items.reduce((s, i) =>
+            s + num(i.qty) * (num(i.price) || num(i.avgCost) || num(i.buyPrice)), 0);
+
+        /* Sales revenue net of discounts and customer refunds. */
+        const fin = getFinance().filter(f => f && !f.voided);
+        let salesRevenue = 0;
+        fin.forEach(f => {
+            if (f.type === 'income' && (f.category === 'Продажа' || f.category === 'Розница')) {
+                salesRevenue += num(f.amount);
+            } else if (f.type === 'expense' && f.category === 'Возврат') {
+                salesRevenue -= num(f.amount);
+            }
+        });
 
         return {
             inQty: r3(inQty), inCost: r2(inCost),
             outQty: r3(outQty), outCost: r2(outCost),
             sold: r2(sold),
-            stockQty: r3(stockQty), stockCost: r2(stockCost)
+            stockQty: r3(stockQty), stockCost: r2(stockCost),
+            stockSaleValue: r2(stockSaleValue),
+            salesRevenue: r2(salesRevenue),
+            planTotal: r2(salesRevenue + stockSaleValue)
         };
     }
 
