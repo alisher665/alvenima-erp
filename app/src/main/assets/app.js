@@ -8833,11 +8833,11 @@ function ensurePriceSaleField() {
         catBox.style.marginTop = '10px';
         catBox.style.position = 'relative';
         catBox.innerHTML =
-            '<input type="text" id="pm-category" placeholder=" " autocomplete="off" style="padding-right:38px;">' +
+            '<input type="text" id="pm-category" placeholder=" " autocomplete="off" style="padding-right:50px;">' +
             '<label>Категория</label>' +
             '<button type="button" id="pm-category-btn" aria-label="Показать категории" ' +
-            'style="position:absolute;right:6px;top:50%;transform:translateY(-50%);width:34px;height:34px;' +
-            'border:none;background:transparent;color:#8a949c;font-size:16px;cursor:pointer;">▾</button>' +
+            'style="position:absolute;right:2px;top:50%;transform:translateY(-50%);width:44px;height:44px;' +
+            'border:none;background:transparent;color:#b8c3cb;font-size:20px;cursor:pointer;">▾</button>' +
             '<div id="pm-category-menu" style="display:none;position:absolute;left:0;right:0;top:100%;' +
             'margin-top:4px;background:#151515;border:1px solid #2e4a5a;border-radius:10px;' +
             'max-height:180px;overflow:auto;z-index:20;"></div>';

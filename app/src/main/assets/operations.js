@@ -141,7 +141,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .ops-quick button{display:flex;align-items:center;gap:10px;text-align:left;padding:14px 12px;border-radius:13px;border:1px solid #2e4a5a;background:#12212a;color:#fff;font-size:14px;font-weight:700;cursor:pointer;}
 .ops-quick button .ico{font-size:20px;line-height:1;}
 .ops-quick button:active{transform:scale(.98);}
-.ops-any{width:100%;padding:12px;border-radius:12px;border:1px dashed #3a3a44;background:#151515;color:#cfd8de;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:14px;}
+.ops-any{width:100%;min-height:50px;padding:15px;border-radius:12px;border:1px dashed #3a3a44;background:#151515;color:#cfd8de;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:14px;}
 .ops-feed-title{font-size:12px;color:#b8c3cb;text-transform:uppercase;letter-spacing:1px;margin:8px 0;}
 .ops-row{display:flex;gap:10px;align-items:center;padding:12px;border-radius:12px;background:#141414;border:1px solid #242424;margin-bottom:8px;cursor:pointer;}
 .ops-row .ico{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:#1d1d24;font-size:17px;flex:none;}
@@ -154,7 +154,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .ops-sheet{width:100%;max-width:560px;max-height:92dvh;overflow:auto;background:#151515;border:1px solid #2e2e35;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));box-sizing:border-box;color:#fff;}
 .ops-sheet-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;}
 .ops-sheet-head h3{margin:0;font-size:18px;color:#fff;}
-.ops-close{background:none;border:none;color:#ff6b6b;font-size:22px;cursor:pointer;}
+.ops-close{width:44px;height:44px;display:flex;align-items:center;justify-content:center;border:none;background:#1b1b21;border-radius:10px;color:#ff6b6b;font-size:24px;line-height:1;cursor:pointer;}
 .ops-field{margin-bottom:12px;}
 .ops-field label{display:block;font-size:11px;color:#b8c3cb;margin-bottom:5px;}
 .ops-field input,.ops-field select{width:100%;padding:12px;border-radius:10px;border:1px solid #333;background:#0f0f14;color:#fff;font-size:16px;box-sizing:border-box;}
@@ -189,7 +189,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .ops-mode-card .lbl{font-size:10px;color:#b8c3cb;text-transform:uppercase;letter-spacing:.5px;}
 .ops-mode-card .val{font-size:14px;font-weight:800;color:#fff;margin-top:3px;}
 .ops-mode-card button{padding:8px 10px;border-radius:9px;border:1px solid #00c2ff;background:#0d2a33;color:#00e0ff;font-size:11px;font-weight:800;cursor:pointer;}
-.ops-save{width:100%;padding:14px;border-radius:12px;border:none;background:#00c2ff;color:#001018;font-size:15px;font-weight:800;cursor:pointer;margin-top:6px;}
+.ops-save{width:100%;min-height:52px;padding:16px;border-radius:12px;border:none;background:#00c2ff;color:#001018;font-size:16px;font-weight:800;cursor:pointer;margin-top:8px;}
 .ops-type-list{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
 .ops-type-list button{padding:13px 10px;border-radius:11px;border:1px solid #333;background:#1b1b21;color:#fff;font-size:13px;font-weight:700;text-align:left;cursor:pointer;}
 .ops-shift{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#141414;border:1px solid #2e4a5a;border-radius:14px;padding:12px 14px;margin-bottom:10px;}
@@ -201,8 +201,8 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .shift-report-row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #242424;font-size:13px;color:#ccc;}
 .shift-report-row:last-child{border-bottom:none;}
 .shift-report-row b{color:#fff;}
-.ops-cash{width:100%;padding:13px;border-radius:12px;border:1px solid #00c2ff;background:#0d2a33;color:#00e0ff;font-size:14px;font-weight:800;cursor:pointer;margin-bottom:8px;}
-.ops-receipts{width:100%;padding:11px 13px;border-radius:12px;border:1px solid #2e4a5a;background:#12212a;color:#9fe8ff;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;}
+.ops-cash{width:100%;min-height:52px;padding:16px;border-radius:12px;border:1px solid #00c2ff;background:#0d2a33;color:#00e0ff;font-size:15px;font-weight:800;cursor:pointer;margin-bottom:8px;}
+.ops-receipts{width:100%;min-height:52px;padding:14px;border-radius:12px;border:1px solid #2e4a5a;background:#12212a;color:#9fe8ff;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;}
 .ops-receipts .ops-badge{color:#fff;font-size:12px;font-weight:800;white-space:nowrap;text-align:right;}
 .ops-receipts .ops-badge small{display:block;color:#8a949c;font-size:10px;font-weight:600;margin-top:2px;}
 .receipt-items{display:flex;flex-direction:column;gap:6px;margin:12px 0;}
@@ -213,7 +213,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .receipt-returned{font-size:10px;color:#8a949c;margin-left:6px;}
 .receipt-text{width:100%;min-height:220px;padding:12px;border-radius:10px;border:1px solid #333;background:#0f0f14;color:#fff;font-size:13px;line-height:1.5;box-sizing:border-box;resize:vertical;}
 .cash-products{display:flex;flex-direction:column;gap:6px;max-height:210px;overflow:auto;margin-bottom:12px;}
-.cash-product{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#141414;border:1px solid #242424;cursor:pointer;}
+.cash-product{display:flex;align-items:center;gap:8px;min-height:58px;padding:12px 14px;border-radius:10px;background:#141414;border:1px solid #242424;cursor:pointer;}
 .cash-product .nm{flex:1;min-width:0;}
 .cash-product .name{font-size:13px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .cash-product .stock{font-size:10px;color:#8a949c;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -227,16 +227,16 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .cash-line .nm{flex:1;min-width:0;}
 .cash-line .nm .t{font-size:13px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .cash-line .nm .left{font-size:10px;color:#8a949c;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.cash-line .qty{display:flex;align-items:center;gap:4px;}
-.cash-line .qty button{width:26px;height:26px;border-radius:7px;border:1px solid #333;background:#1b1b21;color:#fff;font-size:16px;line-height:1;cursor:pointer;}
-.cash-line .qty span{min-width:22px;text-align:center;font-size:12px;}
-.cash-line .sum{font-size:12px;font-weight:700;color:#00ff88;white-space:nowrap;flex:0 0 auto;}
-.cash-discount{display:flex;justify-content:space-between;align-items:center;padding:8px 2px;color:#ffd54a;font-size:13px;}
-.cash-discount button{padding:6px 10px;border-radius:8px;border:1px solid #555;background:#1b1b21;color:#fff;font-size:12px;cursor:pointer;}
+.cash-line .qty{display:flex;align-items:center;gap:6px;}
+.cash-line .qty button{width:44px;height:44px;border-radius:10px;border:1px solid #3a4650;background:#1b1b21;color:#fff;font-size:22px;line-height:1;cursor:pointer;}
+.cash-line .qty span{min-width:34px;text-align:center;font-size:15px;font-weight:600;}
+.cash-line .sum{font-size:13px;font-weight:700;color:#00ff88;white-space:nowrap;flex:0 0 auto;}
+.cash-discount{display:flex;justify-content:space-between;align-items:center;padding:10px 2px;color:#ffd54a;font-size:14px;}
+.cash-discount button{min-height:44px;padding:10px 16px;border-radius:10px;border:1px solid #555;background:#1b1b21;color:#fff;font-size:14px;font-weight:700;cursor:pointer;}
 .cash-total{display:flex;justify-content:space-between;align-items:center;padding:14px 2px;font-size:15px;color:#fff;border-top:1px solid #262626;margin-top:10px;}
 .cash-total b{font-size:20px;color:#00ff88;}
 .cash-pay{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
-.cash-pay button{padding:14px;border-radius:11px;border:none;font-size:14px;font-weight:800;cursor:pointer;}
+.cash-pay button{min-height:56px;padding:16px;border-radius:11px;border:none;font-size:15px;font-weight:800;cursor:pointer;}
 .cash-pay .cash{background:#00ff88;color:#001b0d;}
 .cash-pay .card{background:#00c2ff;color:#001018;}
 .cash-status{min-height:18px;font-size:12px;color:#ffd54a;text-align:center;margin-top:8px;}
@@ -247,7 +247,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .tab-row .title{font-size:14px;font-weight:800;color:#fff;}
 .tab-row .sub{font-size:11px;color:#8a949c;margin-top:3px;}
 .tab-row .sum{font-size:14px;font-weight:800;color:#00ff88;white-space:nowrap;}
-@media (max-width:380px){.ops-wrap{padding-left:12px;padding-right:12px;}.ops-quick button{font-size:13px;padding:12px 10px;}.ops-balance{grid-template-columns:repeat(3,1fr);}.ops-balance .value{font-size:11px;}.cash-pay button{font-size:13px;padding:12px;}}
+@media (max-width:380px){.ops-wrap{padding-left:12px;padding-right:12px;}.ops-quick button{font-size:13px;padding:12px 10px;}.ops-balance{grid-template-columns:repeat(3,1fr);}.ops-balance .value{font-size:11px;}.cash-pay button{font-size:14px;padding:14px;}}
 `;
         document.head.appendChild(st);
     }
@@ -523,7 +523,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         input.dataset.pickerBound = '1';
         input.removeAttribute('list');
         input.autocomplete = 'off';
-        input.style.paddingRight = '38px';
+        input.style.paddingRight = '50px';
 
         const box = input.parentNode;
         if (!box) return;
@@ -533,8 +533,8 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         btn.type = 'button';
         btn.textContent = '▾';
         btn.setAttribute('aria-label', 'Показать список');
-        btn.style.cssText = 'position:absolute;right:6px;bottom:6px;width:32px;height:32px;border:none;' +
-            'background:transparent;color:#8a949c;font-size:16px;cursor:pointer;';
+        btn.style.cssText = 'position:absolute;right:4px;bottom:3px;width:44px;height:44px;border:none;' +
+            'background:transparent;color:#b8c3cb;font-size:20px;cursor:pointer;';
         box.appendChild(btn);
 
         const menu = document.createElement('div');
@@ -1046,7 +1046,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                     '<div style="font-size:13px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(l.name) + '</div>' +
                     '<div style="font-size:10px;color:#8a949c;margin-top:2px;">' + l.qty + ' × ' + money(l.price) + '</div></div>' +
                     '<input type="number" id="disc-' + idx + '" min="0" max="100" step="1" inputmode="decimal" ' +
-                    'value="' + (Number(l.discount) || 0) + '" style="width:76px;text-align:center;">' +
+                    'value="' + (Number(l.discount) || 0) + '" style="width:90px;min-height:44px;text-align:center;font-size:16px;">' +
                     '<span style="font-size:12px;color:#8a949c;">%</span></div>';
             }).join('') +
             '<button type="button" class="ops-save" id="disc-save">Сохранить</button></div>';
