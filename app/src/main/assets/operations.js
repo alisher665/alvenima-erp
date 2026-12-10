@@ -17,6 +17,7 @@
                 { id: 'op-unit', label: 'Единица', type: 'text', placeholder: 'меш.' },
                 { id: 'op-category', label: 'Категория', type: 'text', placeholder: 'Материалы' },
                 { id: 'op-buy', label: 'Цена закупки', type: 'number', placeholder: '350' },
+                { id: 'op-pay', label: 'Оплата', type: 'select', options: [['cash', 'Наличными'], ['card', 'Картой'], ['debt', 'В долг']] },
                 { id: 'op-sale', label: 'Цена продажи', type: 'number', placeholder: '450' }
             ]
         },
@@ -108,7 +109,8 @@
         const st = document.createElement('style');
         st.id = 'ops-style';
         st.textContent = `
-.ops-wrap{width:100%;max-width:560px;margin:0 auto;padding:0 16px 24px;box-sizing:border-box;}
+.ops-wrap{width:100%;max-width:var(--app-max, 560px);margin:0 auto;padding:0 16px 24px;box-sizing:border-box;overflow-x:hidden;}
+#view-operations,#view-cash,#view-tabs,#view-receipts,#view-catalog{width:100%;}
 .ops-head{display:block;padding:10px 0 12px;}
 .ops-head h2{margin:0;font-size:24px;line-height:1.15;color:#fff;}
 .ops-head .sub{font-size:11px;color:#8a949c;margin-top:3px;}
@@ -121,6 +123,11 @@
 .ops-catalog-row .prices{display:flex;flex-direction:column;gap:2px;font-size:10px;color:#b8c3cb;white-space:nowrap;}
 .ops-catalog-row .prices span:last-child{color:#00ff88;}
 .ops-catalog-row .edit{width:34px;height:34px;border-radius:8px;border:1px solid #2e4a5a;background:#12212a;color:#00c2ff;cursor:pointer;font-size:16px;}
+/* Open tables and table hold are bar-only. */
+html:not([data-app-mode="bar"]) #ops-tabs,
+html:not([data-app-mode="bar"]) #cash-hold { display:none !important; }
+html[data-app-mode="bar"] #ops-tabs { display:flex !important; }
+html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .ops-balance{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;background:#141414;border:1px solid #262626;border-radius:14px;padding:12px 8px;margin-bottom:12px;}
 .ops-balance .cell{text-align:center;min-width:0;}
 .ops-balance .label{font-size:9px;color:#b8c3cb;text-transform:uppercase;letter-spacing:.4px;}
@@ -130,20 +137,6 @@
 .ops-balance .stock{color:#2ea8ff;}
 .ops-balance .total{color:#ffd54a;}
 .ops-hint{font-size:10px;color:#7d8a94;line-height:1.4;margin:-4px 2px 12px;}
-.ops-potential-rows div:nth-child(2) b{color:#9fe8ff;font-size:17px;}
-.ops-potential-rows div:nth-child(1) b,.ops-potential-rows div:nth-child(3) b{font-size:11px;color:#b8c3cb;}
-.ops-potential{background:#141414;border:1px solid #2e4a5a;border-radius:12px;padding:12px 14px;margin-bottom:12px;}
-.ops-potential-head{display:flex;justify-content:space-between;align-items:center;gap:8px;}
-.ops-potential-head .label{font-size:10px;color:#b8c3cb;text-transform:uppercase;letter-spacing:.5px;}
-.ops-potential-head .sub{font-size:10px;color:#7d8a94;margin-top:2px;}
-.ops-potential-head button{padding:7px 9px;border-radius:8px;border:1px solid #333;background:#1b1b21;color:#cfd8de;font-size:10px;font-weight:700;cursor:pointer;}
-.ops-potential-rows{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;text-align:center;}
-.ops-potential-rows span{display:block;font-size:9px;color:#b8c3cb;text-transform:uppercase;}
-.ops-potential-rows b{display:block;font-size:13px;margin-top:3px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.ops-potential-rows div:nth-child(2) b{color:#9fe8ff;}
-.ops-potential-rows div:nth-child(3) b{color:#00ff88;}
-.ops-invest-result{display:none;margin-top:9px;padding:8px;border-radius:8px;background:#0f1418;border:1px solid #22303a;color:#ffd54a;font-size:11px;line-height:1.4;}
-.ops-invest-result.show{display:block;}
 .ops-quick{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;}
 .ops-quick button{display:flex;align-items:center;gap:10px;text-align:left;padding:14px 12px;border-radius:13px;border:1px solid #2e4a5a;background:#12212a;color:#fff;font-size:14px;font-weight:700;cursor:pointer;}
 .ops-quick button .ico{font-size:20px;line-height:1;}
@@ -221,17 +214,23 @@
 .receipt-text{width:100%;min-height:220px;padding:12px;border-radius:10px;border:1px solid #333;background:#0f0f14;color:#fff;font-size:13px;line-height:1.5;box-sizing:border-box;resize:vertical;}
 .cash-products{display:flex;flex-direction:column;gap:6px;max-height:210px;overflow:auto;margin-bottom:12px;}
 .cash-product{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#141414;border:1px solid #242424;cursor:pointer;}
-.cash-product .name{flex:1;font-size:13px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.cash-product .stock{font-size:10px;color:#8a949c;}
-.cash-product .price{font-size:12px;color:#00ff88;font-weight:700;white-space:nowrap;}
+.cash-product .nm{flex:1;min-width:0;}
+.cash-product .name{font-size:13px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.cash-product .stock{font-size:10px;color:#8a949c;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.cash-product .price{flex:0 0 auto;font-size:12px;color:#00ff88;font-weight:700;white-space:nowrap;}
+.cash-product.out{opacity:.45;filter:grayscale(1);border-style:dashed;cursor:not-allowed;}
+.cash-product.out .stock{color:#ff6b6b;}
+.cash-product.out .price{color:#8a949c;}
 .cash-cart-head{display:flex;justify-content:space-between;font-size:11px;color:#b8c3cb;text-transform:uppercase;letter-spacing:1px;margin:10px 0 6px;}
-.cash-cart{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto;}
-.cash-line{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:#111;border:1px solid #242424;}
-.cash-line .nm{flex:1;font-size:13px;color:#fff;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.cash-cart{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto;overflow-x:hidden;}
+.cash-line{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:#111;border:1px solid #242424;min-width:0;}
+.cash-line .nm{flex:1;min-width:0;}
+.cash-line .nm .t{font-size:13px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.cash-line .nm .left{font-size:10px;color:#8a949c;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .cash-line .qty{display:flex;align-items:center;gap:4px;}
 .cash-line .qty button{width:26px;height:26px;border-radius:7px;border:1px solid #333;background:#1b1b21;color:#fff;font-size:16px;line-height:1;cursor:pointer;}
 .cash-line .qty span{min-width:22px;text-align:center;font-size:12px;}
-.cash-line .sum{font-size:12px;font-weight:700;color:#00ff88;white-space:nowrap;}
+.cash-line .sum{font-size:12px;font-weight:700;color:#00ff88;white-space:nowrap;flex:0 0 auto;}
 .cash-discount{display:flex;justify-content:space-between;align-items:center;padding:8px 2px;color:#ffd54a;font-size:13px;}
 .cash-discount button{padding:6px 10px;border-radius:8px;border:1px solid #555;background:#1b1b21;color:#fff;font-size:12px;cursor:pointer;}
 .cash-total{display:flex;justify-content:space-between;align-items:center;padding:14px 2px;font-size:15px;color:#fff;border-top:1px solid #262626;margin-top:10px;}
@@ -353,7 +352,7 @@
                 }).join('') + '</select></div>';
         }
         const step = f.type === 'number' ? ' step="any" inputmode="decimal"' : '';
-        const listAttr = f.id === 'op-name' ? ' list="ops-product-list" autocomplete="off"' : '';
+        const listAttr = '';
         return '<div class="ops-field"><label>' + esc(f.label) + '</label>' +
             '<input id="' + f.id + '" type="' + f.type + '" placeholder="' + esc(f.placeholder || '') + '"' + step + listAttr + '></div>';
     }
@@ -487,6 +486,106 @@
         });
     }
 
+    function categoryList() {
+        const out = {};
+        getCatalog().forEach(function (i) {
+            const c = String(i.category || '').trim();
+            if (c) out[c] = 1;
+        });
+        try {
+            if (window.WhCore) WhCore.getItems().forEach(function (i) {
+                const c = String((i && i.category) || '').trim();
+                if (c) out[c] = 1;
+            });
+        } catch (e) {}
+        return Object.keys(out).sort(function (a, b) { return a.localeCompare(b, 'ru'); });
+    }
+
+    function productNameList() {
+        const names = {};
+        getCatalog().forEach(function (i) {
+            const n = String(i.name || '').trim();
+            if (n) names[n] = 1;
+        });
+        try {
+            if (window.WhCore) WhCore.getItems().forEach(function (i) {
+                const n = String((i && i.name) || '').trim();
+                if (n) names[n] = 1;
+            });
+        } catch (e) {}
+        return Object.keys(names).sort(function (a, b) { return a.localeCompare(b, 'ru'); });
+    }
+
+    // Поле со стрелкой: список открывается только по нажатию на стрелку,
+    // при наборе текста ничего не выскакивает.
+    function attachPicker(input, listFn, onPick) {
+        if (!input || input.dataset.pickerBound === '1') return;
+        input.dataset.pickerBound = '1';
+        input.removeAttribute('list');
+        input.autocomplete = 'off';
+        input.style.paddingRight = '38px';
+
+        const box = input.parentNode;
+        if (!box) return;
+        box.style.position = 'relative';
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = '▾';
+        btn.setAttribute('aria-label', 'Показать список');
+        btn.style.cssText = 'position:absolute;right:6px;bottom:6px;width:32px;height:32px;border:none;' +
+            'background:transparent;color:#8a949c;font-size:16px;cursor:pointer;';
+        box.appendChild(btn);
+
+        const menu = document.createElement('div');
+        menu.className = 'alv-cat-menu';
+        menu.style.cssText = 'display:none;position:absolute;left:0;right:0;top:100%;margin-top:4px;' +
+            'background:#151515;border:1px solid #2e4a5a;border-radius:10px;max-height:180px;overflow:auto;z-index:30;';
+        box.appendChild(menu);
+
+        btn.onclick = function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (menu.style.display === 'block') { menu.style.display = 'none'; return; }
+
+            const list = listFn();
+            menu.innerHTML = list.length
+                ? list.map(function (c) {
+                    const safe = esc(c);
+                    return '<div data-val="' + safe + '" style="padding:11px 12px;font-size:13px;' +
+                        'color:#dfe8ee;cursor:pointer;border-bottom:1px solid #1e262c;">' + safe + '</div>';
+                }).join('')
+                : '<div style="padding:11px 12px;font-size:12px;color:#7d8a94;">' +
+                  'Список пуст — введите вручную</div>';
+            menu.style.display = 'block';
+            menu.querySelectorAll('[data-val]').forEach(function (el) {
+                el.onclick = function () {
+                    const v = el.getAttribute('data-val');
+                    input.value = v;
+                    menu.style.display = 'none';
+                    if (onPick) onPick(v);
+                };
+            });
+        };
+
+        if (!window.__alvOpsCatBound) {
+            window.__alvOpsCatBound = true;
+            document.addEventListener('click', function (e) {
+                document.querySelectorAll('.alv-cat-menu').forEach(function (m) {
+                    if (m.parentNode && !m.parentNode.contains(e.target)) m.style.display = 'none';
+                });
+            });
+        }
+    }
+
+    function attachCategoryPicker(input) {
+        attachPicker(input, categoryList, null);
+    }
+
+    function attachProductPicker(input, onPick) {
+        attachPicker(input, productNameList, onPick);
+    }
+
     function openCatalogForm(item) {
         const isEdit = !!item;
         const data = item || { name: '', unit: 'шт.', category: '', buyPrice: '', salePrice: '' };
@@ -503,6 +602,7 @@
     <button type="button" class="ops-save" id="cat-save">Сохранить</button>
 </div>`;
         document.body.appendChild(overlay);
+        attachCategoryPicker(overlay.querySelector('#cat-category'));
         overlay.querySelector('.ops-close').onclick = function () { overlay.remove(); };
         overlay.onclick = function (e) { if (e.target === overlay) overlay.remove(); };
         overlay.querySelector('#cat-save').onclick = function () {
@@ -554,14 +654,8 @@
     <button type="button" class="ops-save" id="ops-save">Сохранить</button>
 </div>`;
         document.body.appendChild(overlay);
+        attachCategoryPicker(overlay.querySelector('#op-category'));
         if (cfg.fields.some(function (f) { return f.id === 'op-name'; })) {
-            const dl = document.createElement('datalist');
-            dl.id = 'ops-product-list';
-            dl.innerHTML = getCatalog().map(function (i) {
-                return '<option value="' + esc(i.name) + '"></option>';
-            }).join('');
-            overlay.appendChild(dl);
-
             const nameInput = overlay.querySelector('#op-name');
             const fillFromCatalog = function () {
                 const name = nameInput.value;
@@ -591,6 +685,7 @@
             };
             nameInput.addEventListener('change', fillFromCatalog);
             nameInput.addEventListener('blur', fillFromCatalog);
+            attachProductPicker(nameInput, fillFromCatalog);
         }
 
 
@@ -677,6 +772,7 @@
                 const category = val('op-category') || 'Без категории';
                 const buy = num('op-buy');
                 const sale = num('op-sale');
+                const payMethod = val('op-pay') || 'cash';
                 if (!name || !(qty > 0)) throw new Error('Укажите товар и количество');
 
                 let item = WhCore.findByName(name, unit) || WhCore.findByName(name);
@@ -685,7 +781,13 @@
                 }
                 if (sale > 0) WhCore.updateItemMeta(item.id, { price: sale });
                 upsertCatalog({ name: name, unit: unit, category: category, buyPrice: buy, salePrice: sale || item.price || 0 });
-                WhCore.post({ itemId: item.id, type: 'in', qty: qty, unitCost: buy, paid: true, source: 'operations', note: 'Операции' });
+                WhCore.post({ itemId: item.id, type: 'in', qty: qty, unitCost: buy, paid: payMethod !== 'debt', source: 'operations', note: 'Операции' });
+
+                // Наличные и карта уменьшают кассу смены, «в долг» — нет.
+                if (payMethod !== 'debt' && buy > 0) {
+                    recordShiftMovement('expense', payMethod, qty * buy);
+                    renderShiftBlock();
+                }
 
             } else if (type === 'sell') {
                 const name = val('op-name');
@@ -789,6 +891,60 @@
     let cashDiscount = 0;
     let activeTabId = null;
     let currentTable = null;
+    let mainCart = [];
+    let mainDiscount = 0;
+
+    function copyCart(list) {
+        return (list || []).map(function (l) {
+            return {
+                id: l.id,
+                name: l.name,
+                unit: l.unit || '',
+                qty: Number(l.qty) || 0,
+                price: Number(l.price) || 0,
+                stock: Number(l.stock) || 0,
+                discount: Number(l.discount) || 0
+            };
+        });
+    }
+
+    // Стол — это отдельная касса. Обычный чек откладывается на время
+    // работы со столом и возвращается, когда стол закрыт.
+    function enterTabMode(tab) {
+        if (!activeTabId) {
+            mainCart = copyCart(cashCart);
+            mainDiscount = Number(cashDiscount) || 0;
+        }
+        cashCart = (tab.items || []).map(function (l) {
+            return {
+                id: l.id,
+                name: l.name,
+                unit: l.unit || '',
+                qty: Number(l.qty) || 0,
+                price: Number(l.price) || 0,
+                stock: cashStockOf(l.id),
+                discount: Number(l.discount) || 0
+            };
+        });
+        activeTabId = tab.id;
+        currentTable = tab.table;
+        cashDiscount = Number(tab.discountPercent) || 0;
+        updateHoldLabel();
+    }
+
+    function exitTabMode(save) {
+        if (!activeTabId) return;
+        if (save !== false) syncActiveTab();
+        activeTabId = null;
+        currentTable = null;
+        cashCart = copyCart(mainCart);
+        cashDiscount = Number(mainDiscount) || 0;
+        mainCart = [];
+        mainDiscount = 0;
+        updateHoldLabel();
+        renderCashCart();
+        setCashStatus('');
+    }
 
     function ensureCashScreen() {
         let view = document.getElementById('view-cash');
@@ -808,7 +964,7 @@
     <div id="cash-products" class="cash-products"></div>
     <div class="cash-cart-head"><span>Чек</span><span id="cash-count">0 поз.</span></div>
     <div id="cash-cart" class="cash-cart"></div>
-    <div class="cash-discount"><span>Скидка: <b id="cash-discount-label">0%</b></span><button type="button" id="cash-discount-btn">Изменить</button></div>
+    <div class="cash-discount"><span>Скидки: <b id="cash-discount-label">0</b></span><button type="button" id="cash-discount-btn">Изменить</button></div>
     <div class="cash-total"><span>Итого</span><b id="cash-total">0</b></div>
     <div class="cash-pay">
         <button type="button" class="cash" data-pay="cash">Наличными</button>
@@ -819,10 +975,13 @@
 </div>`;
         document.body.appendChild(view);
 
-        view.querySelector('#cash-back').onclick = function () { switchView('operations'); };
+        view.querySelector('#cash-back').onclick = function () {
+            exitTabMode(true);
+            switchView('operations');
+        };
         view.querySelector('#cash-search').oninput = function (e) { renderCashProducts(e.target.value); };
         view.querySelector('#cash-scan').onclick = scanCashBarcode;
-        view.querySelector('#cash-discount-btn').onclick = applyCashDiscount;
+        view.querySelector('#cash-discount-btn').onclick = openLineDiscounts;
         view.querySelectorAll('[data-pay]').forEach(function (btn) {
             btn.onclick = function () { completeSale(btn.getAttribute('data-pay')); };
         });
@@ -830,36 +989,89 @@
         return view;
     }
 
-    function cashItems() {
+    function cashAllItems() {
         if (!window.WhCore) return [];
-        return WhCore.getItems().filter(function (i) {
-            return i && !i.archived && Number(i.qty) > 0;
-        });
+        return WhCore.getItems().filter(function (i) { return i && !i.archived; });
+    }
+
+    function cashItems() {
+        return cashAllItems().filter(function (i) { return Number(i.qty) > 0; });
+    }
+
+    function cashStockOf(id) {
+        const item = cashAllItems().find(function (i) { return String(i.id) === String(id); });
+        return item ? Number(item.qty) || 0 : 0;
     }
 
     function cashPrice(item) {
         return Number(item.price) || Number(item.avgCost) || 0;
     }
 
+    function lineBase(l) {
+        return (Number(l.qty) || 0) * (Number(l.price) || 0);
+    }
+
+    function lineDiscount(l) {
+        const d = Math.max(0, Math.min(100, Number(l.discount) || 0));
+        return lineBase(l) * d / 100;
+    }
+
+    function lineTotal(l) {
+        return Math.max(0, lineBase(l) - lineDiscount(l));
+    }
+
     function cashSubtotal() {
-        return cashCart.reduce(function (s, l) { return s + l.qty * l.price; }, 0);
+        return cashCart.reduce(function (s, l) { return s + lineBase(l); }, 0);
     }
 
     function cashDiscountAmount() {
-        return cashSubtotal() * (Number(cashDiscount) || 0) / 100;
+        return cashCart.reduce(function (s, l) { return s + lineDiscount(l); }, 0);
     }
 
     function cashTotal() {
         return Math.max(0, cashSubtotal() - cashDiscountAmount());
     }
 
-    function applyCashDiscount() {
-        const raw = window.prompt('Скидка на чек, %', String(Number(cashDiscount) || 0));
-        if (raw === null) return;
-        let v = parseFloat(String(raw).replace(',', '.')) || 0;
-        v = Math.max(0, Math.min(100, v));
-        cashDiscount = v;
-        renderCashCart();
+    function openLineDiscounts() {
+        if (!cashCart.length) { setCashStatus('Чек пуст'); return; }
+
+        const overlay = document.createElement('div');
+        overlay.className = 'ops-overlay';
+        overlay.innerHTML = '<div class="ops-sheet">' +
+            '<div class="ops-sheet-head"><h3>Скидки по товарам</h3>' +
+            '<button type="button" class="ops-close">✕</button></div>' +
+            cashCart.map(function (l, idx) {
+                return '<div class="ops-field" style="display:flex;align-items:center;gap:10px;">' +
+                    '<div style="flex:1;min-width:0;">' +
+                    '<div style="font-size:13px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(l.name) + '</div>' +
+                    '<div style="font-size:10px;color:#8a949c;margin-top:2px;">' + l.qty + ' × ' + money(l.price) + '</div></div>' +
+                    '<input type="number" id="disc-' + idx + '" min="0" max="100" step="1" inputmode="decimal" ' +
+                    'value="' + (Number(l.discount) || 0) + '" style="width:76px;text-align:center;">' +
+                    '<span style="font-size:12px;color:#8a949c;">%</span></div>';
+            }).join('') +
+            '<button type="button" class="ops-save" id="disc-save">Сохранить</button></div>';
+
+        document.body.appendChild(overlay);
+        overlay.querySelector('.ops-close').onclick = function () { overlay.remove(); };
+        overlay.onclick = function (e) { if (e.target === overlay) overlay.remove(); };
+        overlay.querySelector('#disc-save').onclick = function () {
+            cashCart.forEach(function (l, idx) {
+                const el = document.getElementById('disc-' + idx);
+                let v = el ? parseFloat(String(el.value).replace(',', '.')) : 0;
+                v = isFinite(v) ? Math.max(0, Math.min(100, v)) : 0;
+                l.discount = v;
+            });
+            overlay.remove();
+            renderCashCart();
+        };
+    }
+
+    function updateHoldLabel() {
+        const btn = document.getElementById('cash-hold');
+        if (!btn) return;
+        btn.textContent = activeTabId
+            ? 'Сохранить на стол №' + (currentTable || '')
+            : 'Отложить на стол №…';
     }
 
     function isCashVisible() {
@@ -919,10 +1131,14 @@
         const box = document.getElementById('cash-products');
         if (!box) return;
         const q = String(query || '').trim().toLowerCase();
-        let list = cashItems();
+        let list = cashAllItems();
         if (q) list = list.filter(function (i) {
             return String(i.name || '').toLowerCase().indexOf(q) !== -1 ||
                 itemBarcode(i).toLowerCase().indexOf(q) !== -1;
+        });
+        // Сначала товары, которые есть на складе.
+        list.sort(function (a, b) {
+            return (Number(a.qty) > 0 ? 0 : 1) - (Number(b.qty) > 0 ? 0 : 1);
         });
         list = list.slice(0, 30);
 
@@ -931,21 +1147,49 @@
             return;
         }
 
+        const inCartQty = {};
+        cashCart.forEach(function (l) {
+            const k = String(l.id);
+            inCartQty[k] = (inCartQty[k] || 0) + (Number(l.qty) || 0);
+        });
+
         box.innerHTML = list.map(function (i) {
-            return '<div class="cash-product" data-id="' + i.id + '">' +
-                '<div class="name">' + esc(i.name) + '</div>' +
-                '<div class="stock">' + Number(i.qty) + ' ' + esc(i.unit || '') + '</div>' +
+            const qty = Number(i.qty) || 0;
+            const taken = inCartQty[String(i.id)] || 0;
+            const left = Math.max(0, qty - taken);
+            const out = !(qty > 0);
+            let stockText = 'нет на складе';
+            if (!out) {
+                stockText = taken > 0
+                    ? 'склад ' + qty + ' → останется ' + left + ' ' + (i.unit || '')
+                    : qty + ' ' + (i.unit || '');
+            }
+            return '<div class="cash-product' + (out ? ' out' : '') + '" data-id="' + i.id + '"' +
+                (out ? ' data-out="1"' : '') + '>' +
+                '<div class="nm"><div class="name">' + esc(i.name) + '</div>' +
+                '<div class="stock">' + stockText + '</div></div>' +
                 '<div class="price">' + money(cashPrice(i)) + '</div></div>';
         }).join('');
 
         box.querySelectorAll('.cash-product').forEach(function (el) {
-            el.onclick = function () { addCashItem(el.getAttribute('data-id')); };
+            el.onclick = function () {
+                if (el.getAttribute('data-out') === '1') {
+                    const nm = el.querySelector('.name');
+                    setCashStatus('⚠️ «' + (nm ? nm.textContent : 'Товар') + '» нет на складе');
+                    return;
+                }
+                addCashItem(el.getAttribute('data-id'));
+            };
         });
     }
 
     function addCashItem(id) {
-        const item = cashItems().find(function (i) { return String(i.id) === String(id); });
+        const item = cashAllItems().find(function (i) { return String(i.id) === String(id); });
         if (!item) return;
+        if (!(Number(item.qty) > 0)) {
+            setCashStatus('⚠️ «' + item.name + '» нет на складе');
+            return;
+        }
         let line = cashCart.find(function (l) { return String(l.id) === String(id); });
         if (!line) {
             line = {
@@ -954,10 +1198,13 @@
                 unit: item.unit || '',
                 qty: 0,
                 price: cashPrice(item),
-                stock: Number(item.qty) || 0
+                stock: Number(item.qty) || 0,
+                discount: 0
             };
             cashCart.push(line);
         }
+        // Остаток мог измениться, пока чек открыт.
+        line.stock = Number(item.qty) || 0;
         if (line.qty + 1 > line.stock) {
             setCashStatus('На складе только ' + line.stock + ' ' + line.unit);
             return;
@@ -975,12 +1222,19 @@
             box.innerHTML = '<div class="cash-empty">Добавьте товар из списка сверху</div>';
         } else {
             box.innerHTML = cashCart.map(function (l, idx) {
+                // остаток на складе мог измениться, пока чек открыт
+                l.stock = cashStockOf(l.id);
+                const left = Math.max(0, (Number(l.stock) || 0) - (Number(l.qty) || 0));
+                const disc = Math.max(0, Math.min(100, Number(l.discount) || 0));
                 return '<div class="cash-line">' +
-                    '<div class="nm">' + esc(l.name) + '</div>' +
+                    '<div class="nm"><div class="t">' + esc(l.name) + '</div>' +
+                    '<div class="left">в чеке ' + l.qty + ' · остаток ' + left + ' из ' +
+                    (Number(l.stock) || 0) + ' ' + esc(l.unit || '') +
+                    (disc > 0 ? ' · скидка ' + disc + '%' : '') + '</div></div>' +
                     '<div class="qty"><button type="button" data-minus="' + idx + '">−</button>' +
                     '<span>' + l.qty + '</span>' +
                     '<button type="button" data-plus="' + idx + '">+</button></div>' +
-                    '<div class="sum">' + money(l.qty * l.price) + '</div></div>';
+                    '<div class="sum">' + money(lineTotal(l)) + '</div></div>';
             }).join('');
             box.querySelectorAll('[data-plus]').forEach(function (b) {
                 b.onclick = function () { changeCashQty(Number(b.getAttribute('data-plus')), 1); };
@@ -995,10 +1249,13 @@
         const c = document.getElementById('cash-count');
         if (c) c.textContent = count + ' поз.';
         const d = document.getElementById('cash-discount-label');
-        if (d) d.textContent = (Number(cashDiscount) || 0) + '%';
+        if (d) d.textContent = money(cashDiscountAmount());
         const t = document.getElementById('cash-total');
         if (t) t.textContent = money(total);
         syncActiveTab();
+        try {
+            renderCashProducts(document.getElementById('cash-search') ? document.getElementById('cash-search').value : '');
+        } catch (e) {}
     }
 
     function changeCashQty(idx, delta) {
@@ -1021,6 +1278,7 @@
         if (!cashCart.length) { setCashStatus('Чек пуст'); return; }
         if (!window.WhCore) { setCashStatus('Склад не загружен'); return; }
 
+        const hadTab = !!activeTabId;
         const subtotal = cashSubtotal();
         const discountAmount = cashDiscountAmount();
         const total = cashTotal();
@@ -1029,8 +1287,27 @@
         for (let i = 0; i < cashCart.length; i++) {
             const line = cashCart[i];
             const item = cashItems().find(function (x) { return String(x.id) === String(line.id); });
-            if (!item || Number(item.qty) < line.qty) {
-                setCashStatus('Не хватает: ' + line.name);
+            if (!item) {
+                setCashStatus('⚠️ «' + line.name + '» больше нет на складе');
+                renderCashProducts(document.getElementById('cash-search') ? document.getElementById('cash-search').value : '');
+                renderCashCart();
+                return;
+            }
+            if (Number(item.qty) < line.qty) {
+                setCashStatus('⚠️ «' + line.name + '»: в чеке ' + line.qty + ', на складе ' +
+                    Number(item.qty) + ' ' + (item.unit || ''));
+                renderCashProducts(document.getElementById('cash-search') ? document.getElementById('cash-search').value : '');
+                renderCashCart();
+                return;
+            }
+        }
+
+        // Без открытой смены чек не попадёт в кассу: предлагаем открыть смену,
+        // а продажу продолжаем только если смена действительно открыта.
+        if (!activeShift()) {
+            openShift();
+            if (!activeShift()) {
+                setCashStatus('Смена не открыта — продажа отменена');
                 return;
             }
         }
@@ -1040,7 +1317,8 @@
         const finIds = [];
         const opIds = [];
         const receiptItems = cashCart.map(function (l) {
-            return { id: l.id, name: l.name, unit: l.unit, qty: l.qty, price: l.price };
+            return { id: l.id, name: l.name, unit: l.unit, qty: l.qty, price: l.price,
+                discount: Math.max(0, Math.min(100, Number(l.discount) || 0)) };
         });
         try {
             cashCart.forEach(function (line) {
@@ -1074,7 +1352,7 @@
                 date: new Date().toISOString(),
                 items: receiptItems,
                 subtotal: subtotal,
-                discountPercent: Number(cashDiscount) || 0,
+                discountPercent: 0,
                 discountAmount: discountAmount,
                 total: total,
                 payment: method,
@@ -1099,9 +1377,17 @@
             try { if (typeof renderWarehouse === 'function') renderWarehouse(); } catch (e) {}
             try { if (typeof updateStats === 'function') updateStats(); } catch (e) {}
 
-            cashCart = [];
-            cashDiscount = 0;
+            if (hadTab) {
+                cashCart = copyCart(mainCart);
+                cashDiscount = Number(mainDiscount) || 0;
+                mainCart = [];
+                mainDiscount = 0;
+            } else {
+                cashCart = [];
+                cashDiscount = 0;
+            }
             renderCashCart();
+            updateHoldLabel();
             setCashStatus('✅ Чек №' + receipt.number + ' на ' + money(total) + ' сохранён');
             renderCashProducts(document.getElementById('cash-search') ? document.getElementById('cash-search').value : '');
         } catch (e) {
@@ -1111,6 +1397,7 @@
 
     function renderCash() {
         ensureCashScreen();
+        updateHoldLabel();
         renderCashProducts(document.getElementById('cash-search') ? document.getElementById('cash-search').value : '');
         renderCashCart();
     }
@@ -1138,8 +1425,11 @@
     }
 
     function tabTotal(tab) {
-        const sub = (tab.items || []).reduce(function (s, l) { return s + (Number(l.qty) || 0) * (Number(l.price) || 0); }, 0);
-        return Math.max(0, sub - sub * (Number(tab.discountPercent) || 0) / 100);
+        return Math.max(0, (tab.items || []).reduce(function (s, l) {
+            const base = (Number(l.qty) || 0) * (Number(l.price) || 0);
+            const d = Math.max(0, Math.min(100, Number(l.discount) || 0));
+            return s + base * (1 - d / 100);
+        }, 0));
     }
 
     function syncActiveTab() {
@@ -1148,9 +1438,9 @@
         const tab = tabs.find(function (x) { return String(x.id) === String(activeTabId); });
         if (!tab) return;
         tab.items = cashCart.map(function (l) {
-            return { id: l.id, name: l.name, unit: l.unit, qty: l.qty, price: l.price };
+            return { id: l.id, name: l.name, unit: l.unit, qty: l.qty, price: l.price, discount: Number(l.discount) || 0 };
         });
-        tab.discountPercent = Number(cashDiscount) || 0;
+        tab.discountPercent = 0;
         tab.total = tabTotal(tab);
         persistTabs(tabs);
     }
@@ -1158,8 +1448,12 @@
     function holdCart() {
         if (!cashCart.length) { setCashStatus('Чек пуст'); return; }
         if (activeTabId) {
+            const table = currentTable;
             syncActiveTab();
-            setCashStatus('Стол №' + currentTable + ' уже открыт. Добавляйте позиции или оплатите.');
+            exitTabMode(false);
+            renderCashProducts(document.getElementById('cash-search') ? document.getElementById('cash-search').value : '');
+            updateOpsButtons();
+            setCashStatus('✅ Сохранено на стол №' + table);
             return;
         }
         const input = window.prompt('Номер столика', currentTable || '');
@@ -1186,7 +1480,7 @@
         cashCart.forEach(function (line) {
             const existing = (tab.items || []).find(function (x) { return String(x.id) === String(line.id); });
             if (existing) existing.qty = (Number(existing.qty) || 0) + line.qty;
-            else tab.items.push({ id: line.id, name: line.name, unit: line.unit, qty: line.qty, price: line.price });
+            else tab.items.push({ id: line.id, name: line.name, unit: line.unit, qty: line.qty, price: line.price, discount: Number(line.discount) || 0 });
         });
         tab.discountPercent = Number(cashDiscount) || 0;
         tab.total = tabTotal(tab);
@@ -1197,6 +1491,8 @@
         activeTabId = null;
         currentTable = null;
         renderCashCart();
+        updateOpsButtons();
+        updateHoldLabel();
         setCashStatus('✅ Чек оставлен на столе №' + table);
     }
 
@@ -1250,23 +1546,12 @@
         const tab = loadTabs().find(function (x) { return String(x.id) === String(id) && x.status === 'open'; });
         if (!tab) return;
 
-        cashCart = (tab.items || []).map(function (l) {
-            return {
-                id: l.id,
-                name: l.name,
-                unit: l.unit || '',
-                qty: Number(l.qty) || 0,
-                price: Number(l.price) || 0,
-                stock: 999999
-            };
-        });
-        activeTabId = tab.id;
-        currentTable = tab.table;
-        cashDiscount = Number(tab.discountPercent) || 0;
+        enterTabMode(tab);
 
         ensureCashScreen();
         switchView('cash');
         setTimeout(function () {
+            updateHoldLabel();
             renderCashCart();
             setCashStatus('Стол №' + tab.table + ' · добавьте позиции или оплатите');
         }, 0);
@@ -1363,7 +1648,7 @@
             '<div class="ops-sheet-head"><h3>Чек №' + esc(receipt.number) + '</h3>' +
             '<button type="button" class="ops-close">✕</button></div>' +
             '<div class="receipt-meta">' + esc(when) + (receipt.table ? ' · стол №' + esc(receipt.table) : '') + ' · ' + pay +
-            (receipt.discountPercent ? ' · скидка ' + receipt.discountPercent + '%' : '') +
+            (Number(receipt.discountAmount) > 0 ? ' · скидка ' + money(receipt.discountAmount) : '') +
             (receipt.status === 'returned' ? ' · <b style="color:#ff6b6b;">возвращён</b>' : '') + '</div>' +
             '<div class="receipt-items">' + (receipt.items || []).map(function (it) {
                 const done = Number((receipt.returned || {})[it.id]) || 0;
@@ -1416,7 +1701,8 @@
                 unit: live.unit || '',
                 qty: qty,
                 price: Number(it.price) || cashPrice(live),
-                stock: Number(live.qty) || 0
+                stock: Number(live.qty) || 0,
+                discount: Number(it.discount) || 0
             });
         });
 
@@ -1425,7 +1711,7 @@
             return;
         }
 
-        cashDiscount = Number(receipt.discountPercent) || 0;
+        cashDiscount = 0;
         ensureCashScreen();
         switchView('cash');
         setTimeout(function () {
@@ -1516,7 +1802,8 @@
                 note: 'Частичный возврат чека ' + receipt.id
             });
 
-            const refund = qty * (Number(item.price) || 0) * (1 - (Number(receipt.discountPercent) || 0) / 100);
+            const itemDisc = Math.max(0, Math.min(100, Number(item.discount) || 0));
+            const refund = qty * (Number(item.price) || 0) * (1 - itemDisc / 100);
             addFinanceRecord('expense', 'Возврат', refund,
                 'Возврат чека №' + receipt.number + ': ' + item.name, 'materials');
             recordShiftMovement('expense', receipt.payment === 'card' ? 'card' : 'cash', refund);
@@ -1563,9 +1850,9 @@
                 (done > 0 ? ' (возвращено ' + done + ')' : ''));
         });
         lines.push('');
-        if (receipt.discountPercent) {
+        if (Number(receipt.discountAmount) > 0) {
             lines.push('Сумма: ' + money(receipt.subtotal || receipt.total));
-            lines.push('Скидка ' + receipt.discountPercent + '%: −' + money(receipt.discountAmount || 0));
+            lines.push('Скидка: −' + money(receipt.discountAmount || 0));
         }
         lines.push('ИТОГО: ' + money(receipt.total));
         lines.push('Оплата: ' + pay);
@@ -1669,7 +1956,7 @@
             '<thead><tr><th style="text-align:left;">Товар</th><th>Кол.</th><th style="text-align:right;">Сумма</th></tr></thead>' +
             '<tbody>' + rows + '</tbody></table>' +
             '<hr style="border:none;border-top:1px dashed #777;margin:8px 0;">' +
-            (receipt.discountPercent ? '<div style="display:flex;justify-content:space-between;font-size:11px;"><span>Скидка ' + receipt.discountPercent + '%</span><span>−' + money(receipt.discountAmount || 0) + '</span></div>' : '') +
+            (Number(receipt.discountAmount) > 0 ? '<div style="display:flex;justify-content:space-between;font-size:11px;"><span>Скидка</span><span>−' + money(receipt.discountAmount || 0) + '</span></div>' : '') +
             '<div style="display:flex;justify-content:space-between;font-size:15px;font-weight:800;margin-top:6px;"><span>ИТОГО</span><span>' + money(receipt.total) + '</span></div>' +
             '<div style="font-size:11px;margin-top:6px;">Оплата: ' + pay + '</div>' +
             (receipt.status === 'returned' ? '<div style="font-size:11px;color:#a00;margin-top:6px;">Возвращён</div>' : '') +
@@ -1906,54 +2193,6 @@
     }
 
 
-    let potentialData = { cost: 0, sale: 0, profit: 0 };
-
-    function renderPotential() {
-        let cost = 0, sale = 0;
-        try {
-            if (window.WhCore) {
-                WhCore.getItems().forEach(function (i) {
-                    if (!i || i.archived) return;
-                    const qty = Number(i.qty) || 0;
-                    if (!(qty > 0)) return;
-                    const c = Number(i.avgCost) || Number(i.buyPrice) || 0;
-                    const s = Number(i.price) || c;
-                    cost += qty * c;
-                    sale += qty * s;
-                });
-            }
-        } catch (e) {}
-
-        potentialData = { cost: cost, sale: sale, profit: sale - cost };
-
-        const set = function (id, v) { const el = document.getElementById(id); if (el) el.textContent = v; };
-        set('ops-pot-cost', money(cost));
-        set('ops-pot-sale', money(sale));
-        set('ops-pot-profit', money(sale - cost));
-    }
-
-    function calcInvestment() {
-        const raw = window.prompt('Сколько вложить в материалы?', '5000');
-        if (raw === null) return;
-        const amount = parseFloat(String(raw).replace(',', '.')) || 0;
-        if (!(amount > 0)) return;
-        if (!(potentialData.cost > 0)) {
-            try { statusDiv.innerText = 'Нет данных о закупочной стоимости склада'; } catch (e) {}
-            return;
-        }
-
-        const ratio = potentialData.sale / potentialData.cost;
-        const revenue = amount * ratio;
-        const profit = revenue - amount;
-        const box = document.getElementById('ops-invest-result');
-        if (box) {
-            box.classList.add('show');
-            box.innerHTML = 'При вложении <b>' + money(amount) + '</b> → продажа <b>' + money(revenue) +
-                '</b> · прибыль <b style="color:#00ff88;">' + money(profit) + '</b>';
-        }
-    }
-
-
     function updateOpsButtons() {
         const hist = document.getElementById('ops-receipts');
         if (hist) {
@@ -2005,6 +2244,7 @@
         });
 
         updateModeSetting();
+        try { ensureClearBlock(); } catch (e) {}
     }
 
     function updateModeSetting() {
@@ -2031,6 +2271,75 @@
             '<button type="button" id="ops-mode-change">Сменить</button>';
         container.insertBefore(card, container.firstChild);
         card.querySelector('#ops-mode-change').onclick = function () { openModeChooser(false); };
+    }
+
+    const CLEAR_KEYS = ['warehouse', 'wh_ops', 'movements', 'finance', 'price_materials',
+        'retail_receipts', 'retail_open_tabs', 'retail_shifts'];
+
+    function clearModeData() {
+        const mode = getMode() || 'retail';
+        const label = MODE_LABELS[mode] || mode;
+
+        if (!window.confirm('Очистить режим «' + label + '»?\n\nУдалятся: товары, склад, чеки, ' +
+            'открытые столы, смены и деньги этого режима.')) return;
+        if (!window.confirm('Точно удалить? Вернуть данные будет нельзя.\n\n' +
+            'Смета, дневник, напоминания, фотоотчёты, настройки и лицензия останутся.')) return;
+
+        CLEAR_KEYS.forEach(function (k) {
+            try { localStorage.removeItem(getStorageKey(k)); } catch (e) {}
+        });
+
+        try { financeData = []; } catch (e) {}
+        try { warehouseData = []; } catch (e) {}
+        try { priceMaterials = []; } catch (e) {}
+
+        cashCart = [];
+        mainCart = [];
+        cashDiscount = 0;
+        mainDiscount = 0;
+        activeTabId = null;
+        currentTable = null;
+
+        try { renderShiftBlock(); } catch (e) {}
+        try { if (typeof renderFinance === 'function') renderFinance(); } catch (e) {}
+        try { if (typeof renderWarehouse === 'function') renderWarehouse(); } catch (e) {}
+        try { if (typeof updateStats === 'function') updateStats(); } catch (e) {}
+        try { renderOperations(); } catch (e) {}
+        try { renderCashCart(); } catch (e) {}
+        try { setCashStatus('Данные режима «' + label + '» очищены'); } catch (e) {}
+        try { statusDiv.innerText = '🧹 Режим «' + label + '» очищен'; } catch (e) {}
+    }
+
+    function ensureClearBlock() {
+        const view = document.getElementById('view-settings');
+        if (!view) return;
+
+        const old = document.getElementById('ops-clear-card');
+        if (old) old.remove();
+
+        const container = view.querySelector('.container') || view;
+        const mode = getMode() || 'retail';
+        const label = MODE_LABELS[mode] || mode;
+
+        const card = document.createElement('div');
+        card.id = 'ops-clear-card';
+        card.style.cssText = 'margin:22px 0 8px;padding:14px 16px;border:1px solid #5a2a2a;' +
+            'border-radius:12px;background:#1a1010;';
+        card.innerHTML = '<div style="font-size:12px;color:#ff8a8a;line-height:1.4;margin-bottom:10px;">' +
+            'Очистка режима «' + esc(label) + '»: товары, склад, чеки, столы, смены и деньги. ' +
+            'Смета, дневник и фотоотчёты не удаляются.</div>' +
+            '<button type="button" id="ops-clear-btn" style="width:100%;padding:11px;border-radius:10px;' +
+            'border:1px solid #7a3030;background:#2a1414;color:#ff8a8a;font-size:13px;font-weight:700;">' +
+            'Очистить данные режима</button>';
+        // Ставим сразу под заголовком «Настройки», чтобы кнопка была видна
+        // без прокрутки длинного экрана.
+        const title = container.querySelector('h2');
+        if (title && title.parentNode === container && title.nextSibling) {
+            container.insertBefore(card, title.nextSibling);
+        } else {
+            container.appendChild(card);
+        }
+        card.querySelector('#ops-clear-btn').onclick = clearModeData;
     }
 
 
@@ -2179,7 +2488,6 @@
         }
 
         updateOpsButtons();
-        renderPotential();
 
         renderFeed();
     }
@@ -2302,6 +2610,7 @@
             if (id === 'settings') {
                 setTimeout(ensureReceiptHeaderSetting, 0);
                 setTimeout(ensureModeSetting, 0);
+                setTimeout(ensureClearBlock, 0);
             }
             if (id === 'warehouse') setTimeout(ensureWarehouseProfit, 0);
 
@@ -2314,6 +2623,7 @@
         ensureScreen();
         ensureReceiptHeaderSetting();
         ensureModeSetting();
+        ensureClearBlock();
         ensureWarehouseProfit();
         const savedMode = getMode();
         if (savedMode) applyMode(savedMode);

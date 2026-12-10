@@ -189,7 +189,7 @@ let reportsSelected = new Set();
 
 function getStorageKey(baseName) {
     let obj = currentObject ? currentObject : 'default';
-    const scoped = ['warehouse', 'wh_ops', 'movements', 'finance', 'catalog', 'price_materials'];
+    const scoped = ['warehouse', 'wh_ops', 'movements', 'finance', 'catalog', 'price_materials', 'retail_receipts', 'retail_open_tabs', 'retail_shifts'];
     let mode = 'foreman';
     if (scoped.indexOf(baseName) !== -1) {
         try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
@@ -8779,15 +8779,18 @@ window.addPriceMaterial = function () {
     const unit  = document.getElementById('pm-unit').value;
     const saleEl = document.getElementById('pm-sale-price');
     const sale  = saleEl ? (parseFloat(saleEl.value) || 0) : 0;
+    const catEl = document.getElementById('pm-category');
+    const category = catEl ? catEl.value.trim() : '';
     if (!name) { logStatus('❌ Введите название материала'); return; }
     if (isNaN(price) || price < 0) { logStatus('❌ Введите корректную цену'); return; }
     const existing = priceMaterials.find(m => m.name.toLowerCase() === name.toLowerCase());
     if (existing) {
         existing.price = price; existing.unit = unit;
+        if (category) existing.category = category;
         if (sale > 0) existing.salePrice = sale;
         logStatus('✅ Цена обновлена');
     } else {
-        priceMaterials.push({ id: 'pm_' + Date.now(), name, price, unit, salePrice: sale });
+        priceMaterials.push({ id: 'pm_' + Date.now(), name, price, unit, salePrice: sale, category: category });
         logStatus('✅ Материал добавлен');
     }
     persistPriceMaterials();
@@ -8795,6 +8798,7 @@ window.addPriceMaterial = function () {
     document.getElementById('pm-name').value = '';
     document.getElementById('pm-price').value = '';
     if (saleEl) saleEl.value = '';
+    if (catEl) catEl.value = '';
 };
 window.deletePriceMaterial = function (id) {
     if (!confirm('Удалить этот материал из базы?')) return;
@@ -8804,6 +8808,122 @@ window.deletePriceMaterial = function (id) {
     renderPriceMaterials();
     logStatus('🗑 Материал удален');
 };
+/* В модалке справочника было одно поле «Цена». Добавляем второе —
+   продажную цену, чтобы было видно, какая цена закупочная, а какая продажная. */
+function ensurePriceSaleField() {
+    const price = document.getElementById('pm-price');
+    if (!price) return;
+
+    const wrap = price.closest('.input-wrapper');
+    if (wrap) {
+        const lb = wrap.querySelector('label');
+        if (lb && !lb.dataset.alvPriceLabel) {
+            lb.textContent = 'Закупочная цена';
+            lb.dataset.alvPriceLabel = '1';
+        }
+    }
+
+    const nameInput = document.getElementById('pm-name');
+    const nameWrap = nameInput ? nameInput.closest('.input-wrapper') : null;
+    let catInput = document.getElementById('pm-category');
+
+    if (nameWrap && !catInput) {
+        const catBox = document.createElement('div');
+        catBox.className = 'input-wrapper';
+        catBox.style.marginTop = '10px';
+        catBox.style.position = 'relative';
+        catBox.innerHTML =
+            '<input type="text" id="pm-category" placeholder=" " autocomplete="off" style="padding-right:38px;">' +
+            '<label>Категория</label>' +
+            '<button type="button" id="pm-category-btn" aria-label="Показать категории" ' +
+            'style="position:absolute;right:6px;top:50%;transform:translateY(-50%);width:34px;height:34px;' +
+            'border:none;background:transparent;color:#8a949c;font-size:16px;cursor:pointer;">▾</button>' +
+            '<div id="pm-category-menu" style="display:none;position:absolute;left:0;right:0;top:100%;' +
+            'margin-top:4px;background:#151515;border:1px solid #2e4a5a;border-radius:10px;' +
+            'max-height:180px;overflow:auto;z-index:20;"></div>';
+        nameWrap.parentNode.insertBefore(catBox, nameWrap.nextSibling);
+        catInput = document.getElementById('pm-category');
+    }
+
+    const oldDatalist = document.getElementById('pm-category-list');
+    if (oldDatalist) oldDatalist.remove();
+
+    function openCategoryMenu() {
+        const menu = document.getElementById('pm-category-menu');
+        const input = document.getElementById('pm-category');
+        if (!menu || !input) return;
+
+        if (menu.style.display === 'block') { menu.style.display = 'none'; return; }
+
+        const cats = {};
+        (Array.isArray(priceMaterials) ? priceMaterials : []).forEach(function (m) {
+            const c = String(m.category || '').trim();
+            if (c) cats[c] = 1;
+        });
+        try {
+            JSON.parse(localStorage.getItem(getStorageKey('warehouse')) || '[]').forEach(function (i) {
+                const c = String((i && i.category) || '').trim();
+                if (c) cats[c] = 1;
+            });
+        } catch (e) {}
+
+        const list = Object.keys(cats).sort(function (a, b) { return a.localeCompare(b, 'ru'); });
+        if (list.length) {
+            menu.innerHTML = list.map(function (c) {
+                const safe = String(c).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+                return '<div data-cat="' + safe + '" style="padding:11px 12px;font-size:13px;color:#dfe8ee;' +
+                    'cursor:pointer;border-bottom:1px solid #1e262c;">' + safe + '</div>';
+            }).join('');
+        } else {
+            menu.innerHTML = '<div style="padding:11px 12px;font-size:12px;color:#7d8a94;">' +
+                'Пока нет категорий — введите свою</div>';
+        }
+        menu.style.display = 'block';
+        menu.querySelectorAll('[data-cat]').forEach(function (el) {
+            el.onclick = function () {
+                input.value = el.getAttribute('data-cat');
+                menu.style.display = 'none';
+            };
+        });
+    }
+
+    const catBtn = document.getElementById('pm-category-btn');
+    if (catBtn && !catBtn.dataset.bound) {
+        catBtn.dataset.bound = '1';
+        catBtn.onclick = function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            openCategoryMenu();
+        };
+    }
+
+    if (!window.__alvCatOutsideBound) {
+        window.__alvCatOutsideBound = true;
+        document.addEventListener('click', function (e) {
+            const menu = document.getElementById('pm-category-menu');
+            if (!menu) return;
+            const box = menu.parentNode;
+            if (box && box.contains(e.target)) return;
+            menu.style.display = 'none';
+        });
+    }
+
+    if (document.getElementById('pm-sale-price')) return;
+
+    const card = document.querySelector('#materials-modal .form-card');
+    if (!card || !wrap) return;
+
+    const box = document.createElement('div');
+    box.className = 'input-wrapper';
+    box.style.marginTop = '10px';
+    box.innerHTML = '<input type="number" id="pm-sale-price" placeholder=" " inputmode="decimal" step="any">' +
+        '<label>Продажная цена</label>';
+
+    const row = wrap.parentNode;
+    if (row && row.parentNode === card) card.insertBefore(box, row.nextSibling);
+    else card.appendChild(box);
+}
+
 window.openMaterialsRef = function () {
     const modal = document.getElementById('materials-modal');
     if (!modal) return;
@@ -8811,6 +8931,7 @@ window.openMaterialsRef = function () {
     const search = document.getElementById('materials-ref-search');
     if (search) search.value = '';
     loadPriceMaterials();
+    ensurePriceSaleField();
     modal.style.display = 'flex';
     renderPriceMaterials();
     try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
