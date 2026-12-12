@@ -19,7 +19,13 @@
         reports: 'Отчёты',
         settings: 'Настр.',
         'price-works': 'Справ. работ',
-        'price-materials': 'Справ. мат.'
+        'price-materials': 'Справ. мат.',
+        operations: 'Операции',
+        cash: 'Касса',
+        catalog: 'Товары',
+        receipts: 'Чеки',
+        tabs: 'Столы',
+        shifts: 'Смены'
     };
 
     function injectStyles() {

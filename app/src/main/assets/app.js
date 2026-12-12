@@ -972,6 +972,7 @@ window.onBackupSaved = function (ok, info) {
 };
 
 window.clearAllAppData = async function () {
+    if (typeof window.alvOwnerCheck === 'function' && !(await window.alvOwnerCheck())) return;
     if (await window.alvConfirm('ВНИМАНИЕ! Это удалит ВСЕ объекты, сметы и настройки. Вы уверены?', { title: 'Удаление всех данных', ok: 'Удалить' })) {
         const keep = {};
         for (let i = 0; i < localStorage.length; i++) {
@@ -5402,7 +5403,19 @@ function refreshWhUnitOptions(baseUnit, conversions) {
 }
 
 /* ---------- Рендер склада ---------- */
+function relabelMaterialsUI() {
+    let mode = 'foreman';
+    try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
+    const word = mode === 'foreman' ? 'материалов' : 'товаров';
+    const link = Array.prototype.slice.call(document.querySelectorAll('button'))
+        .find(function (b) { return b.getAttribute('onclick') === 'openMaterialsRef()'; });
+    if (link) link.textContent = '📚 Справочник ' + word;
+    const h = document.querySelector('#materials-modal h3');
+    if (h) h.textContent = 'Справочник ' + word;
+}
+
 function renderWarehouse() {
+    relabelMaterialsUI();
     syncWarehouseLinkToggle();
     if (window.WhCore) WhCore.migrate();
 
@@ -6240,6 +6253,7 @@ function updateWarehouseEconomyUI() {
 }
 
 async function clearMovementsTmp() {
+    if (typeof window.alvOwnerCheck === 'function' && !(await window.alvOwnerCheck())) return;
     if (!(await window.alvConfirm('Удалить ВСЕ операции склада, остатки и финансы этого объекта?', { title: 'Очистка склада', ok: 'Удалить' }))) return;
     WhCore.purgeObject();
     logStatus('Объект очищен');
@@ -6769,9 +6783,21 @@ function fillFinanceFields(rec) {
     scrollToFinanceForm();
 }
 
-window.startEditFinance = function (id) {
+window.startEditFinance = async function (id) {
     const item = financeData.find(i => i.id === id);
     if (!item) return;
+
+    if (typeof window.alvOwnerCheck === 'function') {
+        if (!(await window.alvOwnerCheck())) return;
+    }
+
+    const linkedToReceipt = /Чек\s+retail_/.test(String(item.comment || '')) || item.category === 'Розница';
+    if (isWarehouseLinkedFinance(item) || linkedToReceipt || item.capital) {
+        window.alvAlert('Эта запись создана автоматически: чек, склад или внесение владельца.\n' +
+            'Исправляйте её через возврат чека или отмену операции на складе — тогда суммы пересчитаются вместе.',
+            { title: 'Нельзя изменить', danger: true });
+        return;
+    }
 
     editingFinanceId = id;
     document.getElementById('fin-type').value = item.type;
@@ -6827,13 +6853,20 @@ window.setFinanceFilter = function (mode) {
     renderFinance();
 };
 
-window.addFinanceManual = function () {
+window.addFinanceManual = async function () {
+    if (typeof window.alvOwnerCheck === 'function') {
+        if (!(await window.alvOwnerCheck())) return;
+    }
     const type = document.getElementById('fin-type').value;
     const categoryEl = document.getElementById('fin-category');
     const category = categoryEl.value.trim();
 
     const commentEl = document.getElementById('fin-comment');
-    const comment = commentEl ? commentEl.value.trim() : '';
+    let comment = commentEl ? commentEl.value.trim() : '';
+    const cashier = (typeof window.alvCurrentCashier === 'function') ? window.alvCurrentCashier() : '';
+    if (cashier && comment.indexOf('· ' + cashier) === -1) {
+        comment = (comment ? comment + ' · ' : '') + cashier;
+    }
 
     const amountRaw = document.getElementById('fin-amount').value;
     const amount = parseFloat(String(amountRaw).replace(',', '.'));
@@ -6894,7 +6927,7 @@ window.addFinanceManual = function () {
     setTimeout(() => { statusDiv.innerText = ''; }, 2000);
 };
 
-window.deleteFinance = (id) => {
+window.deleteFinance = async (id) => {
     const record = financeData.find(i => i.id === id);
 
     if (record && isWarehouseLinkedFinance(record)) {
@@ -6905,12 +6938,31 @@ window.deleteFinance = (id) => {
         return;
     }
 
+    if (typeof window.alvOwnerCheck === 'function') {
+        if (!(await window.alvOwnerCheck())) return;
+    }
+
     financeData = financeData.filter(i => i.id !== id);
     localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData));
+
+    // Если это была оплата поставщику — возвращаем долг
+    try {
+        const key = getStorageKey('supplier_ops');
+        const ops = JSON.parse(localStorage.getItem(key) || '[]');
+        if (Array.isArray(ops)) {
+            const next = ops.filter(o => String(o.financeId || '') !== String(id));
+            if (next.length !== ops.length) localStorage.setItem(key, JSON.stringify(next));
+        }
+    } catch (e) {}
+
     renderFinance();
+    if (typeof window.renderOperations === 'function') {
+        try { window.renderOperations(); } catch (e) {}
+    }
 };
 
 window.clearAllFinance = async () => {
+    if (typeof window.alvOwnerCheck === 'function' && !(await window.alvOwnerCheck())) return;
     const hasLinked = financeData.some(isWarehouseLinkedFinance);
 
     if (hasLinked) {
@@ -6991,7 +7043,7 @@ function financeModeConfig() {
             }
         },
         bar: {
-            labels: { work: 'Бар', materials: 'Кухня' },
+            labels: { work: 'Расходы', materials: 'Товар' },
             cats: {
                 work: ['Зарплата', 'Аренда', 'Коммуналка', 'Эквайринг', 'Ремонт', 'Прочее'],
                 materials: ['Закупка бара', 'Продукты']
@@ -7021,15 +7073,20 @@ function financeVoiceCfg() {
         matRe = /(товар|закуп)/;
         question = 'Товар или расходы?';
     } else if (info.mode === 'bar') {
-        workRe = /бар(?!бек)/;
-        matRe = /(кухн|продукт|закуп)/;
-        question = 'Бар или кухня?';
+        workRe = /(расход)/;
+        matRe = /(товар|закуп|продукт|кухн)/;
+        question = 'Товар или расходы?';
     } else {
         workRe = /(работ|смет)/;
         matRe = /(материал|закуп)/;
         question = 'Работы или материалы?';
     }
     return { mode: info.mode, work: labels.work, mat: labels.materials, workRe: workRe, matRe: matRe, question: question };
+}
+
+function financeBucketLabel(bucket) {
+    const labels = financeModeConfig().cfg.labels;
+    return bucket === 'materials' ? labels.materials : labels.work;
 }
 
 function applyFinanceMode() {
@@ -7216,7 +7273,7 @@ function renderFinance() {
                 '<div style="min-width:0;">' +
                     '<div style="color:#fff;font-size:13px;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + title + '</div>' +
                     '<div style="color:#666;font-size:11px;">' + (exp ? 'Расход' : 'Приход') + ' · ' +
-                        (item.bucket === 'materials' ? 'Материалы' : 'Работы') + '</div>' +
+                        financeBucketLabel(item.bucket) + '</div>' +
                 '</div>' +
                 '<div style="color:' + (exp ? '#ff4444' : '#00ff88') + ';font-size:13px;font-weight:bold;white-space:nowrap;">' +
                     (exp ? '−' : '+') + Number(item.amount || 0).toLocaleString('ru-RU') + ' ' + currencySymbol() +
@@ -7311,7 +7368,7 @@ function renderFinance() {
                         <div style="width:4px;align-self:stretch;border-radius:2px;background:${isExpense ? '#ff4444' : '#00ff88'};flex-shrink:0;"></div>
                         <div style="flex:1;min-width:0;">
                             <div style="color:#fff;font-size:14px;font-weight:bold;">${escapeHtml(String(item.category || ''))}${financeCommentTag(item)}${financeSourceTag(item)}</div>
-                            <div style="color:#666;font-size:11px;">${isExpense ? 'Расход' : 'Приход'} · ${item.bucket === 'materials' ? 'Материалы' : 'Работы'}</div>
+                            <div style="color:#666;font-size:11px;">${isExpense ? 'Расход' : 'Приход'} · ${financeBucketLabel(item.bucket)}</div>
                         </div>
                         <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
                             <div style="color:${isExpense ? '#ff4444' : '#00ff88'};font-size:14px;font-weight:bold;">${isExpense ? '−' : '+'}${item.amount.toLocaleString('ru-RU')} ${currencySymbol()}</div>
@@ -9069,6 +9126,7 @@ function ensurePriceSaleField() {
 }
 
 window.openMaterialsRef = function () {
+    relabelMaterialsUI();
     const modal = document.getElementById('materials-modal');
     if (!modal) return;
     materialsRefQuery = '';
@@ -9673,7 +9731,7 @@ function renderFinanceWindows() {
     if (mode !== 'foreman') {
         let revenue = 0, expenses = 0;
         (financeData || []).forEach(function (r) {
-            if (!r || r.voided) return;
+            if (!r || r.voided || r.capital) return;
             const a = Number(r.amount) || 0;
             if (r.type === 'income') revenue += a;
             else if (r.type === 'expense') expenses += a;

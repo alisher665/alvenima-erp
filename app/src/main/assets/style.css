@@ -1762,4 +1762,18 @@ body #view-home .back-link,
     align-self:flex-start;display:inline-flex;align-items:center;
     min-height:44px;margin:8px 0 6px;padding:8px 0;font-size:15px;
 }
+/* Шапка справочников не уезжает при прокрутке списка */
+#materials-modal > div > div:first-child,
+#works-modal > div > div:first-child{
+    position: sticky !important;
+    top: -2px;
+    z-index: 6;
+    background: #151515;
+    padding: 4px 0 10px;
+    margin: 0;
+}#materials-modal > div > div:first-child > button,
+#works-modal > div > div:first-child > button{
+    width:44px !important;height:44px !important;display:flex;align-items:center;justify-content:center;
+    background:#1b1b21 !important;border-radius:10px !important;
+}
 

@@ -52,3 +52,14 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:32.7.0"))
     implementation("com.google.firebase:firebase-firestore")
 }
+
+// После сборки debug кладём рядом копию с понятным именем alvenima.apk
+tasks.matching { it.name == "assembleDebug" }.configureEach {
+    doLast {
+        val dir = layout.buildDirectory.dir("outputs/apk/debug").get().asFile
+        val src = dir.resolve("app-debug.apk")
+        if (src.exists()) {
+            src.copyTo(dir.resolve("alvenima.apk"), overwrite = true)
+        }
+    }
+}
