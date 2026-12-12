@@ -12,4 +12,12 @@
 /captures
 .externalNativeBuild
 .cxx
-local.properties
+local.propertieskeystore.properties
+*.jks
+*.keystore
+app/release/
+google-services.json
+
+keystore.properties
+keystore.properties
+keystore.properties
