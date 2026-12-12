@@ -538,53 +538,7 @@
         <div class="global-object-badge" id="badge-finance">Загрузка...</div>
     </div>
     <div class="container">
-        <h2>Финансы</h2><div class="divider">ИЛИ ВВЕДИТЕ ВРУЧНУЮ</div>
-
-        <div class="form-card">
-            <div class="input-wrapper">
-                <select id="fin-type">
-                    <option value="income">💰 Приход</option>
-                    <option value="expense">💸 Расход</option>
-                </select>
-                <label>Тип операции</label>
-            </div>
-
-            <div class="input-wrapper">
-                <select id="fin-bucket">
-                    <option value="work">Работы</option>
-                    <option value="materials">Материалы</option>
-                </select>
-                <label>Раздел</label>
-            </div>
-
-            <div class="input-wrapper">
-                <input type="text" id="fin-category" list="fin-subcats" placeholder=" " autocomplete="off">
-                <datalist id="fin-subcats"></datalist>
-                <label>Категория</label>
-            </div>
-
-            <div style="display: flex; gap: 8px; margin-top: 10px; margin-bottom: 12px;">
-                <button type="button" onclick="addFinanceSubcat()"
-                        style="flex: 1; padding: 10px; background: #151515; border: 1px solid #444; color: #00c2ff; border-radius: 10px; font-size: 13px; font-weight: bold; cursor: pointer;">
-                    ＋ Новая категория
-                </button>
-                <button type="button" onclick="deleteFinanceSubcat()"
-                        style="padding: 10px 14px; background: #151515; border: 1px solid #444; color: #ff6b6b; border-radius: 10px; font-size: 13px; font-weight: bold; cursor: pointer;">
-                    ✕
-                </button>
-            </div>
-
-            <div class="input-wrapper">
-                <input type="text" id="fin-comment" placeholder=" ">
-                <label>Комментарий (необязательно)</label>
-            </div>
-
-            <div class="input-wrapper">
-                <input type="number" id="fin-amount" placeholder=" ">
-                <label>Сумма 0 (<span class="cur-symbol">₽</span>)</label>
-            </div>
-            <button onclick="addFinanceManual()" class="btn-add" style="margin-top: 10px;">Добавить</button>
-        </div>
+        <h2>Финансы</h2>
 
         <div id="finance-windows"></div>
 
@@ -594,7 +548,6 @@
                 <span style="font-size: 16px; font-weight: bold; color: #fff;">Баланс:</span>
                 <span id="finance-balance-sum" style="color: #00c2ff; font-size: 20px; font-weight: bold;">0 <span class="cur-symbol">₽</span></span>
             </div>
-            <button onclick="clearAllFinance()" style="width: 100%; margin-top: 15px; padding: 10px; background: #ff4444; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer;">🗑 Очистить все</button>
         </div>
     </div>
 </div>

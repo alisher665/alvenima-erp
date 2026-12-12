@@ -1306,6 +1306,7 @@ function renderFinanceSubcats() {
 }
 
 window.addFinanceSubcat = async function () {
+    if (!document.getElementById('fin-category')) return;
     const input = document.getElementById('fin-category');
     const bucketEl = document.getElementById('fin-bucket');
     if (!input || !bucketEl) return;
@@ -1337,6 +1338,7 @@ window.addFinanceSubcat = async function () {
 };
 
 window.deleteFinanceSubcat = async function () {
+    if (!document.getElementById('fin-category')) return;
     const input = document.getElementById('fin-category');
     const bucketEl = document.getElementById('fin-bucket');
     if (!input || !bucketEl) return;
@@ -3751,6 +3753,7 @@ function isWarehouseLinkedFinance(record) {
 
 /* ---------- Финансы: цепочка после создания подкатегории ---------- */
 function startFinanceEntryFlow(category, bucket, isNew) {
+    if (!document.getElementById('fin-type')) return;
     const draft = {
         category: category,
         bucket: bucket || 'work',
@@ -3981,6 +3984,7 @@ function openFinanceCategory(name, bucket) {
 
 /* ---------- Финансы: просмотр и правка категории ---------- */
 function startFinanceCategoryEdit(category, bucket) {
+    if (!document.getElementById('fin-type')) return;
     const cat = String(category || '').trim();
     const b = bucket === 'materials' ? 'materials' : 'work';
 
@@ -6959,6 +6963,7 @@ window.setFinanceFilter = function (mode) {
 };
 
 window.addFinanceManual = async function () {
+    if (!document.getElementById('fin-type')) return;
     if (typeof window.alvOwnerCheck === 'function') {
         if (!(await window.alvOwnerCheck())) return;
     }
@@ -7064,27 +7069,6 @@ window.deleteFinance = async (id) => {
     if (typeof window.renderOperations === 'function') {
         try { window.renderOperations(); } catch (e) {}
     }
-};
-
-window.clearAllFinance = async () => {
-    if (typeof window.alvOwnerCheck === 'function' && !(await window.alvOwnerCheck())) return;
-    const hasLinked = financeData.some(isWarehouseLinkedFinance);
-
-    if (hasLinked) {
-        window.alvAlert(
-            'В финансах есть записи, созданные складом.\n' +
-            'Полная очистка удалит деньги, но оставит склад.\n\n' +
-            'Отмените складские операции в истории материала (🕘) ' +
-            'или используйте «Очистить объект» на складе.'
-        );
-        return;
-    }
-
-    if (!(await window.alvConfirm('Удалить ВСЕ финансовые записи?', { title: 'Финансы', ok: 'Удалить' }))) return;
-
-    financeData = [];
-    localStorage.setItem(getStorageKey('finance'), '[]');
-    renderFinance();
 };
 
 /* ---------- Движения склада как записи журнала (отключено) ---------- */
