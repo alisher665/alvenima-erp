@@ -30,7 +30,8 @@
                 { id: 'op-name', label: 'Товар', type: 'text', placeholder: 'Например, цемент' },
                 { id: 'op-qty', label: 'Количество', type: 'number', placeholder: '5' },
                 { id: 'op-unit', label: 'Единица', type: 'text', placeholder: 'меш.' },
-                { id: 'op-sale', label: 'Цена продажи', type: 'number', placeholder: '500' }
+                { id: 'op-sale', label: 'Цена продажи', type: 'number', placeholder: '500' },
+                { id: 'op-method', label: 'Оплата', type: 'select', options: [['cash', 'Наличными'], ['card', 'Картой']] }
             ]
         },
         pay: {
@@ -85,6 +86,19 @@
                 { id: 'op-amount', label: 'Сумма', type: 'number', placeholder: '5000' },
                 { id: 'op-method', label: 'Откуда', type: 'select', options: [['safe', 'Из сейфа'], ['cash', 'Из кассы']] },
                 { id: 'op-comment', label: 'Комментарий', type: 'text', placeholder: 'На личные' }
+            ]
+        },
+        incassation: {
+            title: 'Инкассация',
+            icon: '🏦',
+            color: '#ffd54a',
+            fields: [
+                { id: 'op-amount', label: 'Сумма', type: 'number', placeholder: '5000' },
+                { id: 'op-inc-to', label: 'Куда', type: 'select', options: [['bank', 'В банк'], ['safe', 'В сейф'], ['owner', 'Владельцу']] },
+                { id: 'op-inc-by', label: 'Кто сдал', type: 'select', options: [['staff', 'Сотрудник (смена)'], ['owner', 'Владелец']] },
+                { id: 'op-inc-accept', label: 'Принял (ФИО)', type: 'text', placeholder: 'Инкассатор Иванов' },
+                { id: 'op-inc-bag', label: 'Сумка / квитанция', type: 'text', placeholder: '№-1' },
+                { id: 'op-comment', label: 'Комментарий', type: 'text', placeholder: 'Необязательно' }
             ]
         },
         writeoff: {
@@ -160,7 +174,8 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .ops-balance .total{color:#ffd54a;}
 .ops-hint{font-size:10px;color:#7d8a94;line-height:1.4;margin:-4px 2px 12px;}
 .ops-supplier{margin:-4px 0 10px;}
-.ops-money{grid-template-columns:1fr 1fr !important;}
+.ops-money{grid-template-columns:repeat(3,1fr) !important;}
+.ops-money2{grid-template-columns:1fr 1fr !important;margin-top:-4px;}
 .ops-money .label{font-size:11px;letter-spacing:.2px;}
 .ops-money .value{font-size:15px;margin-top:5px;}
 .ops-supplier-btn{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:48px;padding:12px 14px;border-radius:12px;border:1px solid #2e4a5a;background:#12212a;color:#9fe8ff;font-size:14px;font-weight:700;cursor:pointer;}
@@ -310,26 +325,30 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         <div class="cell"><div class="label">Продажа</div><div class="value income" id="ops-sale">0</div></div>
         <div class="cell"><div class="label">Итог кассы</div><div class="value total" id="ops-total">0</div></div>
     </div>
-    <button type="button" class="ops-any" id="ops-transfer" style="margin-top:-2px;">↔ Перевод: касса и сейф</button>
+    <div class="ops-hint">Склад — по закупке · Продажа — с учётом скидок · Итог — продажа + склад по продажной цене</div>
     <div class="ops-balance ops-money">
         <div class="cell"><div class="label">Касса</div><div class="value" id="ops-cash-val">0</div></div>
+        <div class="cell"><div class="label">Карта</div><div class="value" id="ops-card-val">0</div></div>
         <div class="cell"><div class="label">Сейф</div><div class="value" id="ops-safe-val">0</div></div>
+    </div>
+    <div class="ops-balance ops-money ops-money2">
         <div class="cell" id="ops-sup-cell" style="cursor:pointer;"><div class="label">Поставщики</div><div class="value" id="ops-sup-val">0</div></div>
         <div class="cell"><div class="label">Прибыль за месяц</div><div class="value" id="ops-profit-val">0</div></div>
     </div>
-    <div class="ops-hint">Склад — по закупке · Продажа — с учётом скидок · Итог — продажа + склад по продажной цене</div>
+    <button type="button" class="ops-any" id="ops-transfer" style="margin-top:8px;">↔ Перевод: касса и сейф</button>
     <div class="ops-quick">
         <button type="button" data-op="buy"><span class="ico">📦</span><span>Купил</span></button>
         <button type="button" data-op="sell"><span class="ico">💰</span><span>Продал</span></button>
         <button type="button" data-op="pay"><span class="ico">💸</span><span>Оплатил</span></button>
         <button type="button" data-op="receive"><span class="ico">💵</span><span>Получил</span></button>
+        <button type="button" data-op="writeoff"><span class="ico">📤</span><span>Списал</span></button>
+        <button type="button" data-op="incassation"><span class="ico">🏦</span><span>Инкассация</span></button>
     </div>
     <button type="button" class="ops-cash" id="ops-cash">🧾 Новая продажа · касса</button>
     <button type="button" class="ops-receipts" id="ops-catalog">📚 Справочник товаров</button>
     <button type="button" class="ops-receipts" id="ops-receipts">История чеков</button>
     <button type="button" class="ops-receipts" id="ops-shifts">История смен</button>
     <button type="button" class="ops-receipts" id="ops-tabs">Открытые столы</button>
-    <button type="button" class="ops-any" id="ops-any">＋ Другая операция: зарплата, списание…</button>
     <div class="ops-feed-title">Последние операции</div>
     <div id="ops-feed"></div>
 </div>`;
@@ -343,7 +362,6 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         view.querySelectorAll('[data-op]').forEach(function (btn) {
             btn.onclick = function () { openForm(btn.getAttribute('data-op')); };
         });
-        view.querySelector('#ops-any').onclick = openTypePicker;
         view.querySelector('#ops-cash').onclick = openCash;
         view.querySelector('#ops-catalog').onclick = openCatalog;
         view.querySelector('#ops-transfer').onclick = openTransferDialog;
@@ -376,7 +394,9 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 <div class="ops-sheet">
     <div class="ops-sheet-head"><h3>Что сделал?</h3><button type="button" class="ops-close">✕</button></div>
     <div class="ops-type-list">
-        ${Object.keys(TYPES).map(function (k) {
+        ${Object.keys(TYPES).filter(function (k) {
+            return !(k === 'sell' && getMode() !== 'foreman');
+        }).map(function (k) {
             return '<button type="button" data-type="' + k + '">' + esc(TYPES[k].icon + ' ' + TYPES[k].title) + '</button>';
         }).join('')}
     </div>
@@ -768,7 +788,8 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 
         overlay.querySelector('.ops-close').onclick = function () { restoreScan(); overlay.remove(); };
         overlay.onclick = function (e) { if (e.target === overlay) { restoreScan(); overlay.remove(); } };
-        overlay.querySelector('#cat-save').onclick = function () {
+        overlay.querySelector('#cat-save').onclick = async function () {
+            if (!(await requireOwner())) return;
             const name = val('cat-name');
             if (!name) {
                 try { statusDiv.innerText = '⚠️ Укажите название товара'; } catch (e) {}
@@ -808,6 +829,13 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
     function openForm(type) {
         const cfg = TYPES[type];
         if (!cfg) return;
+        if (type === 'incassation' && getMode() === 'foreman') return;
+        if (type === 'sell' && getMode() !== 'foreman') {
+            try { statusDiv.innerText = 'Продажа в Торговле и Баре — через кассу'; } catch (e) {}
+            window.alvAlert('В Торговле и Баре продажа проводится через кассу: чек, скидки, сдача и возврат.',
+                { title: 'Касса', danger: true });
+            return;
+        }
         activeType = type;
 
         const overlay = document.createElement('div');
@@ -947,6 +975,15 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         return rec;
     }
 
+    function stampFinanceComment(financeId, who) {
+        if (!financeId || !who) return;
+        const rec = financeData.find(function (r) { return String(r.id) === String(financeId); });
+        if (rec && String(rec.comment || '').indexOf(who) === -1) {
+            rec.comment = (rec.comment ? rec.comment + ' · ' : '') + who;
+            persistFin();
+        }
+    }
+
     function setFinanceAccount(financeId, account) {
         if (!financeId || !account) return;
         const rec = financeData.find(function (r) { return String(r.id) === String(financeId); });
@@ -962,6 +999,13 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
     function saveStaff(list) {
         try { localStorage.setItem(getStorageKey('staff'), JSON.stringify(list || [])); } catch (e) {}
     }
+    function ownerName() {
+        try { return String(localStorage.getItem(getStorageKey('owner_name')) || '').trim(); } catch (e) { return ''; }
+    }
+    function saveOwnerName(name) {
+        try { localStorage.setItem(getStorageKey('owner_name'), String(name || '').trim()); } catch (e) {}
+    }
+
     function ownerHash() {
         try {
             const raw = JSON.parse(localStorage.getItem(getStorageKey('owner_pin')));
@@ -1027,7 +1071,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         const type = activeType;
         if (!(await requireShift())) return;
         const who = currentCashier();
-        const stamp = who ? ' · ' + who : '';
+        const stamp = who ? ' · смена: ' + who : '';
         try {
             if (!window.WhCore) throw new Error('Модуль склада не загружен');
 
@@ -1050,7 +1094,10 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                 if (sale > 0) WhCore.updateItemMeta(item.id, { price: sale });
                 upsertCatalog({ name: name, unit: unit, category: category, buyPrice: buy, salePrice: sale || item.price || 0 });
                 const buyOp = WhCore.post({ itemId: item.id, type: 'in', qty: qty, unitCost: buy, paid: payMethod !== 'debt', source: 'operations', note: 'Операции' + stamp });
-                if (buyOp && buyOp.financeId) setFinanceAccount(buyOp.financeId, payMethod);
+                if (buyOp && buyOp.financeId) {
+                    setFinanceAccount(buyOp.financeId, payMethod);
+                    stampFinanceComment(buyOp.financeId, who);
+                }
 
                 const catRow = catalogFind(name);
                 if (catRow && catRow.barcode) syncBarcodeToWarehouse(name, catRow.barcode);
@@ -1071,20 +1118,30 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                 const qty = num('op-qty');
                 const unit = val('op-unit') || '';
                 const sale = num('op-sale');
+                const sellMethod = val('op-method') || 'cash';
                 if (!name || !(qty > 0) || !(sale > 0)) throw new Error('Укажите товар, количество и цену');
                 const item = WhCore.findByName(name, unit) || WhCore.findByName(name);
                 if (!item) throw new Error('Товар не найден на складе');
-                WhCore.post({ itemId: item.id, type: 'sale', qty: qty, salePrice: sale, source: 'operations', note: 'Операции' + stamp });
+                const sellOp = WhCore.post({ itemId: item.id, type: 'sale', qty: qty, salePrice: sale, source: 'operations', note: 'Операции' + stamp });
+                if (sellOp && sellOp.financeId) {
+                    setFinanceAccount(sellOp.financeId, sellMethod);
+                    stampFinanceComment(sellOp.financeId, who);
+                }
+                recordShiftMovement('income', sellMethod, qty * sale);
+                renderShiftBlock();
 
             } else if (type === 'pay' || type === 'receive' || type === 'salary') {
                 let category = val('op-category') || (type === 'salary' ? 'Зарплата' : 'Прочее');
                 const amount = num('op-amount');
-                const method = val('op-method') || 'cash';
+                let method = val('op-method') || 'cash';
                 let comment = val('op-comment');
                 let bucket = 'work';
                 if (!(amount > 0)) throw new Error('Укажите сумму');
 
                 const supPay = val('op-supplier');
+                if (type === 'pay' && /поставщ/i.test(category) && !supPay) {
+                    throw new Error('Выберите поставщика');
+                }
                 if (type === 'pay' && supPay) {
                     const sup = loadSuppliers().find(function (x) { return String(x.id) === String(supPay); });
                     category = 'Оплата поставщику';
@@ -1092,7 +1149,30 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                     comment = (sup ? sup.name : 'Поставщик') + (comment ? ' · ' + comment : '');
                 }
 
-                const finRec = addFinanceRecord(type === 'receive' ? 'income' : 'expense', category, amount, comment + stamp, bucket, method);
+                const isIncass = type === 'pay' && /инкассац/i.test(category);
+                if (isIncass) {
+                    method = 'cash';
+                    const to = val('op-inc-to') || 'bank';
+                    const by = val('op-inc-by') || 'staff';
+                    const toLabel = to === 'safe' ? 'в сейф' : (to === 'owner' ? 'владельцу' : 'в банк');
+                    const byLabel = by === 'owner' ? 'владелец' : 'сотрудник';
+                    comment = (comment ? comment + ' · ' : '') + 'Инкассация ' + toLabel + ' · провёл: ' + byLabel;
+                    if (to === 'safe' && amount > 0) {
+                        const list = loadTransfers();
+                        list.push({
+                            id: 'tr_' + Date.now(),
+                            ts: new Date().toISOString(),
+                            dir: 'in',
+                            amount: amount,
+                            note: 'Инкассация',
+                            cashier: currentCashier()
+                        });
+                        saveTransfers(list);
+                    }
+                }
+
+                const isCapitalCat = isIncass || /внесение владельца|изъятие владельца/i.test(category);
+                const finRec = addFinanceRecord(type === 'receive' ? 'income' : 'expense', category, amount, comment + stamp, bucket, method, isCapitalCat);
                 if (method !== 'safe') {
                     recordShiftMovement(type === 'receive' ? 'income' : 'expense', method, amount);
                 }
@@ -1118,6 +1198,47 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                     recordShiftMovement(isIn ? 'income' : 'expense', method, amount);
                     renderShiftBlock();
                 }
+                renderCashBlock();
+                renderSafeBlock();
+                renderProfitBlock();
+
+            } else if (type === 'incassation') {
+                const amount = num('op-amount');
+                if (!(amount > 0)) throw new Error('Укажите сумму');
+
+                const to = val('op-inc-to') || 'bank';
+                const by = val('op-inc-by') || 'staff';
+                const accept = val('op-inc-accept');
+                const bag = val('op-inc-bag');
+                const note = val('op-comment');
+                const owner = ownerName();
+
+                const whoLabel = by === 'owner'
+                    ? ('владелец' + (owner ? ' ' + owner : ''))
+                    : ('смена' + (who ? ' ' + who : ''));
+
+                const toLabel = to === 'safe' ? 'в сейф' : (to === 'owner' ? 'владельцу' : 'в банк');
+                let full = 'Инкассация ' + toLabel + ' · сдал: ' + whoLabel;
+                if (accept) full += ' · принял: ' + accept;
+                if (bag) full += ' · ' + (/^№/.test(bag) ? bag : '№-' + bag);
+                if (note) full += ' · ' + note;
+
+                if (to === 'safe') {
+                    const list = loadTransfers();
+                    list.push({
+                        id: 'tr_' + Date.now(),
+                        ts: new Date().toISOString(),
+                        dir: 'in',
+                        amount: amount,
+                        note: 'Инкассация',
+                        cashier: who
+                    });
+                    saveTransfers(list);
+                }
+
+                addFinanceRecord('expense', 'Инкассация', amount, full, 'work', 'cash', true);
+                recordShiftMovement('expense', 'cash', amount);
+                renderShiftBlock();
                 renderCashBlock();
                 renderSafeBlock();
                 renderProfitBlock();
@@ -1174,11 +1295,14 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                 const labels = { in: 'Купил', out: 'Списал', sale: 'Продал', return: 'Возврат', adjust: 'Инвентаризация' };
                 let amount = f ? Number(f.amount) || 0 : 0;
                 if (!f) amount = Math.abs(Number(o.qty) || 0) * (Number(o.unitCost) || 0);
+                const noteStr = String(o.note || '');
+                const who = noteStr.indexOf('·') !== -1 ? noteStr.split('·').pop().trim() : '';
                 rows.push({
                     kind: 'stock',
                     date: o.ts || 0,
                     title: o.name || 'Товар',
-                    sub: (labels[o.type] || o.type) + ' · ' + Math.abs(Number(o.qty) || 0) + ' ' + (o.unit || ''),
+                    sub: (labels[o.type] || o.type) + ' · ' + Math.abs(Number(o.qty) || 0) + ' ' + (o.unit || '') +
+                        (who ? ' · ' + who : ''),
                     amount: amount,
                     color: o.type === 'in' ? '#2ea8ff' : (o.type === 'sale' || o.type === 'return' ? '#00ff88' : '#ffd54a'),
                     icon: o.type === 'in' ? '📦' : (o.type === 'sale' ? '💰' : '📤')
@@ -1546,6 +1670,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 
     window.alvOwnerCheck = function () { return requireOwner(); };
     window.alvCurrentCashier = function () { try { return currentCashier(); } catch (e) { return ''; } };
+    window.alvRequireShift = function () { return requireShift(); };
 
     window.alvAlert = function (message, opts) {
         opts = opts || {};
@@ -1893,8 +2018,10 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
             });
             persistFin();
 
+            const saleCashier = (activeShift() && activeShift().cashier) ? activeShift().cashier : '';
             const finRec = addFinanceRecord('income', 'Розница', total,
-                'Чек ' + saleId + ' · ' + (method === 'cash' ? 'наличные' : 'карта'), 'materials', method);
+                'Чек ' + saleId + ' · ' + (method === 'cash' ? 'наличные' : 'карта') +
+                (saleCashier ? ' · ' + saleCashier : ''), 'materials', method);
 
             shiftId = recordShiftSale(method, total);
 
@@ -2935,17 +3062,60 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 
     function monthProfit() {
         const now = new Date();
-        let income = 0, expense = 0;
+        let revenue = 0, opex = 0, cogs = 0;
+
         (typeof financeData !== 'undefined' ? financeData : []).forEach(function (r) {
             if (!r || r.voided || r.capital) return;
             const d = new Date(r.date || r.ts || 0);
             if (isNaN(d)) return;
             if (d.getFullYear() !== now.getFullYear() || d.getMonth() !== now.getMonth()) return;
+
             const a = Number(r.amount) || 0;
-            if (r.type === 'income') income += a;
-            else if (r.type === 'expense') expense += a;
+            if (r.type === 'income') { revenue += a; return; }
+
+            if (r.category === 'Возврат') { revenue -= a; return; }
+
+            const cat = String(r.category || '');
+            const purchase = r.bucket === 'materials' || cat === 'Склад' ||
+                cat === 'Закупка товара' || cat === 'Закупка бара' || cat === 'Продукты';
+            if (!purchase) opex += a;
         });
-        return { income: income, expense: expense, profit: income - expense };
+
+        try {
+            if (window.WhCore) {
+                WhCore.getOps().forEach(function (o) {
+                    if (!o || o.status === 'voided' || o.type !== 'sale') return;
+                    const d = new Date(o.ts);
+                    if (isNaN(d) || d.getFullYear() !== now.getFullYear() || d.getMonth() !== now.getMonth()) return;
+                    cogs += Math.abs(Number(o.qty) || 0) * (Number(o.unitCost) || 0);
+                });
+            }
+        } catch (e) {}
+
+        return {
+            income: revenue,
+            expense: cogs + opex,
+            profit: revenue - cogs - opex,
+            cogs: cogs,
+            opex: opex
+        };
+    }
+
+    function cardBalance() {
+        let b = 0;
+        (typeof financeData !== 'undefined' ? financeData : []).forEach(function (r) {
+            if (!r || r.voided || r.account !== 'card') return;
+            b += (r.type === 'income' ? 1 : -1) * (Number(r.amount) || 0);
+        });
+        return Math.round(b * 100) / 100;
+    }
+
+    function renderCardBlock() {
+        const el = document.getElementById('ops-card-val');
+        if (!el) return;
+        const b = cardBalance();
+        el.textContent = money(b);
+        el.style.color = b < 0 ? '#ff6b6b' : '#9fe8ff';
     }
 
     function renderProfitBlock() {
@@ -2954,7 +3124,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         const p = monthProfit();
         el.textContent = money(p.profit);
         el.style.color = p.profit < 0 ? '#ff6b6b' : '#00ff88';
-        el.title = 'выручка ' + money(p.income) + ' · расходы ' + money(p.expense);
+        el.title = 'выручка ' + money(p.income) + ' · себестоимость ' + money(p.cogs) + ' · расходы ' + money(p.opex);
     }
 
     function openTransferDialog() {
@@ -3106,6 +3276,13 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         const show = mode === 'foreman'
             ? ['settings', 'smeta', 'finance', 'reminders', 'diary', 'warehouse', 'reports']
             : ['settings', 'operations', 'warehouse', 'finance'];
+
+        document.querySelectorAll('[data-op="sell"]').forEach(function (btn) {
+            btn.style.display = mode === 'foreman' ? '' : 'none';
+        });
+        document.querySelectorAll('[data-op="incassation"]').forEach(function (btn) {
+            btn.style.display = mode === 'foreman' ? 'none' : '';
+        });
 
         document.querySelectorAll('.radial-btn[data-id]').forEach(function (btn) {
             const id = btn.getAttribute('data-id');
@@ -3311,11 +3488,25 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
             (ownerHash() ? 'задан' : 'не задан') + '</div>' +
             '<button type="button" id="ops-owner-btn" style="width:100%;padding:11px;border-radius:10px;' +
             'border:1px solid #555;background:#1b1b21;color:#cfd8de;font-size:13px;font-weight:700;">' +
-            (ownerHash() ? 'Сменить PIN владельца' : 'Задать PIN владельца') + '</button></div>';
+            (ownerHash() ? 'Сменить PIN владельца' : 'Задать PIN владельца') + '</button>' +
+            '<div style="margin-top:12px;">' +
+            '<div style="font-size:12px;color:#9fe8ff;margin-bottom:6px;">Имя владельца</div>' +
+            '<div style="display:flex;gap:8px;">' +
+            '<input id="ops-owner-name" type="text" value="' + esc(ownerName()) + '" placeholder="Напишите своё имя" ' +
+            'style="flex:1;min-width:0;padding:10px;border-radius:10px;border:1px solid #2e4a5a;background:#0f1418;color:#fff;font-size:14px;">' +
+            '<button type="button" id="ops-owner-name-save" style="padding:10px 14px;border-radius:10px;border:1px solid #00c2ff;' +
+            'background:#0d2a33;color:#00e0ff;font-size:13px;font-weight:700;">Сохранить</button>' +
+            '</div></div></div>';
         container.appendChild(card);
         card.querySelector('#ops-staff-add').onclick = addStaffMember;
         const ownerBtn = card.querySelector('#ops-owner-btn');
         if (ownerBtn) ownerBtn.onclick = changeOwnerPin;
+        const nameBtn = card.querySelector('#ops-owner-name-save');
+        if (nameBtn) nameBtn.onclick = function () {
+            const inp = document.getElementById('ops-owner-name');
+            saveOwnerName(inp ? inp.value : '');
+            try { statusDiv.innerText = 'Имя владельца сохранено'; } catch (e) {}
+        };
         card.querySelectorAll('[data-del-staff]').forEach(function (b) {
             b.onclick = function () { removeStaffMember(b.getAttribute('data-del-staff')); };
         });
@@ -3521,6 +3712,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         updateOpsButtons();
         renderSupplierBlock();
         renderCashBlock();
+        renderCardBlock();
         renderSafeBlock();
         renderProfitBlock();
 

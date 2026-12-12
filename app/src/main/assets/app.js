@@ -1388,11 +1388,28 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 });
 
+function migrateFinanceAccounts() {
+    const flag = getStorageKey('finance_accounts_v2');
+    try { if (localStorage.getItem(flag) === '1') return; } catch (e) {}
+    let changed = false;
+    (financeData || []).forEach(function (r) {
+        if (!r || r.voided || r.account) return;
+        const c = String(r.comment || '').toLowerCase();
+        r.account = c.indexOf('карта') !== -1 || c.indexOf('card') !== -1 ? 'card' : 'cash';
+        changed = true;
+    });
+    if (changed) {
+        try { localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData)); } catch (e) {}
+    }
+    try { localStorage.setItem(flag, '1'); } catch (e) {}
+}
+
 function loadObjectData() {
     currentEstimate = JSON.parse(localStorage.getItem(getStorageKey('estimate')))  || [];
     financeData     = JSON.parse(localStorage.getItem(getStorageKey('finance')))   || [];
 
     if (!Array.isArray(financeData)) financeData = [];
+    try { migrateFinanceAccounts(); } catch (e) {}
 
         let financeLabelsChanged = false;
         financeData.forEach(r => {
@@ -5403,6 +5420,57 @@ function refreshWhUnitOptions(baseUnit, conversions) {
 }
 
 /* ---------- Рендер склада ---------- */
+function warehouseSuppliers() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(getStorageKey('suppliers')));
+        return Array.isArray(raw) ? raw : [];
+    } catch (e) { return []; }
+}
+
+function ensureWarehouseSupplierField() {
+    const btn = document.getElementById('add-wh-btn');
+    if (!btn) return;
+
+    let sel = document.getElementById('wh-supplier');
+    if (!sel) {
+        const wrap = document.createElement('div');
+        wrap.className = 'input-wrapper';
+        wrap.id = 'wh-supplier-wrap';
+        wrap.style.marginTop = '10px';
+        wrap.innerHTML = '<select id="wh-supplier"></select><label>Поставщик</label>';
+        const actions = btn.parentNode;
+        actions.parentNode.insertBefore(wrap, actions);
+        sel = document.getElementById('wh-supplier');
+        sel.addEventListener('change', async function () {
+            if (sel.value !== '__new__') return;
+            const name = await window.alvPrompt('Название поставщика', '', { title: 'Новый поставщик' });
+            if (!name || !String(name).trim()) { sel.value = ''; return; }
+            const list = warehouseSuppliers();
+            const clean = String(name).trim();
+            let sup = list.find(function (x) { return String(x.name || '').toLowerCase() === clean.toLowerCase(); });
+            if (!sup) {
+                sup = { id: 'sup_' + Date.now(), name: clean, phone: '' };
+                list.push(sup);
+                try { localStorage.setItem(getStorageKey('suppliers'), JSON.stringify(list)); } catch (e) {}
+            }
+            ensureWarehouseSupplierField();
+            sel.value = sup.id;
+        });
+    }
+
+    const prev = sel.value;
+    const list = warehouseSuppliers().slice().sort(function (a, b) {
+        return String(a.name || '').localeCompare(String(b.name || ''), 'ru');
+    });
+    sel.innerHTML = '<option value="">— не выбран —</option>' +
+        list.map(function (x) {
+            return '<option value="' + String(x.id).replace(/"/g, '&quot;') + '">' +
+                String(x.name || '').replace(/</g, '&lt;') + '</option>';
+        }).join('') +
+        '<option value="__new__">＋ Новый поставщик</option>';
+    if (prev && prev !== '__new__') sel.value = prev;
+}
+
 function relabelMaterialsUI() {
     let mode = 'foreman';
     try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
@@ -5416,6 +5484,7 @@ function relabelMaterialsUI() {
 
 function renderWarehouse() {
     relabelMaterialsUI();
+    try { ensureWarehouseSupplierField(); } catch (e) {}
     syncWarehouseLinkToggle();
     if (window.WhCore) WhCore.migrate();
 
@@ -5574,12 +5643,14 @@ function toggleWarehouseCategory(cat) {
 }
 
 /* ---------- Движение количества ---------- */
-function changeWarehouseQty(id, delta) {
+async function changeWarehouseQty(id, delta) {
+    if (typeof window.alvRequireShift === 'function' && !(await window.alvRequireShift())) return;
     WhCore.openDialog(id, delta > 0 ? 'in' : 'out');
 }
 
 /* ---------- Удаление материала ---------- */
 async function deleteWarehouseItem(id) {
+    if (typeof window.alvOwnerCheck === 'function' && !(await window.alvOwnerCheck())) return;
     const item = WhCore.getItem(id);
     if (!item) return;
 
@@ -5612,7 +5683,8 @@ function toggleWarehouseTracking(id) {
 }
 
 /* ---------- Редактирование ---------- */
-function startEditWarehouse(id) {
+async function startEditWarehouse(id) {
+    if (typeof window.alvRequireShift === 'function' && !(await window.alvRequireShift())) return;
     const item = WhCore.getItem(id);
     if (!item) return;
 
@@ -5712,7 +5784,8 @@ function setWarehouseFilter(mode) {
 }
 
 /* ---------- Добавление материала (ручное) ---------- */
-function addWarehouseManual() {
+async function addWarehouseManual() {
+    if (typeof window.alvRequireShift === 'function' && !(await window.alvRequireShift())) return;
     const el = id => document.getElementById(id);
 
     const name = (el('wh-name') ? el('wh-name').value : '').trim();
@@ -5726,8 +5799,17 @@ function addWarehouseManual() {
     const salePrice = saleEl ? (parseFloat(String(saleEl.value).replace(',', '.')) || 0) : 0;
     const catEl = el('wh-category');
     const category = catEl ? catEl.value : 'Без категории';
+    const cashier = (typeof window.alvCurrentCashier === 'function') ? window.alvCurrentCashier() : '';
+    const stamp = cashier ? ' · смена: ' + cashier : '';
 
     if (!name) { logStatus('Ошибка: введите название материала'); return; }
+
+    const supSel = el('wh-supplier');
+    const supId = supSel ? supSel.value : '';
+    if (editingWarehouseId === null && !supId) {
+        await window.alvAlert('Выберите поставщика. Без него приход не сохраняется.', { title: 'Поставщик', danger: true });
+        return;
+    }
 
     try {
         if (editingWarehouseId !== null) {
@@ -5761,15 +5843,38 @@ function addWarehouseManual() {
             if (!item) item = WhCore.createItem({ name, unit, category, price: salePrice });
             else if (salePrice > 0) WhCore.updateItemMeta(item.id, { price: salePrice });
 
-            WhCore.post({
+            const recvOp = WhCore.post({
                 itemId: item.id,
                 type: 'in',
                 qty: qty,
                 unitCost: buyPrice,
                 paid: true,
-                note: 'Приход',
+                note: 'Приход' + stamp,
                 source: 'manual'
             });
+
+            if (recvOp && recvOp.financeId && cashier) {
+                try {
+                    const fin = JSON.parse(localStorage.getItem(getStorageKey('finance'))) || [];
+                    const rec = fin.find(function (f) { return String(f.id) === String(recvOp.financeId); });
+                    if (rec && String(rec.comment || '').indexOf(cashier) === -1) {
+                        rec.comment = (rec.comment ? rec.comment + ' · ' : '') + cashier;
+                        localStorage.setItem(getStorageKey('finance'), JSON.stringify(fin));
+                        if (typeof financeData !== 'undefined') financeData = fin;
+                    }
+                } catch (e) {}
+            }
+
+            if (supId) {
+                try {
+                    const items = WhCore.getItems();
+                    const it = items.find(function (x) { return String(x.id) === String(item.id); });
+                    if (it) {
+                        it.supplierId = supId;
+                        localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(items));
+                    }
+                } catch (e) {}
+            }
         }
 
         const setVal = (id, v) => { const e = el(id); if (e) e.value = v; };
@@ -6864,8 +6969,8 @@ window.addFinanceManual = async function () {
     const commentEl = document.getElementById('fin-comment');
     let comment = commentEl ? commentEl.value.trim() : '';
     const cashier = (typeof window.alvCurrentCashier === 'function') ? window.alvCurrentCashier() : '';
-    if (cashier && comment.indexOf('· ' + cashier) === -1) {
-        comment = (comment ? comment + ' · ' : '') + cashier;
+    if (cashier && comment.indexOf('смена: ' + cashier) === -1) {
+        comment = (comment ? comment + ' · ' : '') + 'смена: ' + cashier;
     }
 
     const amountRaw = document.getElementById('fin-amount').value;
@@ -7100,6 +7205,17 @@ function applyFinanceMode() {
         });
     }
 
+    if (info.mode !== 'foreman') {
+        const data = loadFinanceSubcats();
+        if (!data.work.some(function (c) { return String(c).toLowerCase() === 'инкассация'; })) {
+            data.work.push('Инкассация');
+            saveFinanceSubcats(data);
+            const types = loadFinanceCatTypes();
+            types[financeCatTypeKey('work', 'Инкассация')] = 'expense';
+            saveFinanceCatTypes(types);
+        }
+    }
+
     const seedKey = 'finance_seeded_v1_' + info.mode;
     let seeded = false;
     try { seeded = localStorage.getItem(seedKey) === '1'; } catch (e) {}
@@ -7173,12 +7289,25 @@ function renderFinance() {
 
     const fmtRub = n => (n < 0 ? '−' : '') + Math.abs(Math.round(n)).toLocaleString('ru-RU') + ' ' + currencySymbol();
     let monthIncome = 0, monthExpense = 0, monthRevenue = 0, monthCost = 0;
+    let cashIn = 0, cashOut = 0, cardIn = 0, cardOut = 0;
     const catSums = {};
     monthItems.forEach(item => {
         if (item.isMovement) return;
-        if (item.type === 'expense') { monthExpense += item.amount; catSums[item.category] = (catSums[item.category] || 0) + item.amount; }
-        else if (item.type === 'sale') { monthRevenue += item.amount || 0; monthCost += item.cost || 0; }
-        else { monthIncome += item.amount; }
+        const acc = item.account || 'cash';
+        const amount = Number(item.amount) || 0;
+        if (item.type === 'expense') {
+            monthExpense += amount;
+            catSums[item.category] = (catSums[item.category] || 0) + amount;
+            if (acc === 'card') cardOut += amount;
+            else if (acc === 'cash') cashOut += amount;
+        } else if (item.type === 'sale') {
+            monthRevenue += amount;
+            monthCost += item.cost || 0;
+        } else {
+            monthIncome += amount;
+            if (acc === 'card') cardIn += amount;
+            else if (acc === 'cash') cashIn += amount;
+        }
     });
 
     const monthNet = monthIncome + monthRevenue - monthExpense;
@@ -7190,33 +7319,46 @@ function renderFinance() {
     const topCats = Object.entries(catSums).sort((a, b) => b[1] - a[1]).slice(0, 3);
     const maxCat = topCats.length ? topCats[0][1] : 0;
 
+    const cashNet = cashIn - cashOut;
+    const cardNet = cardIn - cardOut;
+    const moneyNet = cashNet + cardNet;
+
+    const accRow = (label, inn, outt, net, color) => `
+        <div style="background:#0f171b;border:1px solid #1d2a31;border-radius:12px;padding:11px 12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span style="color:${color};font-size:12px;font-weight:700;">${label}</span>
+                <b style="color:${net < 0 ? '#ff6b6b' : color};font-size:15px;">${net >= 0 ? '+' : ''}${fmtRub(net)}</b>
+            </div>
+            <div style="display:flex;gap:12px;margin-top:6px;font-size:11px;color:#8a949c;">
+                <span>приход <b style="color:#00ff88;">+${fmtRub(inn)}</b></span>
+                <span>расход <b style="color:#ff6b6b;">−${fmtRub(outt)}</b></span>
+            </div>
+        </div>`;
+
     const summaryHtml = `
     <div style="background:linear-gradient(135deg,#1a2a33,#0d1a20);border:1px solid #00c2ff;border-radius:16px;padding:16px;margin-bottom:16px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-            <button onclick="financeMonthShift(-1)" style="background:#111;border:1px solid #00c2ff;color:#00c2ff;border-radius:8px;padding:4px 10px;cursor:pointer;font-size:12px;">‹</button>
-            <div style="color:#888;font-size:12px;letter-spacing:0.5px;">СВОДКА ЗА ${MONTH_NAMES[sel.month].toUpperCase()} ${sel.year}</div>
-            <button onclick="financeMonthShift(1)" style="background:#111;border:1px solid #00c2ff;color:#00c2ff;border-radius:8px;padding:4px 10px;cursor:pointer;font-size:12px;">›</button>
+            <button onclick="financeMonthShift(-1)" style="background:#111;border:1px solid #00c2ff;color:#00c2ff;border-radius:8px;padding:6px 12px;cursor:pointer;font-size:14px;">‹</button>
+            <div style="color:#888;font-size:12px;letter-spacing:0.5px;">${MONTH_NAMES[sel.month].toUpperCase()} ${sel.year}</div>
+            <button onclick="financeMonthShift(1)" style="background:#111;border:1px solid #00c2ff;color:#00c2ff;border-radius:8px;padding:6px 12px;cursor:pointer;font-size:14px;">›</button>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
-            <div style="background:rgba(0,255,136,0.06);border-radius:12px;padding:10px 12px;">
-                <div style="color:#666;font-size:11px;">Приход (деньги)</div>
-                <div style="color:#00ff88;font-size:17px;font-weight:bold;margin-top:2px;">+${fmtRub(monthIncome)}</div>
-            </div>
-            <div style="background:rgba(255,68,68,0.06);border-radius:12px;padding:10px 12px;">
-                <div style="color:#666;font-size:11px;">Расход (деньги)</div>
-                <div style="color:#ff4444;font-size:17px;font-weight:bold;margin-top:2px;">−${fmtRub(monthExpense)}</div>
-            </div>
+
+        <div style="display:grid;gap:8px;">
+            ${accRow('НАЛИЧНЫЕ', cashIn, cashOut, cashNet, '#ffd54a')}
+            ${accRow('КАРТА', cardIn, cardOut, cardNet, '#9fe8ff')}
         </div>
-        <div style="background:rgba(0,194,255,0.1);border:1px solid rgba(0,194,255,0.3);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+
+        <div style="background:rgba(0,194,255,0.1);border:1px solid rgba(0,194,255,0.3);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
             <div>
-                <div style="color:#888;font-size:11px;">ИТОГ ЗА МЕСЯЦ (Денежный поток)</div>
-                <div style="color:${monthNet >= 0 ? '#00ff88' : '#ff4444'};font-size:20px;font-weight:bold;margin-top:2px;">${monthNet >= 0 ? '+' : ''}${fmtRub(monthNet)}</div>
+                <div style="color:#888;font-size:11px;">ИЗМЕНЕНИЕ ЗА МЕСЯЦ</div>
+                <div style="color:${moneyNet >= 0 ? '#00ff88' : '#ff4444'};font-size:20px;font-weight:bold;margin-top:2px;">${moneyNet >= 0 ? '+' : ''}${fmtRub(moneyNet)}</div>
+            </div>
+            <div style="text-align:right;font-size:11px;color:#8a949c;">
+                приход <b style="color:#00ff88;">+${fmtRub(monthIncome)}</b><br>
+                расход <b style="color:#ff6b6b;">−${fmtRub(monthExpense)}</b>
             </div>
         </div>
-        <div style="color:#666;font-size:11px;margin:10px 0 4px;">Расход съел ${monthPct}% прихода</div>
-        <div style="background:#111;border-radius:6px;height:8px;overflow:hidden;">
-            <div style="width:${monthPct}%;height:100%;background:${barColor};transition:width 0.3s;"></div>
-        </div>
+
         ${topCats.length ? `
         <div style="margin-top:12px;">
             ${topCats.map(([cat, sum]) => `
@@ -8973,7 +9115,8 @@ window.savePriceMaterialFromWarehouse = function (name, price, unit, salePrice) 
     persistPriceMaterials();
     if (typeof renderPriceMaterials === 'function') renderPriceMaterials();
 };
-window.addPriceMaterial = function () {
+window.addPriceMaterial = async function () {
+    if (typeof window.alvOwnerCheck === 'function' && !(await window.alvOwnerCheck())) return;
     loadPriceMaterials();
     const name  = document.getElementById('pm-name').value.trim();
     const price = parseFloat(document.getElementById('pm-price').value);
@@ -9002,6 +9145,7 @@ window.addPriceMaterial = function () {
     if (catEl) catEl.value = '';
 };
 window.deletePriceMaterial = async function (id) {
+    if (typeof window.alvOwnerCheck === 'function' && !(await window.alvOwnerCheck())) return;
     if (!(await window.alvConfirm('Удалить этот материал из базы?', { title: 'Справочник материалов', ok: 'Удалить' }))) return;
     loadPriceMaterials();
     priceMaterials = priceMaterials.filter(m => m.id !== id);
@@ -9729,15 +9873,31 @@ function renderFinanceWindows() {
     try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
 
     if (mode !== 'foreman') {
-        let revenue = 0, expenses = 0;
+        let revenue = 0, opex = 0, purchases = 0, cogs = 0;
         (financeData || []).forEach(function (r) {
             if (!r || r.voided || r.capital) return;
             const a = Number(r.amount) || 0;
-            if (r.type === 'income') revenue += a;
-            else if (r.type === 'expense') expenses += a;
+            const cat = String(r.category || '');
+            if (r.type === 'income') { revenue += a; return; }
+            if (r.type !== 'expense') return;
+            if (cat === 'Возврат') { revenue -= a; return; }
+            const isPurchase = r.bucket === 'materials' || cat === 'Склад' ||
+                cat === 'Закупка товара' || cat === 'Закупка бара' || cat === 'Продукты';
+            if (isPurchase) purchases += a;
+            else opex += a;
         });
+
+        try {
+            if (window.WhCore) {
+                WhCore.getOps().forEach(function (o) {
+                    if (!o || o.status === 'voided' || o.type !== 'sale') return;
+                    cogs += Math.abs(Number(o.qty) || 0) * (Number(o.unitCost) || 0);
+                });
+            }
+        } catch (e) {}
+
         const stock = Number(b.matProfit) || 0;
-        const profit = revenue - expenses;
+        const profit = revenue - cogs - opex;
         const purchaseLabel = mode === 'bar' ? 'ЗАКУПКА БАРА' : 'ЗАКУПКА ТОВАРА';
 
         const card = function (label, value, color) {
@@ -9753,8 +9913,8 @@ function renderFinanceWindows() {
                 '<div style="font-size:22px;font-weight:800;color:#c8f7dd">' + fmtMoney(revenue) + '</div>' +
             '</div>' +
             '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
-                card(purchaseLabel, w.purchases, '#2ea8ff') +
-                card('РАСХОДЫ', expenses, '#ff8a8a') +
+                card(purchaseLabel, purchases, '#2ea8ff') +
+                card('РАСХОДЫ', opex, '#ff8a8a') +
             '</div>' +
             '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">' +
                 card('ОСТАТОК СКЛАДА', stock, '#2ea8ff') +
