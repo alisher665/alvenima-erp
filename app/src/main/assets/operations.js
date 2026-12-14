@@ -311,6 +311,8 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
 .cash-pay button{min-height:56px;padding:16px;border-radius:11px;border:none;font-size:15px;font-weight:800;cursor:pointer;}
 .cash-pay .cash{background:#00ff88;color:#001b0d;}
 .cash-pay .card{background:#00c2ff;color:#001018;}
+.cash-receipt-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+.cash-receipt-actions button{min-height:52px;padding:10px 4px;border-radius:11px;border:1px solid #2e4a5a;background:#12212a;color:#9fe8ff;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap;}
 .cash-status{min-height:18px;font-size:12px;color:#ffd54a;text-align:center;margin-top:8px;}
 .cash-empty{text-align:center;color:#667;font-size:12px;padding:14px 0;}
 .tab-row{display:flex;align-items:center;gap:10px;padding:15px 14px;border-radius:14px;background:#141414;border:1px solid #2e4a5a;margin-bottom:8px;cursor:pointer;}
@@ -319,7 +321,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
 .tab-row .title{font-size:14px;font-weight:800;color:#fff;}
 .tab-row .sub{font-size:11px;color:#8a949c;margin-top:3px;}
 .tab-row .sum{font-size:14px;font-weight:800;color:#00ff88;white-space:nowrap;}
-@media (max-width:380px){.ops-wrap{padding-left:12px;padding-right:12px;}.ops-quick button{font-size:11px;padding:8px 4px;}.ops-quick button .ico{font-size:26px;}.ops-balance{grid-template-columns:repeat(3,1fr);}.ops-balance .value{font-size:11px;}.cash-pay button{font-size:14px;padding:14px;}}
+@media (max-width:380px){.ops-wrap{padding-left:12px;padding-right:12px;}.ops-quick button{font-size:11px;padding:8px 4px;}.ops-quick button .ico{font-size:26px;}.ops-balance{grid-template-columns:repeat(3,1fr);}.ops-balance .value{font-size:11px;}.cash-pay button{font-size:14px;padding:14px;}.cash-receipt-actions button{font-size:11px;padding:9px 2px;}}
 `;
         document.head.appendChild(st);
     }
@@ -1443,6 +1445,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
     let currentTable = null;
     let mainCart = [];
     let mainDiscount = 0;
+    let cashSavedReceipt = null;
 
     function copyCart(list) {
         return (list || []).map(function (l) {
@@ -1461,6 +1464,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
     // Стол — это отдельная касса. Обычный чек откладывается на время
     // работы со столом и возвращается, когда стол закрыт.
     function enterTabMode(tab) {
+        dropCashSavedReceipt();
         if (!activeTabId) {
             mainCart = copyCart(cashCart);
             mainDiscount = Number(cashDiscount) || 0;
@@ -1483,6 +1487,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
     }
 
     function exitTabMode(save) {
+        dropCashSavedReceipt();
         if (!activeTabId) return;
         if (save !== false) syncActiveTab();
         activeTabId = null;
@@ -1520,6 +1525,11 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         <button type="button" class="cash" data-pay="cash">Наличными</button>
         <button type="button" class="card" data-pay="card">Картой</button>
     </div>
+    <div class="cash-receipt-actions" id="cash-receipt-actions" style="display:none;">
+        <button type="button" id="cash-print-receipt">🖨 Печать</button>
+        <button type="button" id="cash-save-receipt">📄 PDF</button>
+        <button type="button" id="cash-share-receipt">📤 Поделиться</button>
+    </div>
     <div class="cash-actions">
         <button type="button" class="ops-receipts cash-hold-btn" id="cash-hold">Отложить на стол №…</button>
         <button type="button" class="ops-receipts cash-tabs-btn" id="cash-tabs" aria-label="Открытые столы">
@@ -1532,6 +1542,8 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         document.body.appendChild(view);
 
         view.querySelector('#cash-back').onclick = function () {
+            dropCashSavedReceipt();
+            setCashStatus('');
             exitTabMode(true);
             switchView('operations');
         };
@@ -1545,6 +1557,25 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
                 else completeSale(m);
             };
         });
+        const cashPrintBtn = view.querySelector('#cash-print-receipt');
+        if (cashPrintBtn) cashPrintBtn.onclick = function () {
+            if (!cashSavedReceipt) return;
+            printReceipt(cashSavedReceipt);
+        };
+        const cashSaveBtn = view.querySelector('#cash-save-receipt');
+        if (cashSaveBtn) cashSaveBtn.onclick = async function () {
+            if (!cashSavedReceipt || this.disabled) return;
+            this.disabled = true;
+            try { await saveReceiptPdf(cashSavedReceipt); }
+            finally { this.disabled = false; }
+        };
+        const cashShareBtn = view.querySelector('#cash-share-receipt');
+        if (cashShareBtn) cashShareBtn.onclick = async function () {
+            if (!cashSavedReceipt || this.disabled) return;
+            this.disabled = true;
+            try { await shareReceiptPdf(cashSavedReceipt); }
+            finally { this.disabled = false; }
+        };
         view.querySelector('#cash-hold').onclick = holdCart;
         const cashTabsBtn = view.querySelector('#cash-tabs');
         if (cashTabsBtn) cashTabsBtn.onclick = openTabs;
@@ -1623,6 +1654,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
                 v = isFinite(v) ? Math.max(0, Math.min(100, v)) : 0;
                 l.discount = v;
             });
+            dropCashSavedReceipt();
             overlay.remove();
             renderCashCart();
         };
@@ -1800,6 +1832,20 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         if (el) el.textContent = text || '';
     }
 
+    function updateCashPayUI() {
+        const pay = document.querySelector('#view-cash .cash-pay');
+        const actions = document.getElementById('cash-receipt-actions');
+        if (pay) pay.style.display = (cashSavedReceipt && !cashCart.length) ? 'none' : '';
+        if (actions) actions.style.display = cashSavedReceipt ? 'grid' : 'none';
+    }
+
+    function dropCashSavedReceipt() {
+        if (!cashSavedReceipt) return false;
+        cashSavedReceipt = null;
+        updateCashPayUI();
+        return true;
+    }
+
     function renderCashProducts(query) {
         const box = document.getElementById('cash-products');
         if (!box) return;
@@ -1883,6 +1929,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
             return;
         }
         line.qty += 1;
+        dropCashSavedReceipt();
         setCashStatus('');
         renderCashCart();
     }
@@ -1926,6 +1973,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         const t = document.getElementById('cash-total');
         if (t) t.textContent = money(total);
         syncActiveTab();
+        updateCashPayUI();
         try {
             renderCashProducts(document.getElementById('cash-search') ? document.getElementById('cash-search').value : '');
         } catch (e) {}
@@ -1943,6 +1991,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         } else {
             line.qty = next;
         }
+        dropCashSavedReceipt();
         setCashStatus('');
         renderCashCart();
     }
@@ -2129,7 +2178,9 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
                 cashCart = [];
                 cashDiscount = 0;
             }
+            cashSavedReceipt = receipt;
             renderCashCart();
+            updateCashPayUI();
             updateHoldLabel();
             setCashStatus('✅ Чек №' + receipt.number + ' на ' + money(total) + ' сохранён');
             renderCashProducts(document.getElementById('cash-search') ? document.getElementById('cash-search').value : '');
@@ -2194,6 +2245,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         if (activeTabId) {
             const table = currentTable;
             syncActiveTab();
+            dropCashSavedReceipt();
             exitTabMode(false);
             renderCashProducts(document.getElementById('cash-search') ? document.getElementById('cash-search').value : '');
             updateOpsButtons();
@@ -2234,6 +2286,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         cashDiscount = 0;
         activeTabId = null;
         currentTable = null;
+        dropCashSavedReceipt();
         renderCashCart();
         updateOpsButtons();
         updateHoldLabel();
@@ -2518,6 +2571,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
     }
 
     function repeatReceipt(receipt) {
+        dropCashSavedReceipt();
         cashCart = [];
         (receipt.items || []).forEach(function (it) {
             const live = cashItems().find(function (x) { return String(x.id) === String(it.id); });
@@ -2886,8 +2940,17 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         let text = receiptText(receipt);
         if (typeof window.sanitizePrinterText === 'function') text = window.sanitizePrinterText(text);
         if (typeof window.wrapPrinterText === 'function') text = window.wrapPrinterText(text, width);
-        window.AndroidApp.printReceipt(text, addr);
-        try { statusDiv.innerText = '🖨 Чек отправлен на печать'; } catch (e) {}
+        const send = function () {
+            window.onReceiptPrintResult = function (ok, message) {
+                try {
+                    statusDiv.innerText = ok ? '🖨 Чек отправлен на печать' : '⚠️ ' + (message || 'Ошибка печати');
+                } catch (e) {}
+            };
+            try { statusDiv.innerText = '🖨 Отправляем на печать…'; } catch (e) {}
+            window.AndroidApp.printReceipt(text, addr);
+        };
+        if (typeof window.ensurePrinterPermission === 'function') window.ensurePrinterPermission(send);
+        else send();
     }
 
     async function saveReceiptPdf(receipt) {
@@ -3589,6 +3652,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         mainCart = [];
         cashDiscount = 0;
         mainDiscount = 0;
+        cashSavedReceipt = null;
         activeTabId = null;
         currentTable = null;
 

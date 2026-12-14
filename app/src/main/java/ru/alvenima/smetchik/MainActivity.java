@@ -1234,6 +1234,17 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public String getAppVersion() {
+            try {
+                String v = getPackageManager()
+                        .getPackageInfo(getPackageName(), 0).versionName;
+                return v == null ? "" : v;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
         public boolean isDebugBuild() {
             try {
                 return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;

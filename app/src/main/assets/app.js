@@ -441,10 +441,46 @@ window.refreshPrinterList = function () {
     }
     setTimeout(doRefreshPrinterList, 600);
 };
+var printerPendingAction = null;
+function printerHasPermission() {
+    try {
+        if (!window.AndroidApp || typeof window.AndroidApp.getPrinterDiagnostics !== 'function') return true;
+        const d = JSON.parse(window.AndroidApp.getPrinterDiagnostics() || '{}');
+        return d.permission !== false;
+    } catch (e) { return true; }
+}
+window.ensurePrinterPermission = function (action) {
+    if (typeof action !== 'function') return;
+    if (printerHasPermission()) { action(); return; }
+    printerPendingAction = action;
+    if (window.AndroidApp && typeof window.AndroidApp.requestBluetoothPermission === 'function') {
+        window.AndroidApp.requestBluetoothPermission();
+    } else {
+        printerPendingAction = null;
+        action();
+    }
+};
 window.onBluetoothPermissionResult = function (ok) {
-    if (ok) setTimeout(doRefreshPrinterList, 300);
+    if (ok) {
+        setTimeout(doRefreshPrinterList, 300);
+        const act = printerPendingAction;
+        printerPendingAction = null;
+        if (act) setTimeout(act, 350);
+    } else {
+        printerPendingAction = null;
+        window.alvAlert('Без разрешения Bluetooth печать невозможна. Разрешите доступ в настройках телефона или нажмите «Обновить».', { title: 'Принтер' });
+    }
+    refreshPrinterDiagnostics();
 };
 window.sanitizePrinterText = function (text) {
+    const map = {
+        '₸': 'тг', '₴': 'грн', '€': 'евро', '−': '-',
+        'ә': 'а', 'Ә': 'А', 'ғ': 'г', 'Ғ': 'Г', 'қ': 'к', 'Қ': 'К',
+        'ң': 'н', 'Ң': 'Н', 'ө': 'о', 'Ө': 'О', 'ұ': 'у', 'Ұ': 'У',
+        'ү': 'у', 'Ү': 'У', 'һ': 'х', 'Һ': 'Х', 'і': 'и', 'І': 'И',
+        'ї': 'и', 'Ї': 'И', 'є': 'е', 'Є': 'Е', 'ґ': 'г', 'Ґ': 'Г',
+        'ў': 'у', 'Ў': 'У'
+    };
     return String(text == null ? '' : text)
         .replace(/\u00A0/g, ' ')
         .replace(/₽/g, 'руб.')
@@ -454,6 +490,7 @@ window.sanitizePrinterText = function (text) {
         .replace(/…/g, '...')
         .replace(/[—–]/g, '-')
         .replace(/·/g, '|')
+        .replace(/[₸₴€−әӘғҒқҚңҢөӨұҰүҮһҺіІїЇєЄґҐўЎ]/g, function (ch) { return map[ch] || ch; })
         .replace(/[^\x20-\x7E\u0400-\u04FF\n\r\t]/g, '');
 };
 window.wrapPrinterText = function (text, width) {
@@ -486,10 +523,14 @@ window.testPrinter = function () {
         window.alvAlert('Печать доступна только в приложении.', { title: 'Принтер' });
         return;
     }
-    const text = 'ALVENIMA\nТЕСТ ПЕЧАТИ\n' + new Date().toLocaleString('ru-RU') + '\n\nПринтер подключён.';
-    const width = getPrinterWidth() === 80 ? 48 : 32;
-    window.AndroidApp.printReceipt(
-        window.wrapPrinterText(window.sanitizePrinterText(text), width), addr);
+    const send = function () {
+        const text = 'ALVENIMA\nТЕСТ ПЕЧАТИ\n' + new Date().toLocaleString('ru-RU') + '\n\nПринтер подключён.';
+        const width = getPrinterWidth() === 80 ? 48 : 32;
+        window.AndroidApp.printReceipt(
+            window.wrapPrinterText(window.sanitizePrinterText(text), width), addr);
+    };
+    if (typeof window.ensurePrinterPermission === 'function') window.ensurePrinterPermission(send);
+    else send();
 };
 
 function printerLastResult() {
@@ -566,6 +607,11 @@ window.onPrinterResult = function (ok, message) {
         }));
     } catch (e) {}
     refreshPrinterDiagnostics();
+    if (typeof window.onReceiptPrintResult === 'function') {
+        const cb = window.onReceiptPrintResult;
+        window.onReceiptPrintResult = null;
+        try { cb(!!ok, String(message || '')); } catch (e) {}
+    }
 };
 
 function loadSettingsUI() {
