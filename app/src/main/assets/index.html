@@ -186,6 +186,32 @@
                 </div>
             </div>
 
+            <div class="divider">ПЕЧАТЬ ЧЕКОВ</div>
+            <div class="form-card" style="margin-bottom: 20px;">
+                <div class="input-wrapper">
+                    <select id="set-printer">
+                        <option value="">— не выбран —</option>
+                    </select>
+                    <label class="label-always-up">Bluetooth-принтер</label>
+                </div>
+                <div class="input-wrapper">
+                    <select id="set-printer-width">
+                        <option value="58">58 мм</option>
+                        <option value="80">80 мм</option>
+                    </select>
+                    <label class="label-always-up">Ширина бумаги</label>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-top:4px;">
+                    <button type="button" class="btn-add" style="margin-top:0; padding:10px 6px; font-size:12px;" onclick="refreshPrinterList()">Обновить</button>
+                    <button type="button" class="btn-add" style="margin-top:0; padding:10px 6px; font-size:12px;" onclick="testPrinter()">Тест</button>
+                    <button type="button" class="btn-add" style="margin-top:0; padding:10px 6px; font-size:12px;" onclick="showPrinterDiagnostics()">Диагностика</button>
+                </div>
+                <div style="font-size:11px; color:#8a949c; margin-top:8px; line-height:1.4;">
+                    Сначала спарьте принтер в Bluetooth телефона. Поддерживаются ESC/POS 58/80 мм.
+                </div>
+                <div id="printer-diag" style="display:none; margin-top:10px; font-size:12px; color:#c7d0d6; line-height:1.5;"></div>
+            </div>
+
             <div class="divider">ИНТЕРФЕЙС</div>
             <div class="form-card" style="margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; padding: 15px 20px;">
                 <span style="font-size: 16px; font-weight: bold; color: #fff;">Автосохранение при паузе</span>
@@ -374,7 +400,7 @@
         <div class="form-card" id="wh-form-card">
             <div class="input-wrapper">
                 <input type="text" id="wh-name" placeholder=" ">
-                <label>Название материала</label>
+                <label>Название товара</label>
             </div>
 
             <div class="input-wrapper">
@@ -608,7 +634,7 @@
         <div class="form-card" style="padding:14px;">
             <div class="input-wrapper">
                 <input type="text" id="pm-name" placeholder=" ">
-                <label>Название материала</label>
+                <label>Название товара</label>
             </div>
             <div style="display: flex; gap: 10px;">
                 <div class="input-wrapper" style="flex: 2;">

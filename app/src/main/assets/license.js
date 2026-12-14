@@ -216,6 +216,28 @@
     now = now || Date.now();
     var expiresAt = Number(state.expiresAt || 0);
 
+    if (state.trial) {
+      if (now < expiresAt) {
+        var trialDays = Math.ceil((expiresAt - now) / 86400000);
+        return {
+          key: 'trial',
+          text: 'Пробный период · осталось ' + trialDays + ' дн.',
+          color: '#facc15',
+          canRun: true,
+          expiresAt: expiresAt,
+          trial: true
+        };
+      }
+      return {
+        key: 'trial_expired',
+        text: 'Пробный период закончился',
+        color: '#ff6b6b',
+        canRun: false,
+        expiresAt: expiresAt,
+        trial: true
+      };
+    }
+
     if (!state.token) {
       return {
         key: 'none',
@@ -259,6 +281,17 @@
 
   function hasUsableLicense() {
     return statusInfo(current, Date.now()).canRun;
+  }
+
+  // Только debug-сборка: не требуем ключ при тестировании.
+  function isDebugBuild() {
+    try {
+      return !!(window.AndroidApp &&
+        typeof window.AndroidApp.isDebugBuild === 'function' &&
+        window.AndroidApp.isDebugBuild());
+    } catch (e) {
+      return false;
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -350,6 +383,7 @@
       '         autocapitalize="characters" autocorrect="off" spellcheck="false"',
       '         inputmode="text" maxlength="29">',
       '  <button id="alv-activate-btn" class="alv-btn alv-btn-primary" type="button">Активировать</button>',
+      '  <button id="alv-trial-btn" class="alv-btn alv-btn-ghost" type="button" style="margin-top:8px;">Попробовать 7 дней бесплатно</button>',
       '  <button id="alv-cancel-btn" class="alv-btn alv-btn-ghost" type="button" style="display:none;">Отмена</button>',
       '  <div id="alv-gate-status" class="alv-status" aria-live="polite"></div>',
       '  <div class="alv-note" id="alv-gate-note">Интернет нужен только для первой активации.<br>Дальше приложение работает офлайн 30 дней + 7 дней grace.</div>',
@@ -361,6 +395,7 @@
     var input = gate.querySelector('#alv-key-input');
     var activate = gate.querySelector('#alv-activate-btn');
     var cancel = gate.querySelector('#alv-cancel-btn');
+    var trialBtn = gate.querySelector('#alv-trial-btn');
 
     input.addEventListener('input', function () {
       var atEnd = input.selectionStart === input.value.length;
@@ -379,6 +414,7 @@
     });
 
     activate.addEventListener('click', submitActivation);
+    if (trialBtn) trialBtn.addEventListener('click', startTrial);
     cancel.addEventListener('click', function () {
       if (gateMode !== 'change' || !hasUsableLicense()) return;
       hideGate();
@@ -400,6 +436,7 @@
     var input = gate.querySelector('#alv-key-input');
     var cancel = gate.querySelector('#alv-cancel-btn');
     var activate = gate.querySelector('#alv-activate-btn');
+    var trialBtn = gate.querySelector('#alv-trial-btn');
 
     input.value = '';
     activate.disabled = false;
@@ -428,6 +465,7 @@
       cancel.style.display = 'none';
     }
 
+    if (trialBtn) trialBtn.style.display = gateMode === 'first' ? 'block' : 'none';
     setGateStatus(message || '', message ? 'info' : '');
     gate.classList.add('alv-show');
     document.body.classList.add('alv-gate-open');
@@ -461,12 +499,14 @@
     var btn = gate.querySelector('#alv-activate-btn');
     var input = gate.querySelector('#alv-key-input');
     var cancel = gate.querySelector('#alv-cancel-btn');
+    var trialBtn = gate.querySelector('#alv-trial-btn');
     if (btn) {
       btn.disabled = busy;
       btn.textContent = busy ? 'Проверяем…' : 'Активировать';
     }
     if (input) input.disabled = busy;
     if (cancel) cancel.disabled = busy;
+    if (trialBtn) trialBtn.disabled = busy;
   }
 
   function mapApiError(result) {
@@ -487,6 +527,12 @@
         return 'Слишком много попыток. Подождите несколько минут и повторите.';
       case 'INVALID_INSTALL_ID':
         return 'Ошибка идентификатора устройства. Перезапустите приложение.';
+      case 'INVALID_DEVICE_ID':
+        return 'Не удалось получить ID устройства. Перезапустите приложение.';
+      case 'TRIAL_EXPIRED':
+        return 'Пробный период закончился. Введите ключ активации.';
+      case 'TRIAL_USED':
+        return 'Пробный период уже использован на этом устройстве.';
       default:
         if (result.status >= 500) {
           return 'Сервер лицензий временно недоступен. Попробуйте позже.';
@@ -533,6 +579,7 @@
         expiresAt: expiresAt,
         lastCheckAt: Date.now(),
         hint: (data.license && data.license.hint) || current.hint || '',
+        trial: false,
         activatedAt: current.activatedAt || Date.now()
       });
 
@@ -540,6 +587,66 @@
       hideGraceBanner();
       refreshSettings();
       toast('Лицензия активирована до ' + formatDate(expiresAt));
+    }).catch(function () {
+      setGateBusy(false);
+      setGateStatus('Не удалось связаться с сервером. Проверьте интернет.', 'error');
+    });
+  }
+
+  function startTrial() {
+    if (gateBusy) return;
+
+    var deviceId = '';
+    try {
+      if (window.AndroidApp && typeof window.AndroidApp.getDeviceId === 'function') {
+        deviceId = String(window.AndroidApp.getDeviceId() || '').trim();
+      }
+    } catch (e) {}
+
+    if (!deviceId) {
+      setGateStatus('Пробный период доступен только в приложении.', 'error');
+      return;
+    }
+
+    setGateBusy(true);
+    setGateStatus('Активируем пробный период…', 'info');
+
+    post('/trial', {
+      deviceId: deviceId,
+      installId: current.installId,
+      appVersion: getAppVersion()
+    }).then(function (result) {
+      setGateBusy(false);
+
+      if (!result.ok || !result.data || !result.data.ok) {
+        if (result.data && result.data.error === 'TRIAL_EXPIRED') {
+          var trialBtn = gate.querySelector('#alv-trial-btn');
+          if (trialBtn) trialBtn.style.display = 'none';
+        }
+        setGateStatus(mapApiError(result), 'error');
+        return;
+      }
+
+      var data = result.data;
+      var expiresAt = toMs(data.expiresAt);
+      if (!data.token || !expiresAt) {
+        setGateStatus('Сервер вернул некорректный ответ. Попробуйте позже.', 'error');
+        return;
+      }
+
+      saveState({
+        token: data.token,
+        expiresAt: expiresAt,
+        lastCheckAt: Date.now(),
+        trial: true,
+        hint: '',
+        activatedAt: current.activatedAt || Date.now()
+      });
+
+      hideGate();
+      refreshSettings();
+      var days = Math.max(1, Math.ceil((expiresAt - Date.now()) / 86400000));
+      toast('Пробный период активирован: ' + days + ' дн.');
     }).catch(function () {
       setGateBusy(false);
       setGateStatus('Не удалось связаться с сервером. Проверьте интернет.', 'error');
@@ -578,6 +685,10 @@
         return { invalid: true, status: 401 };
       }
       if (result.status === 403) {
+        if (result.data && result.data.error === 'TRIAL_EXPIRED') {
+          saveState({ expiresAt: 0, trial: true, lastCheckAt: Date.now() });
+          return { trialExpired: true, status: 403 };
+        }
         clearToken();
         return { blocked: true, status: 403 };
       }
@@ -592,6 +703,8 @@
     checkNow().then(function (result) {
       if (result.invalid) {
         showGate('invalid', 'Сессия недействительна. Введите ключ активации.');
+      } else if (result.trialExpired) {
+        showGate('invalid', 'Пробный период закончился. Введите ключ активации.');
       } else if (result.blocked) {
         showGate('blocked', 'Ключ заблокирован.');
       }
@@ -718,10 +831,10 @@
       statusEl.style.color = status.color;
     }
     if (hintEl) {
-      hintEl.textContent = current.hint ? 'Ключ ••••-' + current.hint : '';
+      hintEl.textContent = current.trial ? 'Пробный период' : (current.hint ? 'Ключ ••••-' + current.hint : '');
     }
     if (button) {
-      button.textContent = current.token ? 'Сменить ключ' : 'Ввести ключ';
+      button.textContent = (current.token && !current.trial) ? 'Сменить ключ' : 'Ввести ключ';
     }
   }
 
@@ -778,6 +891,12 @@
     storageOk = probeStorage();
     current = loadState();
     ensureInstallId();
+
+    // Убираем старую debug-заглушку, чтобы открылся trial.
+    if (current.token === 'debug-build') {
+      saveState({ token: null, expiresAt: 0, lastCheckAt: 0, trial: false });
+    }
+
     buildGate();
     mountSettingsCard();
     watchSettingsView();
@@ -787,6 +906,19 @@
 
     if (status.key === 'none') {
       showGate('first', storageOk ? '' : 'Хранилище недоступно: активация не сохранится после перезапуска.');
+      return;
+    }
+
+    if (status.key === 'trial_expired') {
+      showGate('invalid', 'Пробный период закончился. Введите ключ активации.');
+      return;
+    }
+
+    if (status.key === 'trial') {
+      refreshSettings();
+      if (now - Number(current.lastCheckAt || 0) > CHECK_EVERY_MS) {
+        backgroundCheck();
+      }
       return;
     }
 

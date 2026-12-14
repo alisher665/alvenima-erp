@@ -360,55 +360,10 @@
        Строка продаж на главной
        -------------------------------------------------------- */
     function injectDashboardSales() {
-        const box = document.getElementById('home-dashboard');
-        if (!box || !window.WhCore) return;
-
-        const actions = box.querySelector('.dash-actions');
-
-        const period = localStorage.getItem('dash_period') === 'month' ? 'month' : 'object';
-        const ops = WhCore.getOps().filter(function (o) {
-            return o.status !== 'voided' && o.type === 'sale' && inPeriod(o.ts, period);
-        });
-
-        let revenue = 0, cost = 0;
-        ops.forEach(function (o) {
-            const q = Math.abs(Number(o.qty) || 0);
-            revenue += q * (Number(o.salePrice) || 0);
-            cost += q * (Number(o.unitCost) || 0);
-        });
-
-        const existing = box.querySelector('#dash-sales-line');
-
-        if (revenue <= 0) {
-            if (existing) existing.remove();
-            return;
-        }
-
-        const html = 'Продажи: <b>' + moneyShort(revenue) +
-            '</b> · себест. <b>' + moneyShort(cost) +
-            '</b> · прибыль <b>' + moneyShort(revenue - cost) + '</b>';
-
-        if (existing) {
-            return;
-        }
-
-        const div = document.createElement('div');
-        div.id = 'dash-sales-line';
-        div.className = 'dash-note';
-        div.style.color = '#ffd54a';
-        div.innerHTML = html;
-
-        if (actions) {
-            actions.parentNode.insertBefore(div, actions);
-        } else {
-            const sections = box.querySelectorAll('.dash-section');
-            const materials = sections[1] || sections[0];
-            if (materials) {
-                materials.insertAdjacentElement('afterend', div);
-            } else {
-                box.appendChild(div);
-            }
-        }
+        // Строка «Продажи · себест. · прибыль» убрана с главной:
+        // эти цифры есть в «Финансах» и «Операциях».
+        const existing = document.getElementById('dash-sales-line');
+        if (existing) existing.remove();
     }
 
     function watchDashboard() {

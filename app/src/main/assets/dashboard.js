@@ -317,7 +317,7 @@
                 kpi('Остаток', money(d.stockCost), Number(d.stockCost) > 0 ? 'stock' : 'expense', 'на складе', 'data-go="warehouse"') +
             '</div>' +
             '<button type="button" class="dash-journal-btn" data-journal="1">' +
-                '<span>Все операции</span><span class="arrow">→</span>' +
+                '<span>Движение по складу</span><span class="arrow">→</span>' +
             '</button>' +
         '</div>';
 
@@ -384,8 +384,8 @@
         ov.className = 'dashflow-overlay';
         ov.innerHTML = '<div class="dashflow-modal">' +
             '<div class="dashflow-head">' +
-                '<div><h3>Все операции</h3>' +
-                    '<div style="font-size:11px;color:#777;margin-top:2px;">включая архивные материалы</div>' +
+                '<div><h3>Движение по складу</h3>' +
+                    '<div style="font-size:11px;color:#777;margin-top:2px;">поступления, списания, продажи и инвентаризация</div>' +
                 '</div>' +
                 '<button class="dashflow-close" id="dash-journal-close">✕</button>' +
             '</div>' +

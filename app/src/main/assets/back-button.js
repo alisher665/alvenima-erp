@@ -95,8 +95,37 @@
         return false;
     }
 
+    // Закрыть любой свой диалог/лист (ops-overlay), который не попал
+    // в список closeTopOverlay.
+    function closeGenericOverlay() {
+        const all = Array.prototype.slice.call(document.querySelectorAll('.ops-overlay'));
+        const visible = all.filter(isVisible);
+        if (!visible.length) return false;
+        const el = visible[visible.length - 1];
+        const close = el.querySelector('.ops-close');
+        if (close) { close.click(); return true; }
+        const cancel = el.querySelector('#whcore-cancel, #whcore-close, .ops-cancel');
+        if (cancel) { cancel.click(); return true; }
+        el.remove();
+        return true;
+    }
+
+    // Нажать ту же «← Назад», что и на экране: она делает нужное
+    // сохранение (например, касса сохраняет стол через exitTabMode).
+    function clickScreenBack() {
+        const v = currentViewId();
+        const view = document.getElementById('view-' + v);
+        if (!view) return false;
+        const btn = view.querySelector('.ops-back');
+        if (!btn || !isVisible(btn)) return false;
+        btn.click();
+        return true;
+    }
+
     function goBack() {
         if (closeTopOverlay()) return true;
+        if (closeGenericOverlay()) return true;
+        if (clickScreenBack()) return true;
 
         if (stack.length > 1) {
             stack.pop();

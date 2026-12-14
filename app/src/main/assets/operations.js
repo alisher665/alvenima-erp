@@ -161,9 +161,16 @@
 .ops-catalog-row .edit{width:34px;height:34px;border-radius:8px;border:1px solid #2e4a5a;background:#12212a;color:#00c2ff;cursor:pointer;font-size:16px;}
 /* Open tables and table hold are bar-only. */
 html:not([data-app-mode="bar"]) #ops-tabs,
-html:not([data-app-mode="bar"]) #cash-hold { display:none !important; }
+html:not([data-app-mode="bar"]) .cash-actions { display:none !important; }
 html[data-app-mode="bar"] #ops-tabs { display:flex !important; }
-html[data-app-mode="bar"] #cash-hold { display:block !important; }
+html[data-app-mode="bar"] .cash-actions { display:grid !important; }
+.cash-actions{grid-template-columns:minmax(0,1fr) 94px;gap:8px;margin:0 0 10px;}
+.cash-actions .ops-receipts{margin-bottom:0;min-height:68px;}
+.cash-hold-btn{justify-content:center;text-align:center;font-size:15px;font-weight:800;line-height:1.25;padding:12px 10px;}
+.cash-tabs-btn{flex-direction:column;justify-content:center;gap:2px;padding:8px 6px;text-align:center;}
+.cash-tabs-btn .ct-label{font-size:10px;letter-spacing:.5px;text-transform:uppercase;color:#9fe8ff;}
+.cash-tabs-btn .ct-count{font-size:20px;font-weight:800;line-height:1;color:#00ff88;}
+.cash-tabs-btn.has-tables{border-color:#00c2ff;background:#0d2a33;}
 .ops-balance{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;background:#141414;border:1px solid #262626;border-radius:14px;padding:12px 8px;margin-bottom:12px;}
 .ops-balance .cell{text-align:center;min-width:0;}
 .ops-balance .label{font-size:9px;color:#b8c3cb;text-transform:uppercase;letter-spacing:.4px;}
@@ -179,11 +186,10 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .ops-money .label{font-size:11px;letter-spacing:.2px;}
 .ops-money .value{font-size:15px;margin-top:5px;}
 .ops-supplier-btn{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:48px;padding:12px 14px;border-radius:12px;border:1px solid #2e4a5a;background:#12212a;color:#9fe8ff;font-size:14px;font-weight:700;cursor:pointer;}
-.ops-quick{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;}
-.ops-quick button{display:flex;align-items:center;gap:10px;text-align:left;padding:14px 12px;border-radius:13px;border:1px solid #2e4a5a;background:#12212a;color:#fff;font-size:14px;font-weight:700;cursor:pointer;}
-.ops-quick button .ico{font-size:20px;line-height:1;}
-.ops-quick button:active{transform:scale(.98);}
-.ops-any{width:100%;min-height:50px;padding:15px;border-radius:12px;border:1px dashed #3a3a44;background:#151515;color:#cfd8de;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:14px;}
+.ops-quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px;}
+.ops-quick button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;text-align:center;padding:10px 6px;aspect-ratio:1/1;width:100%;max-width:124px;justify-self:center;border-radius:16px;border:1px solid #2e4a5a;background:#141414;color:#fff;font-size:12px;font-weight:800;line-height:1.15;cursor:pointer;}
+.ops-quick button .ico{font-size:30px;line-height:1;}
+.ops-quick button:active{transform:scale(.97);}
 .ops-feed-title{font-size:12px;color:#b8c3cb;text-transform:uppercase;letter-spacing:1px;margin:8px 0;}
 .ops-row{display:flex;gap:10px;align-items:center;padding:12px;border-radius:12px;background:#141414;border:1px solid #242424;margin-bottom:8px;cursor:pointer;}
 .ops-row .ico{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:#1d1d24;font-size:17px;flex:none;}
@@ -259,9 +265,21 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .ops-receipts{width:100%;min-height:52px;padding:14px;border-radius:12px;border:1px solid #2e4a5a;background:#12212a;color:#9fe8ff;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;}
 .ops-receipts .ops-badge{color:#fff;font-size:12px;font-weight:800;white-space:nowrap;text-align:right;}
 .ops-receipts .ops-badge small{display:block;color:#8a949c;font-size:10px;font-weight:600;margin-top:2px;}
+.receipt-brand{text-align:center;margin:2px 0 12px;}
+.receipt-brand img{max-height:46px;max-width:140px;object-fit:contain;margin-bottom:6px;}
+.receipt-brand .rb-name{font-size:16px;font-weight:800;color:#fff;}
+.receipt-brand .rb-addr{font-size:12px;color:#9aa;margin-top:3px;}
+.receipt-brand .rb-age{display:inline-block;margin-top:6px;padding:2px 8px;border:1px solid #ff6b6b;border-radius:6px;color:#ff9b9b;font-size:11px;font-weight:800;}
 .receipt-items{display:flex;flex-direction:column;gap:6px;margin:12px 0;}
-.receipt-item{display:flex;justify-content:space-between;gap:8px;padding:9px 10px;border-radius:8px;background:#111;font-size:12px;color:#ddd;}
+.receipt-items-head{display:grid;grid-template-columns:minmax(0,1fr) 30px 60px 72px;gap:6px;padding:0 8px;font-size:10px;color:#8a949c;text-transform:uppercase;letter-spacing:.4px;}
+.receipt-item{display:grid;grid-template-columns:minmax(0,1fr) 30px 60px 72px;gap:6px;align-items:start;padding:9px 8px;border-radius:8px;background:#111;font-size:12px;color:#ddd;}
 .receipt-item b{color:#fff;}
+.receipt-item .ri-name{min-width:0;overflow-wrap:anywhere;word-break:break-word;}
+.receipt-item .ri-qty{text-align:center;color:#9aa;white-space:nowrap;}
+.receipt-item .ri-price{text-align:right;color:#9aa;white-space:nowrap;}
+.receipt-item .ri-sum{text-align:right;color:#fff;font-weight:700;white-space:nowrap;}
+.receipt-item .receipt-return-btn{margin-left:0;padding:2px 6px;font-size:11px;}
+.receipt-item .receipt-returned{margin-left:0;font-size:9px;}
 .receipt-meta{font-size:12px;color:#9aa;margin-bottom:10px;}
 .receipt-return-btn{margin-left:8px;padding:4px 8px;border-radius:7px;border:1px solid #ff9b9b;background:#2a1010;color:#ffd6d6;font-size:12px;cursor:pointer;}
 .receipt-returned{font-size:10px;color:#8a949c;margin-left:6px;}
@@ -301,7 +319,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 .tab-row .title{font-size:14px;font-weight:800;color:#fff;}
 .tab-row .sub{font-size:11px;color:#8a949c;margin-top:3px;}
 .tab-row .sum{font-size:14px;font-weight:800;color:#00ff88;white-space:nowrap;}
-@media (max-width:380px){.ops-wrap{padding-left:12px;padding-right:12px;}.ops-quick button{font-size:13px;padding:12px 10px;}.ops-balance{grid-template-columns:repeat(3,1fr);}.ops-balance .value{font-size:11px;}.cash-pay button{font-size:14px;padding:14px;}}
+@media (max-width:380px){.ops-wrap{padding-left:12px;padding-right:12px;}.ops-quick button{font-size:11px;padding:8px 4px;}.ops-quick button .ico{font-size:26px;}.ops-balance{grid-template-columns:repeat(3,1fr);}.ops-balance .value{font-size:11px;}.cash-pay button{font-size:14px;padding:14px;}}
 `;
         document.head.appendChild(st);
     }
@@ -335,7 +353,6 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         <div class="cell" id="ops-sup-cell" style="cursor:pointer;"><div class="label">Поставщики</div><div class="value" id="ops-sup-val">0</div></div>
         <div class="cell"><div class="label">Прибыль за месяц</div><div class="value" id="ops-profit-val">0</div></div>
     </div>
-    <button type="button" class="ops-any" id="ops-transfer" style="margin-top:8px;">↔ Перевод: касса и сейф</button>
     <div class="ops-quick">
         <button type="button" data-op="buy"><span class="ico">📦</span><span>Купил</span></button>
         <button type="button" data-op="sell"><span class="ico">💰</span><span>Продал</span></button>
@@ -343,6 +360,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         <button type="button" data-op="receive"><span class="ico">💵</span><span>Получил</span></button>
         <button type="button" data-op="writeoff"><span class="ico">📤</span><span>Списал</span></button>
         <button type="button" data-op="incassation"><span class="ico">🏦</span><span>Инкассация</span></button>
+        <button type="button" id="ops-transfer"><span class="ico">🔄</span><span>Перевод</span></button>
     </div>
     <button type="button" class="ops-cash" id="ops-cash">🧾 Новая продажа · касса</button>
     <button type="button" class="ops-receipts" id="ops-catalog">📚 Справочник товаров</button>
@@ -360,7 +378,12 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
             if (typeof window.switchView === 'function') window.switchView('home');
         });
         view.querySelectorAll('[data-op]').forEach(function (btn) {
-            btn.onclick = function () { openForm(btn.getAttribute('data-op')); };
+            btn.onclick = function () {
+                const op = btn.getAttribute('data-op');
+                // «Купил» открывает склад материалов во всех режимах
+                if (op === 'buy') { openMaterialsWarehouse(); return; }
+                openForm(op);
+            };
         });
         view.querySelector('#ops-cash').onclick = openCash;
         view.querySelector('#ops-catalog').onclick = openCatalog;
@@ -826,6 +849,13 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         }, 100);
     }
 
+    // Переход на экран «Склад материалов» с кнопки «Купил»
+    function openMaterialsWarehouse() {
+        if (typeof window.switchView === 'function') {
+            window.switchView('warehouse');
+        }
+    }
+
     function openForm(type) {
         const cfg = TYPES[type];
         if (!cfg) return;
@@ -1282,6 +1312,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                 title: f.category || (f.type === 'income' ? 'Доход' : 'Расход'),
                 sub: (f.comment || '') + ' · ' + (f.type === 'income' ? 'Получено' : 'Оплачено'),
                 amount: Number(f.amount) || 0,
+                impact: f.type === 'income' ? (Number(f.amount) || 0) : -(Number(f.amount) || 0),
                 color: f.type === 'income' ? '#00ff88' : '#ff6b6b',
                 icon: f.type === 'income' ? '💵' : '💸'
             });
@@ -1304,6 +1335,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                     sub: (labels[o.type] || o.type) + ' · ' + Math.abs(Number(o.qty) || 0) + ' ' + (o.unit || '') +
                         (who ? ' · ' + who : ''),
                     amount: amount,
+                    impact: f ? (f.type === 'income' ? amount : -amount) : 0,
                     color: o.type === 'in' ? '#2ea8ff' : (o.type === 'sale' || o.type === 'return' ? '#00ff88' : '#ffd54a'),
                     icon: o.type === 'in' ? '📦' : (o.type === 'sale' ? '💰' : '📤')
                 });
@@ -1347,7 +1379,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                 '<div class="main"><div class="title">' + esc(r.title) + '</div>' +
                 '<div class="sub">' + esc(r.sub) + '</div></div>' +
                 '<div class="amount" style="color:' + r.color + ';">' +
-                (r.kind === 'finance' && r.amount > 0 ? (r.color === '#00ff88' ? '+' : '−') : '') +
+                (r.impact > 0 ? '+' : (r.impact < 0 ? '−' : '')) +
                 money(r.amount) + '</div></div>';
         };
 
@@ -1375,8 +1407,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                             const dKey = 'd' + D.key;
                             const dOpen = feedOpen[dKey] === true;
                             const daySum = D.rows.reduce(function (sum, r) {
-                                if (r.kind !== 'finance') return sum;
-                                return sum + (r.color === '#00ff88' ? r.amount : -r.amount);
+                                return sum + (Number(r.impact) || 0);
                             }, 0);
                             const label = D.date.toLocaleDateString('ru-RU');
                             return '<button type="button" class="ops-day-head" data-key="' + dKey + '">' +
@@ -1489,7 +1520,13 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         <button type="button" class="cash" data-pay="cash">Наличными</button>
         <button type="button" class="card" data-pay="card">Картой</button>
     </div>
-    <button type="button" class="ops-receipts" id="cash-hold">Отложить на стол №…</button>
+    <div class="cash-actions">
+        <button type="button" class="ops-receipts cash-hold-btn" id="cash-hold">Отложить на стол №…</button>
+        <button type="button" class="ops-receipts cash-tabs-btn" id="cash-tabs" aria-label="Открытые столы">
+            <span class="ct-label">Открытые столы</span>
+            <span class="ct-count" id="cash-tabs-count">0</span>
+        </button>
+    </div>
     <div class="cash-status" id="cash-status"></div>
 </div>`;
         document.body.appendChild(view);
@@ -1509,6 +1546,8 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
             };
         });
         view.querySelector('#cash-hold').onclick = holdCart;
+        const cashTabsBtn = view.querySelector('#cash-tabs');
+        if (cashTabsBtn) cashTabsBtn.onclick = openTabs;
         return view;
     }
 
@@ -1591,10 +1630,16 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 
     function updateHoldLabel() {
         const btn = document.getElementById('cash-hold');
-        if (!btn) return;
-        btn.textContent = activeTabId
-            ? 'Сохранить на стол №' + (currentTable || '')
-            : 'Отложить на стол №…';
+        if (btn) {
+            btn.textContent = activeTabId
+                ? 'Сохранить на стол №' + (currentTable || '')
+                : 'Отложить на стол №…';
+        }
+        const tabsBtn = document.getElementById('cash-tabs');
+        const countEl = document.getElementById('cash-tabs-count');
+        const openCount = loadTabs().filter(function (t) { return t && t.status === 'open'; }).length;
+        if (countEl) countEl.textContent = String(openCount);
+        if (tabsBtn) tabsBtn.classList.toggle('has-tables', openCount > 0);
     }
 
     function ensureDialogStyle() {
@@ -1670,6 +1715,15 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 
     window.alvOwnerCheck = function () { return requireOwner(); };
     window.alvCurrentCashier = function () { try { return currentCashier(); } catch (e) { return ''; } };
+    window.alvAddSupplierDebt = function (supplierId, amount, note) {
+        try { addSupplierOp('debt', supplierId, amount, note); renderSupplierBlock(); } catch (e) {}
+    };
+    window.alvRecordShiftMovement = function (kind, method, amount) {
+        try { recordShiftMovement(kind, method, amount); renderShiftBlock(); } catch (e) {}
+    };
+    window.alvRefreshOperations = function () {
+        try { renderOperations(); } catch (e) {}
+    };
     window.alvRequireShift = function () { return requireShift(); };
 
     window.alvAlert = function (message, opts) {
@@ -2025,6 +2079,11 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 
             shiftId = recordShiftSale(method, total);
 
+            const shNow = activeShift();
+            const shList = loadShifts();
+            const shIdx = shNow ? shList.findIndex(function (x) { return String(x.id) === String(shNow.id); }) : -1;
+            const shiftNumber = shNow ? String(shNow.number || (shIdx + 1)) : '';
+
             const receipts = loadReceipts();
             const receipt = {
                 id: saleId,
@@ -2044,6 +2103,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                 opIds: opIds,
                 table: currentTable || null,
                 shiftId: shiftId,
+                shiftNumber: shiftNumber,
                 status: 'paid'
             };
             receipts.unshift(receipt);
@@ -2087,6 +2147,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
 
     function openCash() {
         ensureCashScreen();
+        updateHoldLabel();
         switchView('cash');
     }
 
@@ -2379,24 +2440,46 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
             dt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
         const pay = receipt.payment === 'card' ? 'карта' : 'наличные';
 
+        const shiftNo = receiptShiftNumber(receipt);
+        const rset = (typeof settings !== 'undefined' && settings) ? settings : {};
+        const rbCompany = String(rset.company || receiptHeader() || '').trim();
+        const rbAddress = String(typeof currentObject !== 'undefined' ? (currentObject || '') : '').trim();
+        let rbLogo = '';
+        try { rbLogo = localStorage.getItem('my_logo') || ''; } catch (e) {}
+        const rbAge = getMode() === 'foreman' ? '' : '18+';
+
         const overlay = document.createElement('div');
         overlay.className = 'ops-overlay';
         overlay.innerHTML = '<div class="ops-sheet">' +
             '<div class="ops-sheet-head"><h3>Чек №' + esc(receipt.number) + '</h3>' +
             '<button type="button" class="ops-close">✕</button></div>' +
-            '<div class="receipt-meta">' + esc(when) + (receipt.table ? ' · стол №' + esc(receipt.table) : '') +
+            '<div class="receipt-brand">' +
+                (rbLogo ? '<img src="' + esc(rbLogo) + '" alt="">' : '') +
+                '<div class="rb-name">' + esc(rbCompany) + '</div>' +
+                (rbAddress ? '<div class="rb-addr">' + esc(rbAddress) + '</div>' : '') +
+                (rbAge ? '<div class="rb-age">' + rbAge + '</div>' : '') +
+            '</div>' +
+            '<div class="receipt-meta">' + esc(when) +
+            (shiftNo ? ' · Смена №' + esc(shiftNo) : '') +
+            (receipt.table ? ' · стол №' + esc(receipt.table) : '') +
             (receipt.cashier ? ' · ' + esc(receipt.cashier) : '') + ' · ' + pay +
             (Number(receipt.discountAmount) > 0 ? ' · скидка ' + money(receipt.discountAmount) : '') +
             (receipt.status === 'returned' ? ' · <b style="color:#ff6b6b;">возвращён</b>' : '') + '</div>' +
+            '<div class="receipt-items-head"><span>Товар</span><span>Кол.</span><span>Цена</span><span>Сумма</span></div>' +
             '<div class="receipt-items">' + (receipt.items || []).map(function (it) {
                 const done = Number((receipt.returned || {})[it.id]) || 0;
                 const left = Math.max(0, Number(it.qty) - done);
                 const btn = left > 0
                     ? '<button type="button" class="receipt-return-btn" data-return-item="' + esc(it.id) + '">↩</button>'
                     : '<span class="receipt-returned">возвращено</span>';
-                return '<div class="receipt-item"><span><b>' + esc(it.name) + '</b> × ' + it.qty + ' ' + esc(it.unit || '') +
-                    (done > 0 ? ' <small style="color:#ff9b9b;">(возвращено ' + done + ')</small>' : '') +
-                    '</span><span>' + money(it.qty * it.price) + btn + '</span></div>';
+                return '<div class="receipt-item">' +
+                    '<span class="ri-name"><b>' + esc(it.name) + '</b>' +
+                        (done > 0 ? '<br><small style="color:#ff9b9b;">возвращено ' + done + '</small>' : '') +
+                    '</span>' +
+                    '<span class="ri-qty">' + it.qty + '<br><small>' + esc(it.unit || '') + '</small></span>' +
+                    '<span class="ri-price">' + money(it.price) + '</span>' +
+                    '<span class="ri-sum">' + money(it.qty * it.price) + '<br>' + btn + '</span>' +
+                '</div>';
             }).join('') + '</div>' +
             '<div class="cash-total"><span>Итого</span><b>' + money(receipt.total) + '</b></div>' +
             (receipt.status === 'returned'
@@ -2404,6 +2487,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                 : '<button type="button" class="ops-save" id="repeat-receipt">Повторить чек</button>' +
                   '<button type="button" class="ops-save" id="return-receipt" style="background:#2a1414;color:#ff8a8a;border:1px solid #7a3030;margin-top:8px;">↩ Вернуть весь чек</button>' +
                   '<div class="cash-status">Одну позицию можно вернуть кнопкой ↩ рядом с ней</div>') +
+            '<button type="button" class="ops-receipts" id="print-receipt" style="margin-top:8px;">🖨 Печать чека</button>' +
             '<button type="button" class="ops-receipts" id="save-receipt-pdf" style="margin-top:8px;">Сохранить PDF</button>' +
             '<button type="button" class="ops-receipts" id="share-receipt-pdf" style="margin-top:8px;">Поделиться PDF</button>' +
             '</div>';
@@ -2425,6 +2509,8 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
                 returnOneItem(receipt, btn.getAttribute('data-return-item'), overlay);
             };
         });
+        const printBtn = overlay.querySelector('#print-receipt');
+        if (printBtn) printBtn.onclick = function () { printReceipt(receipt); };
         const savePdfBtn = overlay.querySelector('#save-receipt-pdf');
         if (savePdfBtn) savePdfBtn.onclick = function () { saveReceiptPdf(receipt); };
         const sharePdfBtn = overlay.querySelector('#share-receipt-pdf');
@@ -2602,7 +2688,11 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         lines.push(receiptHeader() + ' · чек №' + receipt.number);
         lines.push(when);
         if (receipt.table) lines.push('Стол №' + receipt.table);
-        if (receipt.cashier) lines.push('Смена: ' + receipt.cashier);
+        const txtShiftNo = receiptShiftNumber(receipt);
+        if (receipt.cashier || txtShiftNo) {
+            lines.push('Смена' + (txtShiftNo ? ' №' + txtShiftNo : '') +
+                (receipt.cashier ? ': ' + receipt.cashier : ''));
+        }
         lines.push('');
         (receipt.items || []).forEach(function (it) {
             const done = Number((receipt.returned || {})[it.id]) || 0;
@@ -2704,33 +2794,54 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         const pay = receipt.payment === 'card' ? 'Карта' : 'Наличные';
         const rows = (receipt.items || []).map(function (it) {
             const done = Number((receipt.returned || {})[it.id]) || 0;
-            return '<tr><td style="padding:4px 0;">' + esc(it.name) +
-                (done > 0 ? '<br><span style="font-size:10px;color:#a00;">возвращено ' + done + '</span>' : '') +
+            return '<tr><td style="padding:5px 0;overflow-wrap:anywhere;word-break:break-word;">' + esc(it.name) +
+                (done > 0 ? '<br><span style="font-size:11px;color:#a00;">возвращено ' + done + '</span>' : '') +
                 '</td><td style="text-align:center;">' + it.qty + '</td><td style="text-align:right;">' +
+                money(it.price) + '</td><td style="text-align:right;">' +
                 money(it.qty * it.price) + '</td></tr>';
         }).join('');
 
-        return '<div style="width:320px;padding:16px;background:#fff;color:#000;font-family:Arial,sans-serif;font-size:12px;">' +
-            '<div style="text-align:center;font-size:18px;font-weight:800;letter-spacing:1px;">' + esc(receiptHeader()) + '</div>' +
-            '<div style="text-align:center;font-size:11px;margin:4px 0 10px;">Чек №' + esc(receipt.number) + '</div>' +
-            '<div style="font-size:11px;margin-bottom:4px;">' + esc(when) + '</div>' +
-            (receipt.table ? '<div style="font-size:11px;margin-bottom:4px;">Стол №' + esc(receipt.table) + '</div>' : '') +
-            (receipt.cashier ? '<div style="font-size:11px;margin-bottom:4px;">Смена: ' + esc(receipt.cashier) + '</div>' : '') +
+        const st = (typeof settings !== 'undefined' && settings) ? settings : {};
+        const company = String(st.company || receiptHeader() || '').trim();
+        const address = String(typeof currentObject !== 'undefined' ? (currentObject || '') : '').trim();
+        const phone = String(st.phone || '').trim();
+        const cashier = String(receipt.cashier || '').trim();
+        const shiftNo = receiptShiftNumber(receipt);
+        const ageNote = getMode() === 'foreman' ? '' : '18+';
+        let logo = '';
+        try { logo = localStorage.getItem('my_logo') || ''; } catch (e) {}
+        const logoHtml = logo
+            ? '<img src="' + esc(logo) + '" style="max-height:46px;max-width:140px;object-fit:contain;margin-bottom:8px;">'
+            : '';
+
+        return '<div style="width:340px;padding:18px;background:#fff;color:#000;font-family:Arial,sans-serif;font-size:14px;line-height:1.35;">' +
+            '<div style="text-align:center;padding-bottom:10px;border-bottom:1px solid #000;">' +
+                logoHtml +
+                '<div style="font-size:19px;font-weight:800;letter-spacing:.5px;">' + esc(company) + '</div>' +
+                (address ? '<div style="font-size:13px;margin-top:4px;">' + esc(address) + '</div>' : '') +
+                (cashier ? '<div style="font-size:13px;margin-top:6px;">Продавец: <b>' + esc(cashier) + '</b></div>' : '') +
+                (shiftNo ? '<div style="font-size:13px;margin-top:3px;">Смена №' + esc(shiftNo) + '</div>' : '') +
+                (phone ? '<div style="font-size:13px;margin-top:3px;">Тел: ' + esc(phone) + '</div>' : '') +
+                (ageNote ? '<div style="font-size:12px;font-weight:800;color:#a00;margin-top:4px;">' + ageNote + '</div>' : '') +
+            '</div>' +
+            '<div style="font-size:13px;margin:9px 0 4px;">Чек №' + esc(receipt.number) +
+                (when ? ' · ' + esc(when) : '') + '</div>' +
+            (receipt.table ? '<div style="font-size:13px;margin-bottom:4px;">Стол №' + esc(receipt.table) + '</div>' : '') +
             '<hr style="border:none;border-top:1px dashed #777;margin:8px 0;">' +
-            '<table style="width:100%;border-collapse:collapse;font-size:11px;">' +
-            '<thead><tr><th style="text-align:left;">Товар</th><th>Кол.</th><th style="text-align:right;">Сумма</th></tr></thead>' +
+            '<table style="width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed;">' +
+            '<thead><tr><th style="text-align:left;padding-bottom:4px;width:42%;">Товар</th><th style="padding-bottom:4px;width:14%;">Кол.</th><th style="text-align:right;padding-bottom:4px;width:18%;">Цена</th><th style="text-align:right;padding-bottom:4px;width:26%;">Сумма</th></tr></thead>' +
             '<tbody>' + rows + '</tbody></table>' +
             '<hr style="border:none;border-top:1px dashed #777;margin:8px 0;">' +
-            (Number(receipt.discountAmount) > 0 ? '<div style="display:flex;justify-content:space-between;font-size:11px;"><span>Скидка</span><span>−' + money(receipt.discountAmount || 0) + '</span></div>' : '') +
-            '<div style="display:flex;justify-content:space-between;font-size:15px;font-weight:800;margin-top:6px;"><span>ИТОГО</span><span>' + money(receipt.total) + '</span></div>' +
-            '<div style="font-size:11px;margin-top:6px;">Оплата: ' + pay + '</div>' +
+            (Number(receipt.discountAmount) > 0 ? '<div style="display:flex;justify-content:space-between;font-size:13px;"><span>Скидка</span><span>−' + money(receipt.discountAmount || 0) + '</span></div>' : '') +
+            '<div style="display:flex;justify-content:space-between;font-size:18px;font-weight:800;margin-top:7px;"><span>ИТОГО</span><span>' + money(receipt.total) + '</span></div>' +
+            '<div style="font-size:13px;margin-top:7px;">Оплата: ' + pay + '</div>' +
             (receipt.payment === 'cash' && Number(receipt.cashReceived) > 0
-                ? '<div style="font-size:11px;">Получено: ' + money(receipt.cashReceived) + '</div>' +
-                  '<div style="font-size:11px;">Сдача: ' + money(receipt.change || 0) + '</div>'
+                ? '<div style="font-size:13px;">Получено: ' + money(receipt.cashReceived) + '</div>' +
+                  '<div style="font-size:13px;">Сдача: ' + money(receipt.change || 0) + '</div>'
                 : '') +
-            (receipt.status === 'returned' ? '<div style="font-size:11px;color:#a00;margin-top:6px;">Возвращён</div>' : '') +
-            (receipt.status === 'partial' ? '<div style="font-size:11px;color:#a00;margin-top:6px;">Частичный возврат</div>' : '') +
-            '<div style="text-align:center;font-size:10px;margin-top:12px;">Спасибо за покупку</div>' +
+            (receipt.status === 'returned' ? '<div style="font-size:13px;color:#a00;margin-top:6px;">Возвращён</div>' : '') +
+            (receipt.status === 'partial' ? '<div style="font-size:13px;color:#a00;margin-top:6px;">Частичный возврат</div>' : '') +
+            '<div style="text-align:center;font-size:12px;margin-top:14px;">Спасибо за покупку</div>' +
             '</div>';
     }
 
@@ -2759,13 +2870,34 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         }
     }
 
+    function printReceipt(receipt) {
+        let addr = '';
+        try { addr = String(localStorage.getItem('printer_address') || '').trim(); } catch (e) {}
+        if (!addr) {
+            window.alvAlert('Принтер не выбран. Откройте Настройки → Печать чеков.', { title: 'Принтер' });
+            return;
+        }
+        if (!window.AndroidApp || typeof window.AndroidApp.printReceipt !== 'function') {
+            window.alvAlert('Печать доступна только в приложении.', { title: 'Принтер' });
+            return;
+        }
+        let width = 32;
+        try { width = Number(localStorage.getItem('printer_width')) === 80 ? 48 : 32; } catch (e) {}
+        let text = receiptText(receipt);
+        if (typeof window.sanitizePrinterText === 'function') text = window.sanitizePrinterText(text);
+        if (typeof window.wrapPrinterText === 'function') text = window.wrapPrinterText(text, width);
+        window.AndroidApp.printReceipt(text, addr);
+        try { statusDiv.innerText = '🖨 Чек отправлен на печать'; } catch (e) {}
+    }
+
     async function saveReceiptPdf(receipt) {
         try {
             const data = await buildReceiptPdf(receipt);
             if (window.AndroidApp && window.AndroidApp.savePdfAndOpen) {
                 window.AndroidApp.savePdfAndOpen(data);
             } else if (window.AndroidApp && window.AndroidApp.savePdf) {
-                window.AndroidApp.savePdf(data);
+                const b64 = String(data).indexOf(',') >= 0 ? String(data).split(',')[1] : String(data);
+                window.AndroidApp.savePdf(b64);
             } else {
                 showReceiptText(receipt, receiptText(receipt));
             }
@@ -2818,6 +2950,16 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
             if (list[i] && list[i].status === 'open') return list[i];
         }
         return null;
+    }
+
+    function receiptShiftNumber(receipt) {
+        if (receipt && receipt.shiftNumber) return String(receipt.shiftNumber);
+        const list = loadShifts();
+        if (receipt && receipt.shiftId) {
+            const i = list.findIndex(function (x) { return String(x.id) === String(receipt.shiftId); });
+            if (i >= 0) return String(list[i].number || (i + 1));
+        }
+        return '';
     }
 
     function recordShiftSale(method, total) {
@@ -2899,6 +3041,7 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         const list = loadShifts();
         list.push({
             id: 'shift_' + Date.now(),
+            number: list.length + 1,
             openedAt: new Date().toISOString(),
             closedAt: null,
             cashier: cashier,
@@ -2967,11 +3110,17 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
             return;
         }
 
-        const cash = Number(shift.cashSales) || 0;
-        const card = Number(shift.cardSales) || 0;
+        const cash = (Number(shift.cashSales) || 0) + (Number(shift.cashIncome) || 0) -
+            (Number(shift.cashExpenses) || 0);
+        const card = (Number(shift.cardSales) || 0) + (Number(shift.cardIncome) || 0) -
+            (Number(shift.cardExpenses) || 0);
         const checks = Number(shift.receipts) || 0;
-        box.innerHTML = '<div><div class="lbl">Смена открыта</div>' +
-            '<div class="val open">Нал. ' + money(cash) + ' · Карта ' + money(card) + '</div>' +
+        const cashierName = String(shift.cashier || '').trim();
+        const shiftColor = (cash < 0 || card < 0) ? '#ff6b6b' : '#00ff88';
+        box.innerHTML = '<div><div class="lbl">Смена открыта' +
+            (cashierName ? ' — ' + esc(cashierName) : '') + '</div>' +
+            '<div class="val open" style="color:' + shiftColor + ';">Нал. ' + money(cash) +
+            ' · Карта ' + money(card) + '</div>' +
             '<div class="lbl" style="margin-top:4px;">Чеков: ' + checks + '</div></div>' +
             '<button type="button" id="shift-action">Закрыть смену</button>';
         box.querySelector('#shift-action').onclick = closeShift;
@@ -3216,24 +3365,106 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
     function openSupplierDebts() {
         const debts = supplierDebts();
         const list = loadSuppliers();
+        let total = 0;
         const rows = list.map(function (s) {
             const d = Math.round((debts[String(s.id)] || 0) * 100) / 100;
             if (!(d > 0)) return '';
-            return '<div class="ops-row"><div class="ico">🏭</div>' +
+            total += d;
+            return '<div class="ops-row" style="cursor:default;">' +
+                '<div class="ico">🏭</div>' +
                 '<div class="main"><div class="title">' + esc(s.name) + '</div>' +
                 '<div class="sub">долг поставщику</div></div>' +
-                '<div class="amount" style="color:#ff6b6b;">' + money(d) + '</div></div>';
+                '<div class="amount" style="color:#ff6b6b;">' + money(d) + '</div>' +
+                '<button type="button" class="ops-receipts" data-pay-sup="' + esc(s.id) + '" ' +
+                    'style="width:auto;min-height:44px;padding:10px 12px;margin:0 0 0 6px;">Оплатить</button>' +
+                '</div>';
         }).join('');
 
         const overlay = document.createElement('div');
         overlay.className = 'ops-overlay';
         overlay.innerHTML = '<div class="ops-sheet">' +
             '<div class="ops-sheet-head"><h3>Долги поставщикам</h3><button type="button" class="ops-close">✕</button></div>' +
+            (total > 0 ? '<div class="receipt-meta">Всего долг: ' + money(total) + '</div>' : '') +
             (rows || '<div class="ops-empty">Долгов нет</div>') +
             '</div>';
         document.body.appendChild(overlay);
         overlay.querySelector('.ops-close').onclick = function () { overlay.remove(); };
         overlay.onclick = function (e) { if (e.target === overlay) overlay.remove(); };
+        overlay.querySelectorAll('[data-pay-sup]').forEach(function (btn) {
+            btn.onclick = function () {
+                openSupplierPayment(btn.getAttribute('data-pay-sup'), overlay);
+            };
+        });
+    }
+
+    async function openSupplierPayment(supplierId, parentOverlay) {
+        if (!(await requireShift())) return;
+
+        const sup = loadSuppliers().find(function (x) { return String(x.id) === String(supplierId); });
+        if (!sup) return;
+        const debt = Math.round((supplierDebts()[String(supplierId)] || 0) * 100) / 100;
+        if (!(debt > 0)) return;
+
+        const overlay = document.createElement('div');
+        overlay.className = 'ops-overlay';
+        overlay.innerHTML = '<div class="ops-sheet">' +
+            '<div class="ops-sheet-head"><h3>Оплата долга</h3><button type="button" class="ops-close">✕</button></div>' +
+            '<div class="receipt-meta">' + esc(sup.name) + ' · долг ' + money(debt) + '</div>' +
+            '<div class="ops-field"><label>Сумма</label>' +
+                '<input id="sup-pay-amount" type="number" inputmode="decimal" step="any" value="' + debt + '"></div>' +
+            '<div class="ops-field"><label>Способ оплаты</label>' +
+                '<select id="sup-pay-method">' +
+                    '<option value="cash">Наличными</option>' +
+                    '<option value="card">Картой</option>' +
+                    '<option value="safe">Из сейфа</option>' +
+                '</select></div>' +
+            '<div class="ops-field"><label>Комментарий</label>' +
+                '<input id="sup-pay-comment" type="text" placeholder="Необязательно"></div>' +
+            '<button type="button" class="ops-save" id="sup-pay-save">Оплатить долг</button>' +
+            '</div>';
+        document.body.appendChild(overlay);
+
+        overlay.querySelector('.ops-close').onclick = function () { overlay.remove(); };
+        overlay.onclick = function (e) { if (e.target === overlay) overlay.remove(); };
+        overlay.querySelector('#sup-pay-save').onclick = function () {
+            const amountEl = overlay.querySelector('#sup-pay-amount');
+            const methodEl = overlay.querySelector('#sup-pay-method');
+            const commentEl = overlay.querySelector('#sup-pay-comment');
+            const amount = parseFloat(String(amountEl.value).replace(',', '.')) || 0;
+            const method = methodEl.value || 'cash';
+            const comment = String(commentEl.value || '').trim();
+
+            if (!(amount > 0)) {
+                window.alvAlert('Укажите сумму больше нуля.', { title: 'Оплата долга', danger: true });
+                return;
+            }
+            if (amount > debt + 0.001) {
+                window.alvAlert('Сумма больше долга: ' + money(debt), { title: 'Оплата долга', danger: true });
+                return;
+            }
+
+            const cashier = currentCashier();
+            try {
+                addSupplierOp('payment', supplierId, amount,
+                    'Оплата долга' + (comment ? ' · ' + comment : ''));
+                addFinanceRecord('expense', 'Оплата поставщику', amount,
+                    'Поставщик: ' + sup.name + (comment ? ' · ' + comment : '') +
+                    (cashier ? ' · смена: ' + cashier : ''),
+                    'materials', method);
+                if (method !== 'safe') recordShiftMovement('expense', method, amount);
+
+                renderSupplierBlock();
+                renderShiftBlock();
+                renderOperations();
+                try { if (typeof renderFinance === 'function') renderFinance(); } catch (e) {}
+
+                overlay.remove();
+                if (parentOverlay) parentOverlay.remove();
+                try { statusDiv.innerText = '✅ Долг оплачен: ' + sup.name; } catch (e) {}
+            } catch (e) {
+                window.alvAlert('Ошибка оплаты: ' + e.message, { title: 'Оплата долга', danger: true });
+            }
+        };
     }
 
     function updateOpsButtons() {
@@ -3273,9 +3504,16 @@ html[data-app-mode="bar"] #cash-hold { display:block !important; }
         } catch (e) { financeData = []; }
         try { if (typeof loadPriceMaterials === 'function') loadPriceMaterials(); } catch (e) {}
 
-        const show = mode === 'foreman'
-            ? ['settings', 'smeta', 'finance', 'reminders', 'diary', 'warehouse', 'reports']
-            : ['settings', 'operations', 'warehouse', 'finance'];
+        // Прораб — как было. В Торговле пункт «Товары» скрыт:
+        // склад открывается из «Операции → Купил». Бар — как было.
+        let show;
+        if (mode === 'foreman') {
+            show = ['settings', 'smeta', 'finance', 'reminders', 'diary', 'warehouse', 'reports'];
+        } else if (mode === 'retail') {
+            show = ['settings', 'operations', 'finance'];
+        } else {
+            show = ['settings', 'operations', 'warehouse', 'finance'];
+        }
 
         document.querySelectorAll('[data-op="sell"]').forEach(function (btn) {
             btn.style.display = mode === 'foreman' ? '' : 'none';

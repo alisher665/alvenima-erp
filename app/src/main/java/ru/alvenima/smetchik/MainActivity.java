@@ -3,6 +3,9 @@ package ru.alvenima.smetchik;
 import android.util.Log;
 import android.Manifest;
 import android.app.AlarmManager;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothSocket;
 import android.app.Dialog;
 import android.app.PendingIntent;
 import android.app.NotificationChannel;
@@ -11,6 +14,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -26,6 +30,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
@@ -57,6 +62,7 @@ import androidx.core.content.FileProvider;
 
 
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.vosk.Model;
 import org.vosk.Recognizer;
@@ -66,6 +72,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
@@ -77,6 +84,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQUEST_NOTIFICATION_PERMISSION = 103;
     private static final int FILECHOOSER_RESULTCODE = 102;
     private static final int REQUEST_BARCODE_SCAN = 104;
+    private static final int REQUEST_BLUETOOTH_PERMISSION = 105;
     private static final String TAG = "VoskDebug";
 
     private WebView webView;
@@ -1216,6 +1224,143 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public String getDeviceId() {
+            try {
+                String id = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+                return id == null ? "" : id;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isDebugBuild() {
+            try {
+                return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void requestBluetoothPermission() {
+            if (Build.VERSION.SDK_INT >= 31 &&
+                    ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT)
+                            != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(MainActivity.this,
+                        new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH_PERMISSION);
+            }
+        }
+
+        @JavascriptInterface
+        public String listPairedPrinters() {
+            JSONArray arr = new JSONArray();
+            try {
+                if (Build.VERSION.SDK_INT >= 31 &&
+                        ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT)
+                                != PackageManager.PERMISSION_GRANTED) {
+                    return arr.toString();
+                }
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (adapter == null || !adapter.isEnabled()) return arr.toString();
+                for (BluetoothDevice d : adapter.getBondedDevices()) {
+                    JSONObject o = new JSONObject();
+                    String name = "";
+                    try { name = d.getName(); } catch (Exception ignored) {}
+                    o.put("name", (name == null || name.isEmpty()) ? d.getAddress() : name);
+                    o.put("address", d.getAddress());
+                    arr.put(o);
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "listPairedPrinters: " + e.getMessage());
+            }
+            return arr.toString();
+        }
+
+        @JavascriptInterface
+        public String getPrinterDiagnostics() {
+            JSONObject o = new JSONObject();
+            try {
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                boolean perm = Build.VERSION.SDK_INT < 31 ||
+                        ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT)
+                                == PackageManager.PERMISSION_GRANTED;
+                boolean enabled = false;
+                if (adapter != null && perm) {
+                    try { enabled = adapter.isEnabled(); } catch (Exception ignored) {}
+                }
+                o.put("sdk", Build.VERSION.SDK_INT);
+                o.put("available", adapter != null);
+                o.put("enabled", enabled);
+                o.put("permission", perm);
+
+                JSONArray arr = new JSONArray();
+                if (adapter != null && enabled) {
+                    for (BluetoothDevice d : adapter.getBondedDevices()) {
+                        JSONObject p = new JSONObject();
+                        String name = "";
+                        try { name = d.getName(); } catch (Exception ignored) {}
+                        p.put("name", (name == null || name.isEmpty()) ? d.getAddress() : name);
+                        p.put("address", d.getAddress());
+                        arr.put(p);
+                    }
+                }
+                o.put("paired", arr);
+                o.put("pairedCount", arr.length());
+            } catch (Exception e) {
+                try { o.put("error", String.valueOf(e.getMessage())); } catch (Exception ignored) {}
+            }
+            return o.toString();
+        }
+
+        @JavascriptInterface
+        public void printReceipt(String text, String address) {
+            if (text == null || text.isEmpty()) return;
+            if (address == null || address.isEmpty()) {
+                showToast("Принтер не выбран");
+                notifyPrinterResult(false, "Принтер не выбран");
+                return;
+            }
+            new Thread(() -> {
+                BluetoothSocket socket = null;
+                try {
+                    if (Build.VERSION.SDK_INT >= 31 &&
+                            ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT)
+                                    != PackageManager.PERMISSION_GRANTED) {
+                        showToast("Нет разрешения Bluetooth");
+                        notifyPrinterResult(false, "Нет разрешения Bluetooth");
+                        return;
+                    }
+                    BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                    if (adapter == null || !adapter.isEnabled()) {
+                        showToast("Bluetooth выключен");
+                        notifyPrinterResult(false, "Bluetooth выключен");
+                        return;
+                    }
+                    BluetoothDevice device = adapter.getRemoteDevice(address);
+                    socket = device.createRfcommSocketToServiceRecord(
+                            UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"));
+                    socket.connect();
+                    OutputStream os = socket.getOutputStream();
+                    os.write(new byte[]{0x1B, 0x40});             // ESC @ init
+                    os.write(new byte[]{0x1B, 0x74, 0x11});       // code page 17 = CP866
+                    os.write(new byte[]{0x1B, 0x61, 0x00});       // left align
+                    os.write(text.getBytes("CP866"));
+                    os.write(new byte[]{0x0A, 0x0A, 0x0A});
+                    os.write(new byte[]{0x1D, 0x56, 0x42, 0x00}); // cut
+                    os.flush();
+                    showToast("Чек отправлен на печать");
+                    notifyPrinterResult(true, "Чек отправлен на печать");
+                } catch (Exception e) {
+                    showToast("Ошибка печати: " + e.getMessage());
+                    notifyPrinterResult(false, String.valueOf(e.getMessage()));
+                } finally {
+                    try { if (socket != null) socket.close(); } catch (Exception ignored) {}
+                }
+            }).start();
+        }
+
+        @JavascriptInterface
         public void savePdfAndOpen(String base64Image) {
             try {
                 String base64Data = base64Image.substring(base64Image.indexOf(",") + 1);
@@ -1358,6 +1503,18 @@ public class MainActivity extends AppCompatActivity {
         runOnUiThread(() -> Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show());
     }
 
+    private void notifyPrinterResult(final boolean ok, final String message) {
+        runOnUiThread(() -> {
+            try {
+                if (webView != null) {
+                    String js = "if (window.onPrinterResult) window.onPrinterResult(" + ok + "," +
+                            JSONObject.quote(message == null ? "" : message) + ");";
+                    webView.evaluateJavascript(js, null);
+                }
+            } catch (Exception ignored) {}
+        });
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -1365,6 +1522,13 @@ public class MainActivity extends AppCompatActivity {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 showToast("Микрофон разрешен!");
                 if (webView != null) webView.evaluateJavascript("if (window.AndroidApp && window.AndroidApp.startVosk) window.AndroidApp.startVosk();", null);
+            }
+        } else if (requestCode == REQUEST_BLUETOOTH_PERMISSION) {
+            boolean ok = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            showToast(ok ? "Bluetooth разрешён" : "Bluetooth запрещён");
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "if (window.onBluetoothPermissionResult) window.onBluetoothPermissionResult(" + ok + ");", null);
             }
         }
     }

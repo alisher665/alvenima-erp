@@ -384,9 +384,210 @@ window.saveSettings = function () {
     }
 };
 
+/* ---------- Печать чеков на Bluetooth-принтере ---------- */
+function getPrinterAddress() {
+    try { return String(localStorage.getItem('printer_address') || '').trim(); } catch (e) { return ''; }
+}
+function getPrinterWidth() {
+    try { return Number(localStorage.getItem('printer_width')) === 80 ? 80 : 58; } catch (e) { return 58; }
+}
+function savePrinterChoice() {
+    const sel = document.getElementById('set-printer');
+    if (!sel) return;
+    try {
+        if (sel.value) {
+            const opt = sel.options[sel.selectedIndex];
+            localStorage.setItem('printer_address', sel.value);
+            localStorage.setItem('printer_name', opt ? String(opt.textContent || '') : '');
+        } else {
+            localStorage.removeItem('printer_address');
+            localStorage.removeItem('printer_name');
+        }
+    } catch (e) {}
+}
+function savePrinterWidth() {
+    const sel = document.getElementById('set-printer-width');
+    if (sel) { try { localStorage.setItem('printer_width', sel.value); } catch (e) {} }
+}
+function doRefreshPrinterList() {
+    const sel = document.getElementById('set-printer');
+    if (!sel) return;
+    if (!window.AndroidApp || typeof window.AndroidApp.listPairedPrinters !== 'function') {
+        sel.innerHTML = '<option value="">Печать доступна только в приложении</option>';
+        return;
+    }
+    let list = [];
+    try { list = JSON.parse(window.AndroidApp.listPairedPrinters() || '[]'); } catch (e) { list = []; }
+    const cur = getPrinterAddress();
+    let savedName = '';
+    try { savedName = String(localStorage.getItem('printer_name') || ''); } catch (e) {}
+    let html = '<option value="">— не выбран —</option>';
+    (Array.isArray(list) ? list : []).forEach(function (p) {
+        const addr = String(p.address || '');
+        const name = String(p.name || addr);
+        if (!addr) return;
+        html += '<option value="' + escapeHtml(addr) + '">' + escapeHtml(name) + '</option>';
+    });
+    const hasCur = (Array.isArray(list) ? list : []).some(function (p) { return String(p.address || '') === cur; });
+    if (cur && !hasCur) {
+        html += '<option value="' + escapeHtml(cur) + '">' + escapeHtml(savedName || cur) + '</option>';
+    }
+    sel.innerHTML = html;
+    if (cur) sel.value = cur;
+}
+window.refreshPrinterList = function () {
+    if (window.AndroidApp && typeof window.AndroidApp.requestBluetoothPermission === 'function') {
+        window.AndroidApp.requestBluetoothPermission();
+    }
+    setTimeout(doRefreshPrinterList, 600);
+};
+window.onBluetoothPermissionResult = function (ok) {
+    if (ok) setTimeout(doRefreshPrinterList, 300);
+};
+window.sanitizePrinterText = function (text) {
+    return String(text == null ? '' : text)
+        .replace(/\u00A0/g, ' ')
+        .replace(/₽/g, 'руб.')
+        .replace(/№/g, 'N')
+        .replace(/×/g, 'x')
+        .replace(/[«»]/g, '"')
+        .replace(/…/g, '...')
+        .replace(/[—–]/g, '-')
+        .replace(/·/g, '|')
+        .replace(/[^\x20-\x7E\u0400-\u04FF\n\r\t]/g, '');
+};
+window.wrapPrinterText = function (text, width) {
+    width = Number(width) > 0 ? Number(width) : 32;
+    const out = [];
+    String(text == null ? '' : text).split(/\r?\n/).forEach(function (line) {
+        if (line.length <= width) { out.push(line); return; }
+        let cur = '';
+        line.split(/\s+/).forEach(function (word) {
+            while (word.length > width) {
+                if (cur) { out.push(cur); cur = ''; }
+                out.push(word.slice(0, width));
+                word = word.slice(width);
+            }
+            if (!cur) cur = word;
+            else if ((cur + ' ' + word).length <= width) cur += ' ' + word;
+            else { out.push(cur); cur = word; }
+        });
+        if (cur) out.push(cur);
+    });
+    return out.join('\n');
+};
+window.testPrinter = function () {
+    const addr = getPrinterAddress();
+    if (!addr) {
+        window.alvAlert('Сначала выберите принтер и нажмите «Обновить».', { title: 'Принтер' });
+        return;
+    }
+    if (!window.AndroidApp || typeof window.AndroidApp.printReceipt !== 'function') {
+        window.alvAlert('Печать доступна только в приложении.', { title: 'Принтер' });
+        return;
+    }
+    const text = 'ALVENIMA\nТЕСТ ПЕЧАТИ\n' + new Date().toLocaleString('ru-RU') + '\n\nПринтер подключён.';
+    const width = getPrinterWidth() === 80 ? 48 : 32;
+    window.AndroidApp.printReceipt(
+        window.wrapPrinterText(window.sanitizePrinterText(text), width), addr);
+};
+
+function printerLastResult() {
+    try { return JSON.parse(localStorage.getItem('printer_last_result') || 'null'); } catch (e) { return null; }
+}
+let printerDiagShowList = false;
+
+function refreshPrinterDiagnostics() {
+    const box = document.getElementById('printer-diag');
+    if (!box || box.style.display === 'none') return;
+    if (!window.AndroidApp || typeof window.AndroidApp.getPrinterDiagnostics !== 'function') {
+        box.innerHTML = '<div style="color:#ff9b9b;">Диагностика появится после пересборки APK.</div>';
+        return;
+    }
+    let d = {};
+    try { d = JSON.parse(window.AndroidApp.getPrinterDiagnostics() || '{}'); } catch (e) { d = { error: e.message }; }
+    const last = printerLastResult();
+    let savedName = '';
+    try { savedName = String(localStorage.getItem('printer_name') || ''); } catch (e) {}
+    const addr = getPrinterAddress();
+    const btText = d.available === false ? 'нет адаптера' : (d.enabled ? 'включён' : 'выключен');
+    const btColor = (d.available === false || !d.enabled) ? '#ff6b6b' : '#00ff88';
+    const rows = [
+        ['Android', 'API ' + String(d.sdk || '—'), '#ffffff'],
+        ['Ширина бумаги', getPrinterWidth() + ' мм', '#ffffff'],
+        ['Bluetooth', btText, btColor],
+        ['Разрешение', d.permission ? 'выдано' : 'не выдано', d.permission ? '#00ff88' : '#ff6b6b'],
+        ['Спарено устройств', String(d.pairedCount || 0), '#ffffff'],
+        ['Выбранный принтер', addr ? (savedName || addr) : 'не выбран', addr ? '#ffffff' : '#ffd54a'],
+        ['Последняя печать', last ? (last.ok ? 'успешно' : 'ошибка: ' + String(last.message || '')) : 'ещё не было',
+            last ? (last.ok ? '#00ff88' : '#ff6b6b') : '#8a949c']
+    ];
+    let html = rows.map(function (r) {
+        return '<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #242424;">' +
+            '<span style="color:#8a949c;">' + escapeHtml(r[0]) + '</span>' +
+            '<b style="color:' + r[2] + ';text-align:right;overflow-wrap:anywhere;">' + escapeHtml(r[1]) + '</b></div>';
+    }).join('');
+    const paired = Array.isArray(d.paired) ? d.paired : [];
+    if (paired.length) {
+        html += '<button type="button" id="printer-diag-toggle" style="width:100%;margin-top:8px;padding:8px;border-radius:8px;border:1px solid #2e4a5a;background:#12212a;color:#9fe8ff;font-size:12px;font-weight:700;cursor:pointer;">' +
+            (printerDiagShowList ? 'Скрыть список' : 'Показать список (' + paired.length + ')') + '</button>';
+        if (printerDiagShowList) {
+            html += '<div style="margin-top:6px;color:#8a949c;text-transform:uppercase;font-size:10px;letter-spacing:.5px;">Спаренные</div>' +
+                paired.map(function (p) {
+                    return '<div style="padding:3px 0;overflow-wrap:anywhere;">• ' + escapeHtml(p.name || p.address || '') +
+                        ' <span style="color:#667;">' + escapeHtml(p.address || '') + '</span></div>';
+                }).join('');
+        }
+    }
+    if (d.error) {
+        html += '<div style="margin-top:8px;color:#ff9b9b;">Ошибка диагностики: ' + escapeHtml(d.error) + '</div>';
+    }
+    box.innerHTML = html;
+    const toggle = box.querySelector('#printer-diag-toggle');
+    if (toggle) {
+        toggle.onclick = function () {
+            printerDiagShowList = !printerDiagShowList;
+            refreshPrinterDiagnostics();
+        };
+    }
+}
+window.showPrinterDiagnostics = function () {
+    const box = document.getElementById('printer-diag');
+    if (!box) return;
+    printerDiagShowList = false;
+    box.style.display = 'block';
+    refreshPrinterDiagnostics();
+};
+window.refreshPrinterDiagnostics = refreshPrinterDiagnostics;
+window.onPrinterResult = function (ok, message) {
+    try {
+        localStorage.setItem('printer_last_result', JSON.stringify({
+            ok: !!ok, message: String(message || ''), ts: Date.now()
+        }));
+    } catch (e) {}
+    refreshPrinterDiagnostics();
+};
+
 function loadSettingsUI() {
     document.getElementById('set-company').value = settings.company || '';
     document.getElementById('set-phone').value = settings.phone || '';
+    const printerSel = document.getElementById('set-printer');
+    if (printerSel) {
+        printerSel.onchange = savePrinterChoice;
+        const savedPrinter = getPrinterAddress();
+        if (savedPrinter) {
+            let savedName = '';
+            try { savedName = String(localStorage.getItem('printer_name') || ''); } catch (e) {}
+            printerSel.innerHTML = '<option value="' + escapeHtml(savedPrinter) + '">' +
+                escapeHtml(savedName || savedPrinter) + '</option>';
+        }
+        setTimeout(doRefreshPrinterList, 200);
+    }
+    const printerWidthSel = document.getElementById('set-printer-width');
+    if (printerWidthSel) {
+        printerWidthSel.value = String(getPrinterWidth());
+        printerWidthSel.onchange = savePrinterWidth;
+    }
     const curSel = document.getElementById('set-currency');
     if (curSel) {
         const val = settings.currency || 'RUB';
@@ -5435,6 +5636,23 @@ function ensureWarehouseSupplierField() {
     const btn = document.getElementById('add-wh-btn');
     if (!btn) return;
 
+    let payWrap = document.getElementById('wh-pay-wrap');
+    if (!payWrap) {
+        payWrap = document.createElement('div');
+        payWrap.className = 'input-wrapper';
+        payWrap.id = 'wh-pay-wrap';
+        payWrap.style.marginTop = '10px';
+        payWrap.innerHTML = '<select id="wh-pay">' +
+            '<option value="cash">Наличными</option>' +
+            '<option value="card">Картой</option>' +
+            '<option value="debt">В долг поставщику</option>' +
+            '</select><label>Оплата поставщику</label>';
+        const actions = btn.parentNode;
+        const supWrap = document.getElementById('wh-supplier-wrap');
+        actions.parentNode.insertBefore(payWrap, supWrap || actions);
+    }
+    payWrap.style.display = (typeof editingWarehouseId !== 'undefined' && editingWarehouseId !== null) ? 'none' : '';
+
     let sel = document.getElementById('wh-supplier');
     if (!sel) {
         const wrap = document.createElement('div');
@@ -5810,8 +6028,14 @@ async function addWarehouseManual() {
 
     const supSel = el('wh-supplier');
     const supId = supSel ? supSel.value : '';
+    const paySel = el('wh-pay');
+    const payMethod = paySel ? paySel.value : 'cash';
     if (editingWarehouseId === null && !supId) {
         await window.alvAlert('Выберите поставщика. Без него приход не сохраняется.', { title: 'Поставщик', danger: true });
+        return;
+    }
+    if (editingWarehouseId === null && payMethod === 'debt' && !supId) {
+        await window.alvAlert('Для закупки в долг выберите поставщика.', { title: 'Долг поставщику', danger: true });
         return;
     }
 
@@ -5852,21 +6076,36 @@ async function addWarehouseManual() {
                 type: 'in',
                 qty: qty,
                 unitCost: buyPrice,
-                paid: true,
-                note: 'Приход' + stamp,
+                paid: payMethod !== 'debt',
+                note: 'Приход · ' + (payMethod === 'debt' ? 'в долг' : payMethod === 'card' ? 'карта' : 'наличные') + stamp,
                 source: 'manual'
             });
 
-            if (recvOp && recvOp.financeId && cashier) {
+            if (recvOp && recvOp.financeId) {
                 try {
                     const fin = JSON.parse(localStorage.getItem(getStorageKey('finance'))) || [];
                     const rec = fin.find(function (f) { return String(f.id) === String(recvOp.financeId); });
-                    if (rec && String(rec.comment || '').indexOf(cashier) === -1) {
-                        rec.comment = (rec.comment ? rec.comment + ' · ' : '') + cashier;
+                    if (rec) {
+                        rec.account = payMethod === 'card' ? 'card' : 'cash';
+                        if (cashier && String(rec.comment || '').indexOf(cashier) === -1) {
+                            rec.comment = (rec.comment ? rec.comment + ' · ' : '') + cashier;
+                        }
                         localStorage.setItem(getStorageKey('finance'), JSON.stringify(fin));
                         if (typeof financeData !== 'undefined') financeData = fin;
                     }
                 } catch (e) {}
+                if (payMethod !== 'debt' && typeof window.alvRecordShiftMovement === 'function') {
+                    window.alvRecordShiftMovement('expense', payMethod, qty * buyPrice);
+                }
+            }
+
+            if (payMethod === 'debt' && supId && qty * buyPrice > 0 &&
+                    typeof window.alvAddSupplierDebt === 'function') {
+                window.alvAddSupplierDebt(supId, qty * buyPrice, 'Закупка: ' + name);
+            }
+
+            if (typeof window.alvRefreshOperations === 'function') {
+                window.alvRefreshOperations();
             }
 
             if (supId) {
@@ -5886,6 +6125,7 @@ async function addWarehouseManual() {
         setVal('wh-qty', '');
         setVal('wh-buy-price', '');
         setVal('wh-price', '');
+        setVal('wh-pay', 'cash');
         if (salePrice > 0 && typeof window.savePriceMaterialFromWarehouse === 'function') {
             try { window.savePriceMaterialFromWarehouse(name, buyPrice, unit, salePrice); } catch (e) {}
         }
@@ -6180,10 +6420,10 @@ function createWarehousePdfHtml() {
     return `<div style="font-family:'Times New Roman',Times,serif;color:#000;background:#fff;padding:30px;width:800px;">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;">
             <div>
-                <h1 style="margin:0;font-size:24px;text-transform:uppercase;">${reportModeWords().warehouse}</h1>
-                <p style="margin:5px 0 0 0;font-size:14px;color:#555;">Дата: ${dateStr}<br>${reportModeWords().obj}: ${currentObject}</p>
+                <h1 style="margin:0;font-size:26px;text-transform:uppercase;">${reportModeWords().warehouse}</h1>
+                <p style="margin:6px 0 0 0;font-size:15px;color:#555;">Дата: ${dateStr}<br>${reportModeWords().obj}: ${currentObject}</p>
             </div>
-            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:14px;">${companyStr}${reportModeWords().performer}${phoneStr}</p></div>
+            <div style="text-align:right;">${logoHtml}<p style="margin:0;font-size:15px;">${companyStr}${reportModeWords().performer}${phoneStr}</p></div>
         </div>
         <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px;">
             <thead><tr style="background:#eee;">
@@ -6285,8 +6525,11 @@ async function exportWarehousePDF() {
     try {
         const pdf = await buildWarehousePdfBase64();
 
-        if (window.AndroidApp && window.AndroidApp.savePdf) {
-            window.AndroidApp.savePdf(pdf.base64);
+        if (window.AndroidApp && window.AndroidApp.savePdfAndOpen) {
+            window.AndroidApp.savePdfAndOpen(pdf.base64);
+        } else if (window.AndroidApp && window.AndroidApp.savePdf) {
+            const b64 = String(pdf.base64).indexOf(',') >= 0 ? String(pdf.base64).split(',')[1] : String(pdf.base64);
+            window.AndroidApp.savePdf(b64);
         } else {
             const link = document.createElement('a');
             link.href = pdf.base64;
@@ -7229,6 +7472,10 @@ function renderFinance() {
     applyFinanceMode();
     renderFinanceWindows();
 
+    let financeMode = 'foreman';
+    try { financeMode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
+    const showJournal = financeMode === 'foreman';
+
     const moneyOf = i => i.isMovement ? 0 : (i.type === 'expense' ? -i.amount : i.amount);
     const matchesFilter = i => {
         if (financeFilterMode === 'all') return true;
@@ -7360,7 +7607,9 @@ function renderFinance() {
     const totalColor = t => t >= 0 ? '#00ff88' : '#ff4444';
 
     if (sortedYears.length === 0) {
-        listDiv.innerHTML = summaryHtml + chipsHtml + '<p style="color:#666;font-size:14px;text-align:center;padding:20px 0;">Записей пока нет</p>';
+        listDiv.innerHTML = summaryHtml + (showJournal
+            ? chipsHtml + '<p style="color:#666;font-size:14px;text-align:center;padding:20px 0;">Записей пока нет</p>'
+            : '');
         const balanceEl = document.getElementById('finance-balance-sum');
         if (balanceEl) balanceEl.innerText = '0 ' + currencySymbol();
         return;
@@ -7510,7 +7759,7 @@ function renderFinance() {
         fullHtml += `</div></div>`;
     });
 
-    listDiv.innerHTML = summaryHtml + chipsHtml + fullHtml;
+    listDiv.innerHTML = summaryHtml + (showJournal ? chipsHtml + fullHtml : '');
 
     const balanceEl = document.getElementById('finance-balance-sum');
     if (balanceEl) {
@@ -7712,7 +7961,8 @@ async function generatePdfDoc() {
 window.downloadPDF = async () => {
     const doc = await generatePdfDoc();
     const pdfBase64 = doc.output('datauristring');
-    if (window.AndroidApp) window.AndroidApp.savePdf(pdfBase64);
+    if (window.AndroidApp && window.AndroidApp.savePdfAndOpen) window.AndroidApp.savePdfAndOpen(pdfBase64);
+    else if (window.AndroidApp) window.AndroidApp.savePdf(String(pdfBase64).indexOf(',') >= 0 ? String(pdfBase64).split(',')[1] : pdfBase64);
     else doc.save(`Смета_${new Date().getTime()}.pdf`);
 };
 
@@ -8857,7 +9107,8 @@ window.exportReportsPDF = async function (ids) {
     const chosen = Array.isArray(ids) ? ids : (reportsSelected.size ? Array.from(reportsSelected) : null);
     const result = await buildReportsPdf(chosen);
     if (!result) return;
-    if (window.AndroidApp && window.AndroidApp.savePdf) window.AndroidApp.savePdf(result.base64);
+    if (window.AndroidApp && window.AndroidApp.savePdfAndOpen) window.AndroidApp.savePdfAndOpen(result.base64);
+    else if (window.AndroidApp && window.AndroidApp.savePdf) window.AndroidApp.savePdf(String(result.base64).indexOf(',') >= 0 ? String(result.base64).split(',')[1] : result.base64);
     else result.doc.save('Фотоотчёт_' + Date.now() + '.pdf');
     logStatus('✅ Фотоотчёт сохранён в PDF');
     speak('Сохранено');
