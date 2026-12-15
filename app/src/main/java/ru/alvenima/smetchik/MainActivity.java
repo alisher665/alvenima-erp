@@ -440,6 +440,10 @@ public class MainActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (siteOverlay != null) {
+                    closeAlvenimaSiteOverlay();
+                    return;
+                }
                 if (webView == null) {
                     setEnabled(false);
                     getOnBackPressedDispatcher().onBackPressed();
@@ -1253,6 +1257,11 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public void openAlvenimaSite() {
+            openAlvenimaSiteOverlay();
+        }
+
+        @JavascriptInterface
         public void checkForAppUpdate() {
             new Thread(() -> {
                 JSONObject res = new JSONObject();
@@ -1715,6 +1724,8 @@ public class MainActivity extends AppCompatActivity {
     private volatile boolean updateDownloading = false;
     private File updateApkFile = null;
     private boolean pendingUpdateInstall = false;
+    private LinearLayout siteOverlay = null;
+    private WebView siteWebView = null;
 
     private String currentVersionName() {
         try {
@@ -1801,6 +1812,88 @@ public class MainActivity extends AppCompatActivity {
                     webView.evaluateJavascript(js, null);
                 }
             } catch (Exception ignored) {}
+        });
+    }
+
+    private void openAlvenimaSiteOverlay() {
+        runOnUiThread(() -> {
+            if (siteOverlay != null) {
+                if (siteWebView != null) siteWebView.loadUrl("https://alvenima.ru");
+                return;
+            }
+            final LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(Color.parseColor("#0b0c10"));
+
+            LinearLayout bar = new LinearLayout(this);
+            bar.setOrientation(LinearLayout.HORIZONTAL);
+            bar.setBackgroundColor(Color.parseColor("#151515"));
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setPadding(dp(10), 0, dp(10), 0);
+            root.addView(bar, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+
+            TextView close = new TextView(this);
+            close.setText("✕ Закрыть");
+            close.setTextColor(Color.parseColor("#00c2ff"));
+            close.setTextSize(15);
+            close.setTypeface(Typeface.DEFAULT_BOLD);
+            close.setGravity(Gravity.CENTER);
+            close.setPadding(dp(14), dp(8), dp(14), dp(8));
+            GradientDrawable closeBg = new GradientDrawable();
+            closeBg.setColor(Color.parseColor("#12212a"));
+            closeBg.setCornerRadius(dp(10));
+            closeBg.setStroke(dp(1), Color.parseColor("#2e4a5a"));
+            close.setBackground(closeBg);
+            close.setClickable(true);
+            close.setOnClickListener(v -> closeAlvenimaSiteOverlay());
+            bar.addView(close, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            TextView title = new TextView(this);
+            title.setText("alvenima.ru");
+            title.setTextColor(Color.parseColor("#ffffff"));
+            title.setTextSize(16);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setGravity(Gravity.CENTER);
+            bar.addView(title, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            WebView wv = new WebView(this);
+            WebSettings ws = wv.getSettings();
+            ws.setJavaScriptEnabled(true);
+            ws.setDomStorageEnabled(true);
+            ws.setCacheMode(WebSettings.LOAD_DEFAULT);
+            wv.setWebViewClient(new WebViewClient());
+            wv.setWebChromeClient(new WebChromeClient());
+            wv.loadUrl("https://alvenima.ru");
+
+            root.addView(wv, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            siteWebView = wv;
+            siteOverlay = root;
+            addContentView(root, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        });
+    }
+
+    private void closeAlvenimaSiteOverlay() {
+        runOnUiThread(() -> {
+            if (siteOverlay == null) return;
+            try {
+                ViewGroup parent = (ViewGroup) siteOverlay.getParent();
+                if (parent != null) parent.removeView(siteOverlay);
+            } catch (Exception ignored) {}
+            try {
+                if (siteWebView != null) {
+                    siteWebView.stopLoading();
+                    siteWebView.loadUrl("about:blank");
+                    siteWebView.destroy();
+                }
+            } catch (Exception ignored) {}
+            siteWebView = null;
+            siteOverlay = null;
         });
     }
 

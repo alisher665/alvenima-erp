@@ -3701,6 +3701,10 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         overlay.querySelector('.ops-close').onclick = function () { overlay.remove(); };
         overlay.onclick = function (e) { if (e.target === overlay) overlay.remove(); };
         overlay.querySelector('#help-site').onclick = function () {
+            if (window.AndroidApp && typeof window.AndroidApp.openAlvenimaSite === 'function') {
+                window.AndroidApp.openAlvenimaSite();
+                return;
+            }
             try { window.open('https://alvenima.ru', '_blank'); }
             catch (e) { try { location.href = 'https://alvenima.ru'; } catch (e2) {} }
         };

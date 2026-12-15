@@ -5453,6 +5453,21 @@ function saveUserCategories(cats) {
     localStorage.setItem(getStorageKey('wh_categories'), JSON.stringify(cats));
 }
 
+function loadAllWarehouseCategories() {
+    const cats = loadUserCategories().slice();
+    const known = new Set([SYSTEM_CATEGORY].concat(cats));
+    try {
+        const data = JSON.parse(localStorage.getItem(getStorageKey('warehouse'))) || [];
+        if (Array.isArray(data)) {
+            data.forEach(function (item) {
+                const c = (item.category || '').trim();
+                if (c && !known.has(c)) { known.add(c); cats.push(c); }
+            });
+        }
+    } catch (e) {}
+    return cats;
+}
+
 function findVoiceCategory(fragment) {
     if (!fragment) return null;
     const fragNorm = normalizeCategoryName(fragment);
@@ -5492,7 +5507,7 @@ function addUserCategoryVoice(name) {
     name = name.charAt(0).toUpperCase() + name.slice(1);
     const cats = loadUserCategories();
     const nameNorm = normalizeCategoryName(name);
-    if (cats.some(c => normalizeCategoryName(c) === nameNorm)) {
+    if (loadAllWarehouseCategories().some(c => normalizeCategoryName(c) === nameNorm)) {
         logStatus('Такая категория уже есть'); speak('Уже есть');
         return;
     }
@@ -5541,7 +5556,7 @@ function ensureCategorySelectListener() {
         if (!name) { this.value = SYSTEM_CATEGORY; return; }
         const cats = loadUserCategories();
         if (name.toLowerCase() === SYSTEM_CATEGORY.toLowerCase() ||
-            cats.some(c => c.toLowerCase() === name.toLowerCase())) {
+            loadAllWarehouseCategories().some(c => c.toLowerCase() === name.toLowerCase())) {
             logStatus('Такая категория уже есть'); speak('Уже есть');
             this.value = SYSTEM_CATEGORY;
             return;
@@ -5578,7 +5593,7 @@ function renderCategoryManagerList() {
     const list = document.getElementById('category-manager-list');
     if (!list) return;
 
-    const userCats = loadUserCategories();
+    const userCats = loadAllWarehouseCategories();
     let html = '';
 
     html += '<div style="display:flex;justify-content:space-between;align-items:center;background:#151515;border:1px solid #333;border-radius:8px;padding:10px 12px;margin-bottom:8px;">';
@@ -5610,7 +5625,7 @@ window.addUserCategory = function () {
         return;
     }
     const userCats = loadUserCategories();
-    if (userCats.some(c => c.toLowerCase() === name.toLowerCase())) {
+    if (loadAllWarehouseCategories().some(c => c.toLowerCase() === name.toLowerCase())) {
         logStatus('Такая категория уже есть'); speak('Уже есть');
         return;
     }
@@ -5701,7 +5716,7 @@ function ensureWarehouseSupplierField() {
         payWrap.innerHTML = '<select id="wh-pay">' +
             '<option value="cash">Наличными</option>' +
             '<option value="card">Картой</option>' +
-            '<option value="debt">В долг поставщику</option>' +
+            '<option value="debt">В долг у поставщика</option>' +
             '</select><label>Оплата поставщику</label>';
         const actions = btn.parentNode;
         const supWrap = document.getElementById('wh-supplier-wrap');
@@ -5756,6 +5771,8 @@ function relabelMaterialsUI() {
     const link = Array.prototype.slice.call(document.querySelectorAll('button'))
         .find(function (b) { return b.getAttribute('onclick') === 'openMaterialsRef()'; });
     if (link) link.textContent = '📚 Справочник ' + word;
+    const whTitle = document.getElementById('warehouse-title');
+    if (whTitle) whTitle.textContent = 'Склад ' + word;
     const h = document.querySelector('#materials-modal h3');
     if (h) h.textContent = 'Справочник ' + word;
 }
