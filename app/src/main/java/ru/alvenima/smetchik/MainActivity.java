@@ -15,6 +15,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -68,9 +69,16 @@ import org.vosk.Model;
 import org.vosk.Recognizer;
 import org.vosk.android.StorageService;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -1245,6 +1253,152 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public void checkForAppUpdate() {
+            new Thread(() -> {
+                JSONObject res = new JSONObject();
+                HttpURLConnection conn = null;
+                try {
+                    String current = currentVersionName();
+                    URL api = new URL("https://api.github.com/repos/alisher665/alvenima-erp/releases/latest");
+                    conn = (HttpURLConnection) api.openConnection();
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setConnectTimeout(20000);
+                    conn.setReadTimeout(30000);
+                    conn.setRequestProperty("Accept", "application/vnd.github+json");
+                    conn.setRequestProperty("User-Agent", "ALVENIMA-Android");
+                    int code = conn.getResponseCode();
+                    if (code != 200) throw new IOException("GitHub ответил " + code);
+                    String body = readHttpStream(conn.getInputStream());
+                    JSONObject root = new JSONObject(body);
+                    String tag = root.optString("tag_name", "");
+                    String latest = tag.replaceFirst("^[vV]", "");
+                    String url = "";
+                    String fallback = "";
+                    JSONArray assets = root.optJSONArray("assets");
+                    if (assets != null) {
+                        for (int i = 0; i < assets.length(); i++) {
+                            JSONObject a = assets.optJSONObject(i);
+                            if (a == null) continue;
+                            String name = a.optString("name", "");
+                            String u = a.optString("browser_download_url", "");
+                            if (u.isEmpty()) continue;
+                            if (name.equalsIgnoreCase("alvenima.apk")) { url = u; break; }
+                            if (fallback.isEmpty() && name.toLowerCase(Locale.US).endsWith(".apk")) fallback = u;
+                        }
+                    }
+                    if (url.isEmpty()) url = fallback;
+                    if (latest.isEmpty() || url.isEmpty()) throw new IOException("В релизе не найден APK");
+                    res.put("ok", true);
+                    res.put("current", current);
+                    res.put("latest", latest);
+                    res.put("available", isVersionNewer(latest, current));
+                    res.put("url", url);
+                } catch (Exception e) {
+                    try {
+                        res = new JSONObject();
+                        res.put("ok", false);
+                        res.put("error", String.valueOf(e.getMessage()));
+                    } catch (Exception ignored) {}
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+                notifyUpdateCheck(res.toString());
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void downloadAppUpdate(final String url) {
+            if (updateDownloading) return;
+            updateDownloading = true;
+            new Thread(() -> {
+                HttpURLConnection conn = null;
+                File part = new File(getCacheDir(), "alvenima-update.apk.part");
+                File out = new File(getCacheDir(), "alvenima-update.apk");
+                try {
+                    URL u = new URL(String.valueOf(url));
+                    String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.US);
+                    if (!"https".equalsIgnoreCase(u.getProtocol()) ||
+                            !(host.equals("github.com") || host.endsWith(".githubusercontent.com"))) {
+                        throw new IOException("Недопустимый адрес обновления");
+                    }
+                    if (part.exists()) part.delete();
+                    if (out.exists()) out.delete();
+                    conn = (HttpURLConnection) u.openConnection();
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setConnectTimeout(20000);
+                    conn.setReadTimeout(60000);
+                    conn.setRequestProperty("User-Agent", "ALVENIMA-Android");
+                    int code = conn.getResponseCode();
+                    if (code != 200) throw new IOException("Сервер вернул " + code);
+                    long total = -1;
+                    String cl = conn.getHeaderField("Content-Length");
+                    if (cl != null) {
+                        try { total = Long.parseLong(cl.trim()); } catch (Exception ignored) {}
+                    }
+                    long read = 0;
+                    long lastNotify = 0;
+                    notifyUpdateProgress(0, 0, total);
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream fos = new FileOutputStream(part)) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            fos.write(buf, 0, n);
+                            read += n;
+                            long now = System.currentTimeMillis();
+                            if (now - lastNotify >= 300) {
+                                lastNotify = now;
+                                int pct = total > 0 ? (int) Math.min(100, read * 100 / total) : -1;
+                                notifyUpdateProgress(pct, read, total);
+                            }
+                        }
+                    }
+                    if (total > 0 && read != total) throw new IOException("Файл загрузился не полностью");
+                    if (!part.renameTo(out)) throw new IOException("Не удалось сохранить файл обновления");
+                    updateApkFile = out;
+                    notifyUpdateProgress(100, read, total);
+                    notifyUpdateDownloaded(true, "");
+                } catch (Exception e) {
+                    try { if (part.exists()) part.delete(); } catch (Exception ignored) {}
+                    notifyUpdateDownloaded(false, String.valueOf(e.getMessage()));
+                } finally {
+                    updateDownloading = false;
+                    if (conn != null) conn.disconnect();
+                }
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void installAppUpdate() {
+            runOnUiThread(() -> {
+                File apk = (updateApkFile != null && updateApkFile.exists())
+                        ? updateApkFile : new File(getCacheDir(), "alvenima-update.apk");
+                if (!apk.exists() || apk.length() == 0) {
+                    showToast("Обновление ещё не загружено");
+                    return;
+                }
+                PackageInfo info = getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+                if (info == null || !getPackageName().equals(info.packageName)) {
+                    showToast("Файл обновления повреждён");
+                    return;
+                }
+                if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                    pendingUpdateInstall = true;
+                    showToast("Разрешите установку приложений для ALVENIMA и вернитесь");
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + getPackageName())));
+                    } catch (Exception e) {
+                        pendingUpdateInstall = false;
+                        showToast("Не удалось открыть настройки разрешения");
+                    }
+                    return;
+                }
+                openUpdateInstaller(apk);
+            });
+        }
+
+        @JavascriptInterface
         public boolean isDebugBuild() {
             try {
                 return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
@@ -1558,6 +1712,97 @@ public class MainActivity extends AppCompatActivity {
     private boolean appIsVisible = true;
     // Пока открыта камера/галерея/сканер, модель Vosk не выгружаем.
     private boolean externalActivityActive = false;
+    private volatile boolean updateDownloading = false;
+    private File updateApkFile = null;
+    private boolean pendingUpdateInstall = false;
+
+    private String currentVersionName() {
+        try {
+            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return v == null ? "" : v;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String readHttpStream(InputStream in) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(in, "UTF-8"))) {
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line);
+        }
+        return sb.toString();
+    }
+
+    private int[] parseVersionNumbers(String v) {
+        String s = v == null ? "" : v.trim();
+        if (s.startsWith("v") || s.startsWith("V")) s = s.substring(1);
+        String[] parts = s.split("[^0-9]+");
+        List<Integer> nums = new ArrayList<>();
+        for (String p : parts) {
+            if (p.isEmpty()) continue;
+            try { nums.add(Integer.parseInt(p)); } catch (Exception ignored) {}
+        }
+        int[] out = new int[nums.size()];
+        for (int i = 0; i < out.length; i++) out[i] = nums.get(i);
+        return out;
+    }
+
+    private boolean isVersionNewer(String latest, String current) {
+        int[] a = parseVersionNumbers(latest);
+        int[] b = parseVersionNumbers(current);
+        int n = Math.max(a.length, b.length);
+        for (int i = 0; i < n; i++) {
+            int x = i < a.length ? a[i] : 0;
+            int y = i < b.length ? b[i] : 0;
+            if (x != y) return x > y;
+        }
+        return false;
+    }
+
+    private void openUpdateInstaller(File apk) {
+        try {
+            Uri uri = FileProvider.getUriForFile(MainActivity.this,
+                    getPackageName() + ".fileprovider", apk);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            showToast("Не удалось открыть установщик: " + e.getMessage());
+        }
+    }
+
+    private void notifyUpdateCheck(final String json) {
+        runOnUiThread(() -> {
+            try {
+                if (webView != null) webView.evaluateJavascript(
+                        "if (window.onUpdateCheckResult) window.onUpdateCheckResult(" + json + ");", null);
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void notifyUpdateProgress(final int percent, final long downloaded, final long total) {
+        runOnUiThread(() -> {
+            try {
+                if (webView != null) webView.evaluateJavascript(
+                        "if (window.onUpdateProgress) window.onUpdateProgress(" + percent + "," +
+                                downloaded + "," + total + ");", null);
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void notifyUpdateDownloaded(final boolean ok, final String message) {
+        runOnUiThread(() -> {
+            try {
+                if (webView != null) {
+                    String js = "if (window.onUpdateDownloaded) window.onUpdateDownloaded(" + ok + "," +
+                            JSONObject.quote(message == null ? "" : message) + ");";
+                    webView.evaluateJavascript(js, null);
+                }
+            } catch (Exception ignored) {}
+        });
+    }
 
     @Override
     protected void onResume() {
@@ -1566,6 +1811,13 @@ public class MainActivity extends AppCompatActivity {
         externalActivityActive = false;
         modelUnloadHandler.removeCallbacks(modelUnloadTask);
         if (model == null) loadVoskModel();
+        if (pendingUpdateInstall) {
+            if (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()) {
+                pendingUpdateInstall = false;
+                File apk = new File(getCacheDir(), "alvenima-update.apk");
+                if (apk.exists()) openUpdateInstaller(apk);
+            }
+        }
     }
 
     @Override

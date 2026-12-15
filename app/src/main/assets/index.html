@@ -301,6 +301,17 @@
         <button id="cloud-open-btn" class="btn-add" onclick="openCloudBackup()" style="background: #0d2a33; border: 1px solid #00c2ff; color: #00c2ff; box-shadow: none; margin-bottom: 10px;">☁️ Облачная копия</button>
         <div class="divider" style="margin: 8px 0 10px;">ДАННЫЕ СОХРАНЯЮТСЯ В ПАМЯТИ ТЕЛЕФОНА</div>
         <button class="btn-add" onclick="exportData()" style="background: #333; border: 1px solid #555; box-shadow: none; margin-bottom: 10px;">📤 Создать бэкап</button>
+
+        <div class="divider" style="margin-top: 25px;">ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ</div>
+        <div class="form-card" style="margin-bottom: 20px;">
+            <div style="font-size: 13px; color: #9fb3bf; margin-bottom: 10px;">Сейчас установлена версия: <b id="app-version-label" style="color: #fff;">—</b></div>
+            <button type="button" class="btn-add" id="app-update-btn" style="margin: 0;" onclick="checkAppUpdate()">Проверить обновление</button>
+            <div id="app-update-status" style="font-size: 13px; color: #9fb3bf; margin-top: 8px; line-height: 1.4; min-height: 18px;"></div>
+            <div id="app-update-progress" style="display: none; height: 10px; border-radius: 6px; background: #1b1b21; overflow: hidden; margin-top: 8px;">
+                <div id="app-update-bar" style="height: 100%; width: 0%; background: linear-gradient(90deg, #00c2ff, #00ff88); transition: width .2s;"></div>
+            </div>
+            <div id="app-update-percent" style="display: none; text-align: right; font-size: 12px; color: #00ff88; margin-top: 4px;">0%</div>
+        </div>
     </div>
 </div>
 

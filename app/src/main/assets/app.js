@@ -695,6 +695,16 @@ function loadSettingsUI() {
         }
     }
 
+    const appVersionEl = document.getElementById('app-version-label');
+    if (appVersionEl) {
+        let appVer = '';
+        try {
+            if (window.AndroidApp && typeof window.AndroidApp.getAppVersion === 'function') {
+                appVer = String(window.AndroidApp.getAppVersion() || '');
+            }
+        } catch (e) {}
+        appVersionEl.textContent = appVer || '—';
+    }
     if (typeof loadLogo === 'function') loadLogo();
     updateCurrencySymbols();
 
@@ -10377,3 +10387,155 @@ document.addEventListener('DOMContentLoaded', function () {
         } catch (e) {}
     }, 3500);
 });
+
+
+/* ============================================================
+   ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ (скачивание с прогрессом)
+   ============================================================ */
+(function () {
+    'use strict';
+    let updateState = 'idle';
+    let updateDownloadedReady = false;
+
+    function updEl(id) { return document.getElementById(id); }
+    function updStatus(text) { const s = updEl('app-update-status'); if (s) s.textContent = text || ''; }
+    function updButtonEnabled(on) { const b = updEl('app-update-btn'); if (b) b.disabled = !on; }
+    function updBar(pct) {
+        const bar = updEl('app-update-bar');
+        if (bar) bar.style.width = Math.max(0, Math.min(100, Number(pct) || 0)) + '%';
+    }
+    function updMb(bytes) {
+        const n = Number(bytes) || 0;
+        return (n / 1048576).toFixed(1).replace('.', ',') + ' МБ';
+    }
+    function updShowProgress(show) {
+        const wrap = updEl('app-update-progress');
+        const pct = updEl('app-update-percent');
+        if (wrap) wrap.style.display = show ? 'block' : 'none';
+        if (pct) pct.style.display = show ? 'block' : 'none';
+    }
+
+    function startUpdateDownload(info) {
+        if (!window.AndroidApp || typeof window.AndroidApp.downloadAppUpdate !== 'function') {
+            updStatus('Обновление доступно только в приложении.');
+            updButtonEnabled(true);
+            return;
+        }
+        updateState = 'downloading';
+        updButtonEnabled(false);
+        updShowProgress(true);
+        updBar(0);
+        const pct = updEl('app-update-percent');
+        if (pct) pct.textContent = '0%';
+        updStatus('Загрузка обновления…');
+        try {
+            window.AndroidApp.downloadAppUpdate(info.url);
+        } catch (e) {
+            updateState = 'idle';
+            updButtonEnabled(true);
+            updShowProgress(false);
+            updStatus('Не удалось начать загрузку: ' + e.message);
+        }
+    }
+
+    window.checkAppUpdate = function () {
+        if (!window.AndroidApp || typeof window.AndroidApp.checkForAppUpdate !== 'function') {
+            updStatus('Обновление доступно только в приложении.');
+            return;
+        }
+        if (updateState === 'checking' || updateState === 'downloading') return;
+        if (updateDownloadedReady) {
+            try { window.AndroidApp.installAppUpdate(); } catch (e) {}
+            return;
+        }
+        updateState = 'checking';
+        updButtonEnabled(false);
+        updShowProgress(false);
+        updStatus('Проверяем обновление…');
+        try {
+            window.AndroidApp.checkForAppUpdate();
+        } catch (e) {
+            updateState = 'idle';
+            updButtonEnabled(true);
+            updStatus('Не удалось проверить обновление: ' + e.message);
+        }
+    };
+
+    window.onUpdateCheckResult = function (data) {
+        updateState = 'idle';
+        updButtonEnabled(true);
+        if (!data || !data.ok) {
+            updStatus('Не удалось проверить обновление: ' + (data && data.error ? data.error : 'нет связи с сервером.'));
+            return;
+        }
+        const cur = data.current || '';
+        if (!data.available) {
+            updShowProgress(false);
+            updStatus('У вас последняя версия' + (cur ? ' (' + cur + ')' : '') + '.');
+            return;
+        }
+        updStatus('Доступна версия ' + data.latest + ' (у вас ' + cur + ').');
+        const ask = (typeof window.alvConfirm === 'function')
+            ? window.alvConfirm('Доступна новая версия ' + data.latest + '. Скачать обновление?',
+                { title: 'Обновление', ok: 'Скачать', cancel: 'Позже' })
+            : Promise.resolve(true);
+        Promise.resolve(ask).then(function (ok) {
+            if (!ok) {
+                updStatus('Можно скачать обновление позже.');
+                return;
+            }
+            startUpdateDownload(data);
+        });
+    };
+
+    window.onUpdateProgress = function (percent, downloaded, total) {
+        updateState = 'downloading';
+        const bytes = Number(downloaded) || 0;
+        const sizeMb = updMb(bytes);
+        if (typeof percent === 'number' && percent >= 0) {
+            updBar(percent);
+            const el = updEl('app-update-percent');
+            if (el) {
+                let text = Math.min(100, Math.round(percent)) + '% · ' + sizeMb;
+                if (Number(total) > 0) text += ' из ' + updMb(total);
+                el.textContent = text;
+            }
+        } else {
+            updBar(0);
+            const el = updEl('app-update-percent');
+            if (el) el.textContent = 'Загружено: ' + sizeMb;
+        }
+    };
+
+    window.onUpdateDownloaded = function (ok, message) {
+        updButtonEnabled(true);
+        if (!ok) {
+            updateState = 'idle';
+            updShowProgress(false);
+            updStatus('Ошибка загрузки: ' + (message || 'неизвестная ошибка'));
+            return;
+        }
+        updateState = 'downloaded';
+        updateDownloadedReady = true;
+        updBar(100);
+        const pct = updEl('app-update-percent');
+        if (pct) pct.textContent = '100%';
+        updStatus('Загрузка завершена.');
+        const ask = (typeof window.alvConfirm === 'function')
+            ? window.alvConfirm('Загрузка завершена. Установить обновление?',
+                { title: 'Обновление', ok: 'Установить', cancel: 'Позже' })
+            : Promise.resolve(true);
+        Promise.resolve(ask).then(function (yes) {
+            if (yes) {
+                updStatus('Открываем установщик…');
+                try { window.AndroidApp.installAppUpdate(); } catch (e) {
+                    updStatus('Не удалось запустить установку: ' + e.message);
+                }
+            } else {
+                updStatus('Обновление скачано. Нажмите «Установить обновление», когда будет удобно.');
+                const btn = updEl('app-update-btn');
+                if (btn) btn.textContent = 'Установить обновление';
+            }
+        });
+    };
+})();
