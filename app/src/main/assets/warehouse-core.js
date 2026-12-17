@@ -108,6 +108,7 @@
             qty: 0, qtyBase: 0,
             avgCost: 0, stockValue: 0, buyPrice: 0,
             price: num(data.price),
+            age18: !!data.age18,
             trackQty: data.trackQty !== false,
             archived: false,
             createdAt: nowIso()
@@ -125,6 +126,7 @@
         if (fields.unit != null) it.unit = fields.unit;
         if (fields.price != null) it.price = num(fields.price);
         if (fields.trackQty != null) it.trackQty = !!fields.trackQty;
+        if (fields.age18 != null) it.age18 = !!fields.age18;
         saveItems(items);
         refreshUI();
         return it;
@@ -290,7 +292,7 @@
         /* справочник закупочных цен: приход с ценой автоматически попадает в базу материалов */
         if (type === 'in' && unitCost > 0 && typeof window.savePriceMaterialFromWarehouse === 'function') {
             try {
-                window.savePriceMaterialFromWarehouse(item.name, unitCost, item.unit);
+                window.savePriceMaterialFromWarehouse(item.name, unitCost, item.unit, 0, !!item.age18);
             } catch (e) {}
         }
 

@@ -463,7 +463,8 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
                     category: m.category || '',
                     buyPrice: Number(m.price) || 0,
                     salePrice: Number(m.salePrice) || 0,
-                    barcode: String(m.barcode || '').trim()
+                    barcode: String(m.barcode || '').trim(),
+                    age18: !!m.age18
                 };
             });
         } catch (e) { return []; }
@@ -478,7 +479,8 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
                 category: i.category || '',
                 price: Number(i.buyPrice) || 0,
                 salePrice: Number(i.salePrice) || 0,
-                barcode: String(i.barcode || '').trim()
+                barcode: String(i.barcode || '').trim(),
+                age18: !!i.age18
             };
         }).filter(function (i) { return i.name; });
         try { localStorage.setItem(getStorageKey('price_materials'), JSON.stringify(raw)); } catch (e) {}
@@ -505,7 +507,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         if (!item) {
             item = {
                 id: 'cat_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
-                name: name, unit: '', category: '', buyPrice: 0, salePrice: 0, barcode: ''
+                name: name, unit: '', category: '', buyPrice: 0, salePrice: 0, barcode: '', age18: false
             };
             list.push(item);
         }
@@ -515,6 +517,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         if (data.buyPrice != null) item.buyPrice = Number(data.buyPrice) || 0;
         if (data.salePrice != null) item.salePrice = Number(data.salePrice) || 0;
         if (data.barcode != null) item.barcode = String(data.barcode || '').trim();
+        if (data.age18 != null) item.age18 = !!data.age18;
         saveCatalog(list);
         return item;
     }
@@ -567,7 +570,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         }
         box.innerHTML = list.map(function (i) {
             return '<div class="ops-catalog-row" data-id="' + esc(i.id) + '">' +
-                '<div class="nm"><b>' + esc(i.name) + '</b><span>' + esc(i.unit || '') +
+                '<div class="nm"><b>' + esc(i.name) + (i.age18 ? ' <span style="color:#ff6b6b;font-weight:700;">18+</span>' : '') + '</b><span>' + esc(i.unit || '') +
                 (i.category ? ' · ' + esc(i.category) : '') + '</span></div>' +
                 '<div class="prices"><span>Закупка: ' + money(i.buyPrice) + '</span>' +
                 '<span>Продажа: ' + money(i.salePrice) + '</span></div>' +
@@ -768,6 +771,25 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         try { if (typeof renderWarehouse === 'function') renderWarehouse(); } catch (e) {}
     }
 
+    function syncAge18ToWarehouse(name, age18) {
+        if (!window.WhCore) return;
+        try {
+            const items = WhCore.getItems();
+            const key = String(name || '').trim().toLowerCase();
+            let changed = false;
+            items.forEach(function (i) {
+                if (String(i.name || '').trim().toLowerCase() === key && !!i.age18 !== !!age18) {
+                    i.age18 = !!age18;
+                    changed = true;
+                }
+            });
+            if (changed) {
+                localStorage.setItem(getStorageKey('warehouse'), JSON.stringify(items));
+                if (typeof renderWarehouse === 'function') { try { renderWarehouse(); } catch (e) {} }
+            }
+        } catch (e) {}
+    }
+
     function openCatalogForm(item) {
         const isEdit = !!item;
         const data = item || { name: '', unit: 'шт.', category: '', buyPrice: '', salePrice: '' };
@@ -787,6 +809,10 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
     </div>
     <div class="ops-field"><label>Закупочная цена</label><input id="cat-buy" type="number" step="any" inputmode="decimal" value="${data.buyPrice || ''}"></div>
     <div class="ops-field"><label>Продажная цена</label><input id="cat-sale" type="number" step="any" inputmode="decimal" value="${data.salePrice || ''}"></div>
+    <div class="ops-field" style="display:flex;align-items:center;gap:10px;">
+        <input id="cat-age18" type="checkbox" style="width:22px;height:22px;margin:0;" ${data.age18 ? 'checked' : ''}>
+        <label for="cat-age18" style="margin:0;">18+ — печатать отметку в чеке</label>
+    </div>
     <button type="button" class="ops-save" id="cat-save">Сохранить</button>
 </div>`;
         document.body.appendChild(overlay);
@@ -840,8 +866,11 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
             target.buyPrice = num('cat-buy');
             target.salePrice = num('cat-sale');
             target.barcode = val('cat-barcode');
+            const ageBox = overlay.querySelector('#cat-age18');
+            target.age18 = !!(ageBox && ageBox.checked);
             saveCatalog(list);
             syncBarcodeToWarehouse(name, target.barcode);
+            syncAge18ToWarehouse(name, target.age18);
             restoreScan();
             overlay.remove();
         };
@@ -980,6 +1009,8 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
     }
 
     async function requireShift() {
+        // Смена нужна только в Торговле и Баре; в режиме «Прораб» её нет
+        if (getMode() === 'foreman') return true;
         if (activeShift()) return true;
         await window.alvAlert('Сначала откройте смену. Без смены операции недоступны.', {
             title: 'Смена не открыта', danger: true
@@ -1757,6 +1788,17 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         try { renderOperations(); } catch (e) {}
     };
     window.alvRequireShift = function () { return requireShift(); };
+    window.alvSupplierDebtTotal = function () {
+        try {
+            const debts = supplierDebts();
+            let total = 0;
+            Object.keys(debts).forEach(function (k) { total += Number(debts[k]) || 0; });
+            return Math.round(total * 100) / 100;
+        } catch (e) { return 0; }
+    };
+    window.alvOpenSupplierDebts = function () {
+        try { ensureStyle(); openSupplierDebts(); } catch (e) {}
+    };
 
     window.alvAlert = function (message, opts) {
         opts = opts || {};
@@ -2098,8 +2140,10 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         const finIds = [];
         const opIds = [];
         const receiptItems = cashCart.map(function (l) {
+            let age18 = false;
+            try { const wi = WhCore.getItem(l.id); age18 = !!(wi && wi.age18); } catch (e) {}
             return { id: l.id, name: l.name, unit: l.unit, qty: l.qty, price: l.price,
-                discount: Math.max(0, Math.min(100, Number(l.discount) || 0)) };
+                discount: Math.max(0, Math.min(100, Number(l.discount) || 0)), age18: age18 };
         });
         try {
             cashCart.forEach(function (line) {
@@ -2499,7 +2543,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         const rbAddress = String(typeof currentObject !== 'undefined' ? (currentObject || '') : '').trim();
         let rbLogo = '';
         try { rbLogo = localStorage.getItem('my_logo') || ''; } catch (e) {}
-        const rbAge = getMode() === 'foreman' ? '' : '18+';
+        const rbAge = (getMode() !== 'foreman' && (receipt.items || []).some(function (it) { return !!it.age18; })) ? '18+' : '';
 
         const overlay = document.createElement('div');
         overlay.className = 'ops-overlay';
@@ -2747,6 +2791,9 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
             lines.push('Смена' + (txtShiftNo ? ' №' + txtShiftNo : '') +
                 (receipt.cashier ? ': ' + receipt.cashier : ''));
         }
+        if (getMode() !== 'foreman' && (receipt.items || []).some(function (it) { return !!it.age18; })) {
+            lines.push('18+');
+        }
         lines.push('');
         (receipt.items || []).forEach(function (it) {
             const done = Number((receipt.returned || {})[it.id]) || 0;
@@ -2861,7 +2908,7 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         const phone = String(st.phone || '').trim();
         const cashier = String(receipt.cashier || '').trim();
         const shiftNo = receiptShiftNumber(receipt);
-        const ageNote = getMode() === 'foreman' ? '' : '18+';
+        const ageNote = (getMode() !== 'foreman' && (receipt.items || []).some(function (it) { return !!it.age18; })) ? '18+' : '';
         let logo = '';
         try { logo = localStorage.getItem('my_logo') || ''; } catch (e) {}
         const logoHtml = logo

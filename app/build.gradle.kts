@@ -1,6 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
-    id("com.google.gms.google-services")
+}
+
+// Ключ подписи и пароли берём из keystore.properties в корне проекта.
+// Этот файл с паролями не должен попадать в git.
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -11,8 +21,25 @@ android {
         applicationId = "ru.alvenima.smetchik"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 9
+        versionName = "1.8"
+    }
+
+    signingConfigs {
+        create("release") {
+            require(keystorePropertiesFile.exists()) {
+                "Не найден keystore.properties в корне проекта — без него нельзя собрать подписанный release."
+            }
+            listOf("storeFile", "storePassword", "keyAlias", "keyPassword").forEach { key ->
+                require(!keystoreProperties.getProperty(key).isNullOrBlank()) {
+                    "В keystore.properties нет поля $key"
+                }
+            }
+            storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+            storePassword = keystoreProperties.getProperty("storePassword")
+            keyAlias = keystoreProperties.getProperty("keyAlias")
+            keyPassword = keystoreProperties.getProperty("keyPassword")
+        }
     }
 
     buildTypes {
@@ -22,6 +49,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -49,15 +77,13 @@ dependencies {
     // Тесты
     testImplementation("junit:junit:4.13.2")
 
-    implementation(platform("com.google.firebase:firebase-bom:32.7.0"))
-    implementation("com.google.firebase:firebase-firestore")
 }
 
-// После сборки debug кладём рядом копию с понятным именем alvenima.apk
-tasks.matching { it.name == "assembleDebug" }.configureEach {
+// После сборки release кладём рядом копию с понятным именем alvenima.apk
+tasks.matching { it.name == "assembleRelease" }.configureEach {
     doLast {
-        val dir = layout.buildDirectory.dir("outputs/apk/debug").get().asFile
-        val src = dir.resolve("app-debug.apk")
+        val dir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
+        val src = dir.resolve("app-release.apk")
         if (src.exists()) {
             src.copyTo(dir.resolve("alvenima.apk"), overwrite = true)
         }

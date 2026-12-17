@@ -12,12 +12,17 @@
 /captures
 .externalNativeBuild
 .cxx
-local.propertieskeystore.properties
+local.properties
+keystore.properties
 *.jks
 *.keystore
 app/release/
 google-services.json
 
-keystore.properties
-keystore.properties
-keystore.properties
+# Ключи и копии паролей не должны попадать в git
+keys.csv
+keys-backup.json
+
+# Готовые APK не храним в репозитории
+*.apk
+

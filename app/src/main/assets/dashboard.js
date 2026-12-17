@@ -47,19 +47,19 @@
 .dash-chip{flex:1;padding:8px 10px;border-radius:10px;border:1px solid #333;background:#151515;color:#888;font-size:12px;font-weight:600;cursor:pointer;}
 .dash-chip.active{border-color:#00c2ff;color:#00c2ff;background:#0d2430;}
 .dash-section{background:#141414;border:1px solid #262626;border-radius:16px;padding:14px;margin-bottom:12px;}
-.dash-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;}
-.dash-title{font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#cfd8de;font-weight:700;}
-.dash-total{font-size:12px;color:#00c2ff;font-weight:700;}
-.dash-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
-.dash-kpi{background:#0f1418;border:1px solid #22303a;border-radius:12px;padding:10px 8px;text-align:center;cursor:pointer;}
+.dash-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;min-width:0;}
+.dash-title{font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#cfd8de;font-weight:700;flex:0 0 auto;}
+.dash-total{font-size:12px;color:#00c2ff;font-weight:700;min-width:0;max-width:65%;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.dash-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+.dash-kpi{background:#0f1418;border:1px solid #22303a;border-radius:12px;padding:10px 8px;text-align:center;cursor:pointer;min-width:0;overflow:hidden;}
 .dash-kpi:active{transform:scale(.97);}
-.dash-label{font-size:9px;color:#e8eef2;text-transform:uppercase;letter-spacing:.4px;line-height:1.2;min-height:20px;display:flex;align-items:center;justify-content:center;}
-.dash-value{font-size:15px;font-weight:800;margin-top:4px;white-space:nowrap;}
+.dash-label{font-size:9px;color:#e8eef2;text-transform:uppercase;letter-spacing:.4px;line-height:1.2;min-height:20px;display:flex;align-items:center;justify-content:center;overflow-wrap:anywhere;}
+.dash-value{font-size:15px;font-weight:800;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.15;}
 .dash-value.income{color:#00ff88;}
 .dash-value.expense{color:#ff5252;}
 .dash-value.stock{color:#2ea8ff;}
 .dash-value.debt{color:#ffd54a;}
-.dash-sub{font-size:9px;color:#c7d0d6;margin-top:3px;line-height:1.2;}
+.dash-sub{font-size:9px;color:#c7d0d6;margin-top:3px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .dash-note{font-size:11px;color:#7d8a94;margin-top:10px;line-height:1.5;cursor:pointer;}
 .dash-note b{color:#cfd8de;}
 .dash-alert{margin-bottom:12px;background:rgba(255,82,82,.08);border:1px solid rgba(255,82,82,.4);border-radius:14px;padding:12px 14px;display:flex;justify-content:space-between;gap:10px;align-items:center;cursor:pointer;}
@@ -85,7 +85,7 @@
 .dash-total.income{color:#00ff88;}
 .dash-total.expense{color:#ff5252;}
 .dash-estate{background:#0f1418;border:1px solid #22303a;border-radius:12px;padding:10px;margin-top:10px;}
-.dash-estate-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
+.dash-estate-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
 .dash-estate-cell{text-align:center;min-width:0;}
 .dash-estate-label{font-size:9px;color:#e8eef2;text-transform:uppercase;letter-spacing:.3px;}
 .dash-estate-value{font-size:12px;font-weight:800;color:#fff;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
@@ -335,6 +335,21 @@
         }
 
         box.innerHTML = html;
+        fitDashboardAmounts(box);
+    }
+
+    function fitDashboardAmounts(box) {
+        if (!box) return;
+        box.querySelectorAll('.dash-value, .dash-total, .dash-estate-value').forEach(function (el) {
+            el.style.fontSize = '';
+            let size = parseFloat(window.getComputedStyle(el).fontSize) || 14;
+            let guard = 0;
+            while (el.scrollWidth > el.clientWidth + 1 && size > 9 && guard < 24) {
+                size -= 0.5;
+                el.style.fontSize = size + 'px';
+                guard++;
+            }
+        });
     }
 
     function openJournal() {
@@ -426,4 +441,7 @@
 
     injectStyles();
     document.addEventListener('DOMContentLoaded', ensureBox);
+    window.addEventListener('resize', function () {
+        fitDashboardAmounts(document.getElementById('home-dashboard'));
+    });
 })();

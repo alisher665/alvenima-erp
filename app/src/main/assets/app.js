@@ -3,6 +3,35 @@
    Часть 1: ядро, состояние, объекты, навигация, микрофон
    ============================================================ */
 
+/* ---------- Сообщение при переполнении памяти ----------
+   localStorage вмещает около 5 МБ. Если запись не прошла из-за нехватки
+   места, показываем понятное сообщение, а не теряем данные молча. */
+(function () {
+    if (typeof Storage === 'undefined') return;
+    var nativeSetItem = Storage.prototype.setItem;
+    var lastWarnAt = 0;
+    Storage.prototype.setItem = function (key, value) {
+        try {
+            nativeSetItem.call(this, key, value);
+        } catch (e) {
+            var isQuota = e && (e.name === 'QuotaExceededError' ||
+                e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+                e.code === 22 || e.code === 1014);
+            if (isQuota && Date.now() - lastWarnAt > 15000) {
+                lastWarnAt = Date.now();
+                var text = 'Не сохранено: память приложения заполнена. '
+                    + 'Удалите лишние фото в фотоотчёте или сделайте резервную копию.';
+                if (typeof window.alvAlert === 'function') {
+                    try { window.alvAlert(text, { title: 'Память заполнена', danger: true }); } catch (e2) {}
+                } else {
+                    try { alert(text); } catch (e2) {}
+                }
+            }
+            throw e;
+        }
+    };
+})();
+
 /* ---------- Валюта (единая точка) ---------- */
 const CURRENCY_LABELS = {
     RUB: '₽', KZT: '₸', UZS: 'сум', UAH: '₴', USD: '$', EUR: '€'
@@ -189,11 +218,23 @@ let reportsSelected = new Set();
 
 function getStorageKey(baseName) {
     let obj = currentObject ? currentObject : 'default';
-    const scoped = ['warehouse', 'wh_ops', 'movements', 'finance', 'catalog', 'price_materials', 'retail_receipts', 'retail_open_tabs', 'retail_shifts', 'finance_cat_types'];
+    const scoped = ['warehouse', 'wh_ops', 'movements', 'finance', 'catalog', 'price_materials', 'retail_receipts', 'retail_open_tabs', 'retail_shifts', 'finance_cat_types',
+        'wh_categories', 'wh_categories_seeded', 'suppliers', 'supplier_ops', 'safe_transfers', 'finance_subcats', 'finance_accounts_v2', 'staff'];
     let mode = 'foreman';
     if (scoped.indexOf(baseName) !== -1) {
         try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
-        return obj + '_' + baseName + '__' + mode;
+        const scopedKey = obj + '_' + baseName + '__' + mode;
+        // Разовая миграция: раньше эти данные были общими для всех режимов.
+        // Переносим их в текущий режим, чтобы остальные начали с чистого листа.
+        try {
+            const legacyKey = obj + '_' + baseName;
+            const legacy = localStorage.getItem(legacyKey);
+            if (legacy !== null && localStorage.getItem(scopedKey) === null) {
+                localStorage.setItem(scopedKey, legacy);
+                localStorage.removeItem(legacyKey);
+            }
+        } catch (e) {}
+        return scopedKey;
     }
     return obj + '_' + baseName;
 }
@@ -5988,6 +6029,9 @@ async function startEditWarehouse(id) {
     setVal('wh-name', item.name || '');
     setVal('wh-qty', item.qty != null ? item.qty : '');
     setVal('wh-buy-price', item.avgCost != null ? item.avgCost : (item.buyPrice || ''));
+
+    const editAgeEl = document.getElementById('wh-age18');
+    if (editAgeEl) { editAgeEl.checked = !!item.age18; delete editAgeEl.dataset.whAgeTouched; }
     setVal('wh-price', item.price != null ? item.price : '');
 
     const catEl = document.getElementById('wh-category');
@@ -6014,6 +6058,8 @@ function cancelEditWarehouse() {
     editingWarehouseId = null;
 
     const setVal = (id, v) => { const e = document.getElementById(id); if (e) e.value = v; };
+    const cancelAgeEl = document.getElementById('wh-age18');
+    if (cancelAgeEl) { cancelAgeEl.checked = false; delete cancelAgeEl.dataset.whAgeTouched; }
     setVal('wh-name', '');
     setVal('wh-qty', '');
     setVal('wh-price', '');
@@ -6094,6 +6140,8 @@ async function addWarehouseManual() {
     const salePrice = saleEl ? (parseFloat(String(saleEl.value).replace(',', '.')) || 0) : 0;
     const catEl = el('wh-category');
     const category = catEl ? catEl.value : 'Без категории';
+    const ageEl = el('wh-age18');
+    const age18 = !!(ageEl && ageEl.checked);
     const cashier = (typeof window.alvCurrentCashier === 'function') ? window.alvCurrentCashier() : '';
     const stamp = cashier ? ' · смена: ' + cashier : '';
 
@@ -6116,7 +6164,7 @@ async function addWarehouseManual() {
         if (editingWarehouseId !== null) {
             const current = WhCore.getItem(editingWarehouseId);
 
-            WhCore.updateItemMeta(editingWarehouseId, { name, unit, category, price: salePrice });
+            WhCore.updateItemMeta(editingWarehouseId, { name, unit, category, price: salePrice, age18: age18 });
 
             if (current && Math.abs(qty - Number(current.qty)) > 1e-9) {
                 WhCore.post({
@@ -6141,8 +6189,12 @@ async function addWarehouseManual() {
             }
 
             let item = WhCore.findByName(name, unit);
-            if (!item) item = WhCore.createItem({ name, unit, category, price: salePrice });
-            else if (salePrice > 0) WhCore.updateItemMeta(item.id, { price: salePrice });
+            if (!item) item = WhCore.createItem({ name, unit, category, price: salePrice, age18: age18 });
+            else {
+                const upd = { age18: age18 };
+                if (salePrice > 0) upd.price = salePrice;
+                WhCore.updateItemMeta(item.id, upd);
+            }
 
             const recvOp = WhCore.post({
                 itemId: item.id,
@@ -6200,9 +6252,10 @@ async function addWarehouseManual() {
         setVal('wh-price', '');
         setVal('wh-pay', 'cash');
         if (salePrice > 0 && typeof window.savePriceMaterialFromWarehouse === 'function') {
-            try { window.savePriceMaterialFromWarehouse(name, buyPrice, unit, salePrice); } catch (e) {}
+            try { window.savePriceMaterialFromWarehouse(name, buyPrice, unit, salePrice, age18); } catch (e) {}
         }
         if (catEl) catEl.selectedIndex = 0;
+        if (ageEl) { ageEl.checked = false; delete ageEl.dataset.whAgeTouched; }
 
         logStatus('Проведено');
         speak('Сохранено');
@@ -6664,6 +6717,42 @@ function calculateWarehouseEconomy() {
     return WhCore.economyLegacy();
 }
 
+function updateWarehouseSupplierDebtUI() {
+    const eco = document.getElementById('warehouse-economy');
+    if (!eco) return;
+
+    let mode = 'foreman';
+    try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
+
+    let box = document.getElementById('wh-supplier-debt');
+    if (mode !== 'foreman' || typeof window.alvSupplierDebtTotal !== 'function') {
+        if (box) box.remove();
+        return;
+    }
+
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'wh-supplier-debt';
+        box.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid #2a4a5a;border-radius:12px;padding:12px;margin-bottom:16px;background:#0d1b24;cursor:pointer;';
+        box.innerHTML = '<div><div style="font-size:11px;color:#7fa8b8;letter-spacing:1px;text-transform:uppercase;margin-bottom:6px;">Поставщики</div>' +
+            '<div id="wh-supplier-debt-val" style="font-weight:bold;font-size:16px;">0</div></div>' +
+            '<div style="font-size:12px;color:#7fa8b8;text-align:right;">долг поставщикам<br>нажмите, чтобы оплатить</div>';
+        eco.parentNode.insertBefore(box, eco.nextSibling);
+        box.onclick = function () {
+            if (typeof window.alvOpenSupplierDebts === 'function') window.alvOpenSupplierDebts();
+        };
+    }
+
+    const total = Number(window.alvSupplierDebtTotal()) || 0;
+    const val = document.getElementById('wh-supplier-debt-val');
+    if (val) {
+        val.textContent = (typeof money === 'function')
+            ? money(total)
+            : (Math.round(total * 100) / 100).toLocaleString('ru-RU') + ' ' + (typeof currencySymbol === 'function' ? currencySymbol() : '');
+        val.style.color = total > 0 ? '#ff6b6b' : '#00ff88';
+    }
+}
+
 function updateWarehouseEconomyUI() {
     const el = id => document.getElementById(id);
     if (!el('eco-stock-cost')) return;
@@ -6675,6 +6764,8 @@ function updateWarehouseEconomyUI() {
     el('eco-stock-cost').textContent = fmt(s.stockCost) + ' ' + cur;
     el('eco-sales').textContent = fmt(s.salesRevenue) + ' ' + cur;
     el('eco-plan').textContent = fmt(s.planTotal) + ' ' + cur;
+
+    try { updateWarehouseSupplierDebtUI(); } catch (e) {}
 }
 
 async function clearMovementsTmp() {
@@ -7224,6 +7315,16 @@ window.startEditFinance = async function (id) {
         return;
     }
 
+    if (item.source === 'customer_payment') {
+        openCustomerPaymentModal(item);
+        return;
+    }
+
+    if (!document.getElementById('fin-type')) {
+        window.alvAlert('Форма редактирования этой записи недоступна. Удалите запись и создайте заново.', { title: 'Финансы', danger: true });
+        return;
+    }
+
     editingFinanceId = id;
     document.getElementById('fin-type').value = item.type;
     document.getElementById('fin-category').value = item.category;
@@ -7539,11 +7640,139 @@ function applyFinanceMode() {
     try { localStorage.setItem(seedKey, '1'); } catch (e) {}
 }
 
+/* ---------- Оплата заказчика (режим прораб) ---------- */
+function ensureCustomerPaymentBlock() {
+    let mode = 'foreman';
+    try { mode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
+
+    const view = document.getElementById('view-finance');
+    if (!view) return;
+
+    let box = document.getElementById('cust-pay-block');
+    if (mode !== 'foreman') {
+        if (box) box.style.display = 'none';
+        return;
+    }
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'cust-pay-block';
+        box.style.cssText = 'margin:10px 0;';
+        box.innerHTML = '<button type="button" id="cust-pay-btn" class="btn-add" style="width:100%;">💵 Получил от заказчика</button>';
+        const windows = document.getElementById('finance-windows');
+        const container = windows ? windows.parentNode : view;
+        container.insertBefore(box, windows || null);
+        box.querySelector('#cust-pay-btn').onclick = function () { openCustomerPaymentModal(null); };
+    }
+    box.style.display = '';
+}
+
+function openCustomerPaymentModal(editRec) {
+    const edit = !!editRec;
+    const rec = editRec || {};
+    const d0 = rec.date ? new Date(rec.date) : new Date();
+    const dIso = isNaN(d0) ? new Date().toISOString().slice(0, 10)
+        : new Date(d0.getTime() - d0.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:200000;display:flex;align-items:flex-end;justify-content:center;padding:0;';
+    overlay.innerHTML =
+        '<div style="width:100%;max-width:560px;box-sizing:border-box;background:#101820;color:#fff;border-radius:18px 18px 0 0;padding:18px;max-height:92vh;overflow-y:auto;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">' +
+                '<h3 style="margin:0;color:#00c2ff;font-size:18px;">' + (edit ? 'Оплата заказчика' : 'Получил от заказчика') + '</h3>' +
+                '<button type="button" id="cp-close" style="width:42px;height:42px;border:none;border-radius:10px;background:#1b1b21;color:#ff6b6b;font-size:22px;">✕</button>' +
+            '</div>' +
+            '<div style="color:#8aa;font-size:12px;margin-bottom:6px;">Сумма</div>' +
+            '<input id="cp-amount" type="number" inputmode="decimal" step="any" value="' + (edit ? (Number(rec.amount) || '') : '') + '" style="width:100%;box-sizing:border-box;padding:14px;border-radius:12px;border:2px solid #333;background:transparent;color:#fff;font-size:18px;margin-bottom:12px;">' +
+            '<div style="color:#8aa;font-size:12px;margin-bottom:6px;">За что оплата</div>' +
+            '<select id="cp-scope" style="width:100%;box-sizing:border-box;padding:13px;border-radius:12px;border:2px solid #333;background:#141414;color:#fff;font-size:15px;margin-bottom:12px;">' +
+                '<option value="work"' + (rec.bucket === 'materials' ? '' : ' selected') + '>По смете (работы)</option>' +
+                '<option value="materials"' + (rec.bucket === 'materials' ? ' selected' : '') + '>За материалы</option>' +
+            '</select>' +
+            '<div style="color:#8aa;font-size:12px;margin-bottom:6px;">Способ оплаты</div>' +
+            '<select id="cp-method" style="width:100%;box-sizing:border-box;padding:13px;border-radius:12px;border:2px solid #333;background:#141414;color:#fff;font-size:15px;margin-bottom:12px;">' +
+                '<option value="cash"' + (rec.account === 'card' || rec.account === 'safe' ? '' : ' selected') + '>Наличными</option>' +
+                '<option value="card"' + (rec.account === 'card' ? ' selected' : '') + '>Картой</option>' +
+                '<option value="safe"' + (rec.account === 'safe' ? ' selected' : '') + '>В сейф</option>' +
+            '</select>' +
+            '<div style="color:#8aa;font-size:12px;margin-bottom:6px;">Дата</div>' +
+            '<input id="cp-date" type="date" value="' + dIso + '" style="width:100%;box-sizing:border-box;padding:13px;border-radius:12px;border:2px solid #333;background:transparent;color:#fff;font-size:15px;margin-bottom:12px;">' +
+            '<div style="color:#8aa;font-size:12px;margin-bottom:6px;">Комментарий</div>' +
+            '<input id="cp-comment" type="text" placeholder="Необязательно" value="' + String(rec.comment || '').replace(/</g, '&lt;').replace(/"/g, '&quot;') + '" style="width:100%;box-sizing:border-box;padding:13px;border-radius:12px;border:2px solid #333;background:transparent;color:#fff;font-size:15px;margin-bottom:16px;">' +
+            '<button type="button" id="cp-save" class="btn-add" style="width:100%;">' + (edit ? 'Сохранить изменения' : 'Записать') + '</button>' +
+        '</div>';
+
+    document.body.appendChild(overlay);
+
+    const close = function () { overlay.remove(); };
+    overlay.querySelector('#cp-close').onclick = close;
+    overlay.onclick = function (e) { if (e.target === overlay) close(); };
+
+    overlay.querySelector('#cp-save').onclick = function () {
+        const amountEl = overlay.querySelector('#cp-amount');
+        const amount = parseFloat(String(amountEl.value || '').replace(',', '.')) || 0;
+        if (!(amount > 0)) {
+            amountEl.style.borderColor = '#ff6b6b';
+            amountEl.focus();
+            return;
+        }
+        const scope = overlay.querySelector('#cp-scope').value === 'materials' ? 'materials' : 'work';
+        const method = overlay.querySelector('#cp-method').value || 'cash';
+        const dateStr = overlay.querySelector('#cp-date').value;
+        let date = new Date();
+        if (dateStr) {
+            const pr = dateStr.split('-');
+            const d = new Date(Number(pr[0]), Number(pr[1]) - 1, Number(pr[2]), 12, 0, 0);
+            if (!isNaN(d)) date = d;
+        }
+        const comment = String(overlay.querySelector('#cp-comment').value || '').trim();
+        const category = scope === 'work' ? 'Оплата заказчика' : 'Оплата за материалы';
+
+        if (edit) {
+            rec.type = 'income';
+            rec.category = category;
+            rec.comment = comment;
+            rec.amount = amount;
+            rec.bucket = scope;
+            rec.account = method;
+            rec.date = date.toISOString();
+        } else {
+            financeData.push({
+                id: Date.now() + Math.floor(Math.random() * 1000),
+                type: 'income',
+                category: category,
+                comment: comment,
+                amount: amount,
+                date: date.toISOString(),
+                bucket: scope,
+                account: method,
+                capital: false,
+                objectId: finCurObjectId(),
+                source: 'customer_payment',
+                estimateId: null
+            });
+        }
+
+        try { localStorage.setItem(getStorageKey('finance'), JSON.stringify(financeData)); } catch (e) {}
+        close();
+        renderFinance();
+        try { if (typeof updateStats === 'function') updateStats(); } catch (e) {}
+        try {
+            statusDiv.innerText = '✅ Получено: ' + amount.toLocaleString('ru-RU') + ' ' + currencySymbol() +
+                (scope === 'work' ? ' · по смете' : ' · за материалы');
+        } catch (e) {}
+    };
+
+    setTimeout(function () {
+        try { overlay.querySelector('#cp-amount').focus(); } catch (e) {}
+    }, 120);
+}
+
 function renderFinance() {
     const listDiv = document.getElementById('finance-list');
     if (!listDiv) return;
     applyFinanceMode();
     renderFinanceWindows();
+    try { ensureCustomerPaymentBlock(); } catch (e) {}
 
     let financeMode = 'foreman';
     try { financeMode = localStorage.getItem('app_mode') || 'foreman'; } catch (e) {}
@@ -8227,11 +8456,12 @@ function loadReports() {
     try { reportsData = JSON.parse(localStorage.getItem(getStorageKey('reports'))) || []; }
     catch (e) { reportsData = []; }
     if (!Array.isArray(reportsData)) reportsData = [];
+    // Старую вторую копию отчётов больше не храним: она только занимала место.
+    try { localStorage.removeItem('reports_backup'); } catch (e) {}
 }
 
 function persistReports() {
     localStorage.setItem(getStorageKey('reports'), JSON.stringify(reportsData));
-    localStorage.setItem('reports_backup', JSON.stringify({ reports: reportsData }));
 }
 
 window.captureMedia = function (type) {
@@ -9392,7 +9622,7 @@ function persistPriceMaterials() {
     localStorage.setItem(getStorageKey('price_materials'), JSON.stringify(priceMaterials));
 }
 
-window.savePriceMaterialFromWarehouse = function (name, price, unit, salePrice) {
+window.savePriceMaterialFromWarehouse = function (name, price, unit, salePrice, age18) {
     const cleanName = String(name || '').trim();
     const value = Number(price);
     const sale = Number(salePrice);
@@ -9410,13 +9640,15 @@ window.savePriceMaterialFromWarehouse = function (name, price, unit, salePrice) 
         existing.price = value;
         if (unit) existing.unit = unit;
         if (sale > 0) existing.salePrice = sale;
+        if (age18 != null) existing.age18 = !!age18;
     } else {
         priceMaterials.push({
             id: 'pm_' + Date.now(),
             name: cleanName,
             price: value,
             unit: unit || 'шт.',
-            salePrice: sale > 0 ? sale : 0
+            salePrice: sale > 0 ? sale : 0,
+            age18: !!age18
         });
     }
 
@@ -9646,7 +9878,7 @@ function renderPriceMaterials() {
             'border-radius:6px;color:#00ff88;font-size:13px;font-weight:700;">' + escHtml(g.name) + '</div>';
         const items = g.items.map(function (m) {
             const sale = Number(m.salePrice) || 0;
-            const saleText = sale > 0 ? ' · продажа ' + sale + ' ' + currencySymbol() : '';
+            const saleText = (sale > 0 ? ' · продажа ' + sale + ' ' + currencySymbol() : '') + (m.age18 ? ' · 18+' : '');
             return `<div class="estimate-item" style="margin-bottom:8px;padding:12px;cursor:pointer;" onclick="applyMaterialFromBase('${jsArg(m.name)}', ${Number(m.price) || 0}, '${jsArg(m.unit)}', ${sale}, '${jsArg(m.category || '')}')">
                 <div class="item-info">
                     <div class="item-name" style="font-size:14px;">${escHtml(m.name)}</div>
@@ -9668,6 +9900,14 @@ window.applyMaterialFromBase = function (name, price, unit, salePrice, category)
 
     const saleEl = document.getElementById('wh-price');
     if (saleEl) saleEl.value = Number(salePrice) > 0 ? salePrice : '';
+
+    try {
+        const ageRow = (typeof priceMaterials !== 'undefined' ? priceMaterials : []).find(function (m) {
+            return String(m.name || '').trim().toLowerCase() === String(name || '').trim().toLowerCase();
+        });
+        const ageBox = document.getElementById('wh-age18');
+        if (ageBox) { ageBox.checked = !!(ageRow && ageRow.age18); delete ageBox.dataset.whAgeTouched; }
+    } catch (e) {}
 
     if (category) {
         const catEl = document.getElementById('wh-category');
@@ -10407,12 +10647,14 @@ document.addEventListener('DOMContentLoaded', function () {
 
 
 /* ============================================================
-   ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ (скачивание с прогрессом)
+   ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ (окно с прогрессом и установкой)
    ============================================================ */
 (function () {
     'use strict';
     let updateState = 'idle';
     let updateDownloadedReady = false;
+    let lastUpdateInfo = null;
+    let updModal = null;
 
     function updEl(id) { return document.getElementById(id); }
     function updStatus(text) { const s = updEl('app-update-status'); if (s) s.textContent = text || ''; }
@@ -10432,12 +10674,107 @@ document.addEventListener('DOMContentLoaded', function () {
         if (pct) pct.style.display = show ? 'block' : 'none';
     }
 
+    /* ---------- Окно обновления ---------- */
+    function ensureUpdateModal() {
+        if (updModal && document.body.contains(updModal)) return updModal;
+        updModal = document.createElement('div');
+        updModal.id = 'alv-update-modal';
+        updModal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:250000;display:none;align-items:center;justify-content:center;padding:20px;';
+        updModal.innerHTML =
+            '<div style="width:100%;max-width:420px;box-sizing:border-box;background:#101820;border:1px solid #2e4a5a;border-radius:18px;padding:20px;color:#fff;">' +
+                '<div id="upd-m-title" style="color:#00c2ff;font-size:19px;font-weight:800;margin-bottom:10px;text-align:center;"></div>' +
+                '<div id="upd-m-text" style="color:#9fb3bf;font-size:14px;line-height:1.5;text-align:center;margin-bottom:16px;white-space:pre-line;"></div>' +
+                '<div id="upd-m-progress" style="display:none;height:10px;border-radius:99px;background:#1b2a33;overflow:hidden;margin-bottom:8px;">' +
+                    '<div id="upd-m-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#00c2ff,#00ff88);transition:width .2s;"></div>' +
+                '</div>' +
+                '<div id="upd-m-pct" style="display:none;color:#8aa;font-size:12px;text-align:center;margin-bottom:14px;"></div>' +
+                '<div id="upd-m-actions" style="display:flex;gap:10px;"></div>' +
+            '</div>';
+        document.body.appendChild(updModal);
+        return updModal;
+    }
+
+    function hideUpdateModal() {
+        if (updModal) updModal.style.display = 'none';
+    }
+
+    function makeUpdButton(label, primary, onClick) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.style.cssText = 'flex:1;min-height:48px;padding:12px 14px;border-radius:12px;font-size:15px;font-weight:700;cursor:pointer;' +
+            (primary
+                ? 'background:#00c2ff;border:none;color:#03131a;'
+                : 'background:#16232c;border:1px solid #2e4a5a;color:#9fb3bf;');
+        b.onclick = onClick;
+        return b;
+    }
+
+    function updModalSetProgress(percent, text) {
+        if (!updModal) return;
+        const bar = updModal.querySelector('#upd-m-bar');
+        const pctEl = updModal.querySelector('#upd-m-pct');
+        if (bar) bar.style.width = Math.max(0, Math.min(100, Number(percent) || 0)) + '%';
+        if (pctEl && text != null) pctEl.textContent = text;
+    }
+
+    function updModalProgress(percent, text) {
+        if (!updModal || updModal.style.display === 'none') return;
+        updModalSetProgress(percent, text);
+    }
+
+    function showUpdateModal(opts) {
+        const m = ensureUpdateModal();
+        m.style.display = 'flex';
+        const titleEl = m.querySelector('#upd-m-title');
+        const textEl = m.querySelector('#upd-m-text');
+        const pr = m.querySelector('#upd-m-progress');
+        const pctEl = m.querySelector('#upd-m-pct');
+        const actions = m.querySelector('#upd-m-actions');
+
+        if (titleEl) titleEl.textContent = opts.title || '';
+        if (textEl) textEl.textContent = opts.text || '';
+        if (pr) pr.style.display = opts.progress ? 'block' : 'none';
+        if (pctEl) pctEl.style.display = opts.progress ? 'block' : 'none';
+        if (opts.progress) updModalSetProgress(opts.percent == null ? 0 : opts.percent, opts.percentText || '0%');
+
+        actions.innerHTML = '';
+        (opts.buttons || []).forEach(function (b) {
+            actions.appendChild(makeUpdButton(b.label, b.primary, b.onClick));
+        });
+        actions.style.display = (opts.buttons && opts.buttons.length) ? 'flex' : 'none';
+    }
+
+    function installDownloadedUpdate() {
+        updStatus('Открываем установщик…');
+        showUpdateModal({
+            title: 'Установка обновления',
+            text: 'Открываем установщик…\nПосле установки вернись и нажми «Закрыть».',
+            buttons: [
+                { label: 'Закрыть', primary: true, onClick: hideUpdateModal }
+            ]
+        });
+        try {
+            window.AndroidApp.installAppUpdate();
+        } catch (e) {
+            updStatus('Не удалось запустить установку: ' + e.message);
+            showUpdateModal({
+                title: 'Ошибка установки',
+                text: String(e.message || 'Не удалось запустить установщик'),
+                buttons: [
+                    { label: 'Закрыть', primary: true, onClick: hideUpdateModal }
+                ]
+            });
+        }
+    }
+
     function startUpdateDownload(info) {
         if (!window.AndroidApp || typeof window.AndroidApp.downloadAppUpdate !== 'function') {
             updStatus('Обновление доступно только в приложении.');
             updButtonEnabled(true);
             return;
         }
+        lastUpdateInfo = info;
         updateState = 'downloading';
         updButtonEnabled(false);
         updShowProgress(true);
@@ -10445,6 +10782,16 @@ document.addEventListener('DOMContentLoaded', function () {
         const pct = updEl('app-update-percent');
         if (pct) pct.textContent = '0%';
         updStatus('Загрузка обновления…');
+
+        showUpdateModal({
+            title: 'Обновление',
+            text: 'Загрузка обновления…\nНе закрывай приложение до завершения.',
+            progress: true,
+            percent: 0,
+            percentText: '0%',
+            buttons: []
+        });
+
         try {
             window.AndroidApp.downloadAppUpdate(info.url);
         } catch (e) {
@@ -10452,6 +10799,13 @@ document.addEventListener('DOMContentLoaded', function () {
             updButtonEnabled(true);
             updShowProgress(false);
             updStatus('Не удалось начать загрузку: ' + e.message);
+            showUpdateModal({
+                title: 'Ошибка загрузки',
+                text: String(e.message || 'Не удалось начать загрузку'),
+                buttons: [
+                    { label: 'Закрыть', primary: true, onClick: hideUpdateModal }
+                ]
+            });
         }
     }
 
@@ -10462,7 +10816,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         if (updateState === 'checking' || updateState === 'downloading') return;
         if (updateDownloadedReady) {
-            try { window.AndroidApp.installAppUpdate(); } catch (e) {}
+            installDownloadedUpdate();
             return;
         }
         updateState = 'checking';
@@ -10492,16 +10846,13 @@ document.addEventListener('DOMContentLoaded', function () {
             return;
         }
         updStatus('Доступна версия ' + data.latest + ' (у вас ' + cur + ').');
-        const ask = (typeof window.alvConfirm === 'function')
-            ? window.alvConfirm('Доступна новая версия ' + data.latest + '. Скачать обновление?',
-                { title: 'Обновление', ok: 'Скачать', cancel: 'Позже' })
-            : Promise.resolve(true);
-        Promise.resolve(ask).then(function (ok) {
-            if (!ok) {
-                updStatus('Можно скачать обновление позже.');
-                return;
-            }
-            startUpdateDownload(data);
+        showUpdateModal({
+            title: 'Обновите приложение',
+            text: 'Вышла новая версия ' + data.latest + ' (у вас ' + cur + ').\nСкачать и установить обновление?',
+            buttons: [
+                { label: 'Позже', onClick: function () { hideUpdateModal(); updStatus('Можно скачать обновление позже.'); } },
+                { label: 'Скачать', primary: true, onClick: function () { startUpdateDownload(data); } }
+            ]
         });
     };
 
@@ -10509,18 +10860,20 @@ document.addEventListener('DOMContentLoaded', function () {
         updateState = 'downloading';
         const bytes = Number(downloaded) || 0;
         const sizeMb = updMb(bytes);
+        let text = '';
         if (typeof percent === 'number' && percent >= 0) {
             updBar(percent);
+            text = Math.min(100, Math.round(percent)) + '% · ' + sizeMb;
+            if (Number(total) > 0) text += ' из ' + updMb(total);
             const el = updEl('app-update-percent');
-            if (el) {
-                let text = Math.min(100, Math.round(percent)) + '% · ' + sizeMb;
-                if (Number(total) > 0) text += ' из ' + updMb(total);
-                el.textContent = text;
-            }
+            if (el) el.textContent = text;
+            updModalProgress(percent, text);
         } else {
             updBar(0);
+            text = 'Загружено: ' + sizeMb;
             const el = updEl('app-update-percent');
-            if (el) el.textContent = 'Загружено: ' + sizeMb;
+            if (el) el.textContent = text;
+            updModalProgress(0, text);
         }
     };
 
@@ -10530,6 +10883,14 @@ document.addEventListener('DOMContentLoaded', function () {
             updateState = 'idle';
             updShowProgress(false);
             updStatus('Ошибка загрузки: ' + (message || 'неизвестная ошибка'));
+            showUpdateModal({
+                title: 'Ошибка загрузки',
+                text: String(message || 'Неизвестная ошибка'),
+                buttons: [
+                    { label: 'Закрыть', onClick: hideUpdateModal },
+                    { label: 'Повторить', primary: true, onClick: function () { if (lastUpdateInfo) startUpdateDownload(lastUpdateInfo); } }
+                ]
+            });
             return;
         }
         updateState = 'downloaded';
@@ -10538,21 +10899,67 @@ document.addEventListener('DOMContentLoaded', function () {
         const pct = updEl('app-update-percent');
         if (pct) pct.textContent = '100%';
         updStatus('Загрузка завершена.');
-        const ask = (typeof window.alvConfirm === 'function')
-            ? window.alvConfirm('Загрузка завершена. Установить обновление?',
-                { title: 'Обновление', ok: 'Установить', cancel: 'Позже' })
-            : Promise.resolve(true);
-        Promise.resolve(ask).then(function (yes) {
-            if (yes) {
-                updStatus('Открываем установщик…');
-                try { window.AndroidApp.installAppUpdate(); } catch (e) {
-                    updStatus('Не удалось запустить установку: ' + e.message);
-                }
-            } else {
-                updStatus('Обновление скачано. Нажмите «Установить обновление», когда будет удобно.');
-                const btn = updEl('app-update-btn');
-                if (btn) btn.textContent = 'Установить обновление';
-            }
+        showUpdateModal({
+            title: 'Загрузка завершена',
+            text: 'Обновление скачано. Установить сейчас?',
+            buttons: [
+                { label: 'Позже', onClick: function () {
+                    hideUpdateModal();
+                    updStatus('Обновление скачано. Нажмите «Установить обновление», когда будет удобно.');
+                    const btn = updEl('app-update-btn');
+                    if (btn) btn.textContent = 'Установить обновление';
+                } },
+                { label: 'Установить', primary: true, onClick: installDownloadedUpdate }
+            ]
         });
     };
+
+    // Автопроверка обновления при запуске приложения
+    function scheduleStartupUpdateCheck() {
+        if (window.__alvUpdateAutoChecked) return;
+        window.__alvUpdateAutoChecked = true;
+        if (!window.AndroidApp || typeof window.AndroidApp.checkForAppUpdate !== 'function') return;
+        // не мешаем экрану активации лицензии
+        if (document.body && document.body.classList.contains('alv-gate-open')) return;
+        if (navigator.onLine === false) return;
+        window.checkAppUpdate();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function () {
+            setTimeout(scheduleStartupUpdateCheck, 4000);
+        }, { once: true });
+    } else {
+        setTimeout(scheduleStartupUpdateCheck, 4000);
+    }
 })();
+/* ---------- 18+: подстановка пометки по названию товара ---------- */
+document.addEventListener('DOMContentLoaded', function () {
+    const nameInput = document.getElementById('wh-name');
+    const ageBox = document.getElementById('wh-age18');
+    if (!nameInput || !ageBox) return;
+
+    ageBox.addEventListener('change', function () { ageBox.dataset.whAgeTouched = '1'; });
+
+    nameInput.addEventListener('input', function () {
+        if (ageBox.dataset.whAgeTouched === '1') return;
+        const key = String(nameInput.value || '').trim().toLowerCase();
+        if (!key) { ageBox.checked = false; return; }
+
+        let found = null;
+        try {
+            const items = (window.WhCore && WhCore.getItems) ? WhCore.getItems() : [];
+            found = items.find(function (i) {
+                return !i.archived && String(i.name || '').trim().toLowerCase() === key;
+            }) || null;
+        } catch (e) {}
+        if (!found) {
+            try {
+                found = (typeof priceMaterials !== 'undefined' ? priceMaterials : []).find(function (m) {
+                    return String(m.name || '').trim().toLowerCase() === key;
+                }) || null;
+            } catch (e) {}
+        }
+        ageBox.checked = !!(found && found.age18);
+    });
+});

@@ -38,6 +38,7 @@ import android.speech.tts.Voice;
 import android.text.InputType;
 import android.util.Base64;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -48,6 +49,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -83,6 +85,7 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.io.IOException;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 
@@ -309,16 +312,31 @@ public class MainActivity extends AppCompatActivity {
         }
 
         webView = new WebView(this);
-        WebView.setWebContentsDebuggingEnabled(true);
+        // Отладочный канал WebView принудительно закрыт: chrome://inspect
+        // не должен открывать доступ к данным и JS-мосту. Для локальной
+        // отладки включите его временно и не публикуйте такую сборку.
         WebSettings webSettings = webView.getSettings();
         webSettings.setJavaScriptEnabled(true);
         webSettings.setDomStorageEnabled(true);
-        webSettings.setAllowFileAccess(true);
+        // Читать файлы из памяти приложения через file:// нельзя. Страницы
+        // из assets при этом продолжают работать — это отдельное исключение.
+        webSettings.setAllowFileAccess(false);
         // Нужно для fetch() из file:// к https://api.alvenima.ru.
         // Приложение загружает только локальные assets.
         webSettings.setAllowUniversalAccessFromFileURLs(true);
         webSettings.setCacheMode(WebSettings.LOAD_DEFAULT);
         webSettings.setDatabaseEnabled(true);
+
+        // Одинаковое поведение на всех прошивках: без зума и без
+        // «резинового» отскока страницы при протяжке пальцем.
+        webSettings.setSupportZoom(false);
+        webSettings.setBuiltInZoomControls(false);
+        webSettings.setDisplayZoomControls(false);
+        webSettings.setUseWideViewPort(false);
+        webSettings.setLoadWithOverviewMode(false);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setHorizontalScrollBarEnabled(false);
+        webView.setVerticalScrollBarEnabled(false);
 
         long lastUpdateTime = 0;
         try {
@@ -433,7 +451,35 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.US);
+                String path = uri.getPath() == null ? "" : uri.getPath();
+
+                // Собственные страницы из assets открываем внутри приложения.
+                if ("file".equals(scheme) && path.startsWith("/android_asset/")) {
+                    return false;
+                }
+                if ("about".equals(scheme)) {
+                    return false;
+                }
+
+                // Всякую внешнюю ссылку открываем в системном браузере, а не в WebView
+                // с JS-мостом AndroidApp: чужая страница не должна получать доступ
+                // к методам приложения.
+                if ("http".equals(scheme) || "https".equals(scheme)
+                        || "mailto".equals(scheme) || "tel".equals(scheme)) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    } catch (Exception e) {
+                        showToast("Не удалось открыть ссылку");
+                    }
+                }
+                return true;
+            }
+        });
         setContentView(webView);
         webView.loadUrl("file:///android_asset/index.html");
 
@@ -1283,6 +1329,8 @@ public class MainActivity extends AppCompatActivity {
                     String latest = tag.replaceFirst("^[vV]", "");
                     String url = "";
                     String fallback = "";
+                    String digest = "";
+                    String fallbackDigest = "";
                     JSONArray assets = root.optJSONArray("assets");
                     if (assets != null) {
                         for (int i = 0; i < assets.length(); i++) {
@@ -1291,12 +1339,22 @@ public class MainActivity extends AppCompatActivity {
                             String name = a.optString("name", "");
                             String u = a.optString("browser_download_url", "");
                             if (u.isEmpty()) continue;
-                            if (name.equalsIgnoreCase("alvenima.apk")) { url = u; break; }
-                            if (fallback.isEmpty() && name.toLowerCase(Locale.US).endsWith(".apk")) fallback = u;
+                            String d = a.optString("digest", "");
+                            if (name.equalsIgnoreCase("alvenima.apk")) { url = u; digest = d; break; }
+                            if (fallback.isEmpty() && name.toLowerCase(Locale.US).endsWith(".apk")) {
+                                fallback = u;
+                                fallbackDigest = d;
+                            }
                         }
                     }
-                    if (url.isEmpty()) url = fallback;
+                    if (url.isEmpty()) {
+                        url = fallback;
+                        digest = fallbackDigest;
+                    }
                     if (latest.isEmpty() || url.isEmpty()) throw new IOException("В релизе не найден APK");
+                    String expected = digest == null ? "" : digest.trim();
+                    if (expected.toLowerCase(Locale.US).startsWith("sha256:")) expected = expected.substring(7).trim();
+                    updateExpectedSha256 = expected;
                     res.put("ok", true);
                     res.put("current", current);
                     res.put("latest", latest);
@@ -1363,6 +1421,14 @@ public class MainActivity extends AppCompatActivity {
                         }
                     }
                     if (total > 0 && read != total) throw new IOException("Файл загрузился не полностью");
+                    String expected = updateExpectedSha256;
+                    if (expected == null || expected.isEmpty()) {
+                        throw new IOException("GitHub не сообщил контрольную сумму обновления");
+                    }
+                    String actual = sha256(part);
+                    if (!expected.equalsIgnoreCase(actual)) {
+                        throw new IOException("Контрольная сумма обновления не совпадает");
+                    }
                     if (!part.renameTo(out)) throw new IOException("Не удалось сохранить файл обновления");
                     updateApkFile = out;
                     notifyUpdateProgress(100, read, total);
@@ -1723,6 +1789,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean externalActivityActive = false;
     private volatile boolean updateDownloading = false;
     private File updateApkFile = null;
+    // SHA-256 APK из ответа GitHub; сверяем его с загруженным файлом.
+    private volatile String updateExpectedSha256 = "";
     private boolean pendingUpdateInstall = false;
     private LinearLayout siteOverlay = null;
     private WebView siteWebView = null;
@@ -1734,6 +1802,24 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    private static String sha256(File file) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new java.io.FileInputStream(file)) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                md.update(buf, 0, n);
+            }
+        }
+        byte[] d = md.digest();
+        StringBuilder sb = new StringBuilder(d.length * 2);
+        for (byte b : d) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
     }
 
     private static String readHttpStream(InputStream in) throws IOException {

@@ -1777,3 +1777,9 @@ body #view-home .back-link,
     background:#1b1b21 !important;border-radius:10px !important;
 }
 
+/* ===== Запрет «резинового» отскока страницы (Honor/Samsung и др.) ===== */
+html,
+body {
+    overscroll-behavior: none;
+    -webkit-overflow-scrolling: auto;
+}
