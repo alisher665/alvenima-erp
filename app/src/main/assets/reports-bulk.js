@@ -140,6 +140,12 @@
                 if (!selected.size) return;
                 if (!(await window.alvConfirm('Удалить выбранные фото (' + selected.size + ')?', { title: 'Фотоотчёты', ok: 'Удалить' }))) return;
 
+                var removedReports = reportsData.filter(function (i) {
+                    return selected.has(i.id);
+                });
+                if (typeof deleteReportFile === 'function') {
+                    removedReports.forEach(deleteReportFile);
+                }
                 reportsData = reportsData.filter(function (i) {
                     return !selected.has(i.id);
                 });

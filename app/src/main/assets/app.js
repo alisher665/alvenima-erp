@@ -213,6 +213,8 @@ let warehouseData   = [];
 let priceWorks      = [];
 let priceMaterials  = [];
 let reportsData     = [];
+// Кэш картинок фотоотчётов (dataURL) для текущего запуска.
+let reportImageCache = {};
 let reportsSelectMode = false;
 let reportsSelected = new Set();
 
@@ -1226,6 +1228,15 @@ window.exportData = function () {
         if (isLicenseStorageKey(key)) continue;
         backupData[key] = localStorage.getItem(key);
     }
+    if (typeof window.getReportImagesForBackup === 'function') {
+        try {
+            let reportFiles = window.getReportImagesForBackup();
+            if (reportFiles && Object.keys(reportFiles).length) {
+                backupData.__report_files = JSON.stringify(reportFiles);
+            }
+        } catch (e) {}
+    }
+
     let jsonStr = JSON.stringify(backupData, null, 2);
 
     let d = new Date();
@@ -1261,6 +1272,41 @@ window.exportData = function () {
             statusDiv.style.color = '#ff4444';
         }
     }
+};
+
+/* ---------- Восстановление из локального файла ---------- */
+window.pickBackupFile = function () {
+    var input = document.getElementById('backup-file-input');
+    if (!input) return;
+    input.value = '';
+    input.click();
+};
+
+window.handleBackupFile = function (event) {
+    var input = event && event.target;
+    var file = input && input.files && input.files[0];
+    if (!file) return;
+    if (file.size > 250 * 1024 * 1024) {
+        if (window.alvAlert) window.alvAlert('Файл копии слишком большой', { title: 'Восстановление' });
+        return;
+    }
+    var reader = new FileReader();
+    reader.onload = function (ev) {
+        var text = String((ev.target && ev.target.result) || '');
+        if (typeof window.restoreFromBackupText !== 'function') {
+            var msg = 'Восстановление из файла недоступно в этой версии';
+            if (window.alvAlert) window.alvAlert(msg, { title: 'Восстановление' });
+            else alert(msg);
+            return;
+        }
+        window.restoreFromBackupText(text);
+    };
+    reader.onerror = function () {
+        var msg = 'Не удалось прочитать файл';
+        if (window.alvAlert) window.alvAlert(msg, { title: 'Восстановление' });
+        else alert(msg);
+    };
+    reader.readAsText(file);
 };
 
 window.onBackupSaved = function (ok, info) {
@@ -8452,17 +8498,106 @@ window.clearAllReminders = async () => {
 };
 
 /* ---------- ФОТООТЧЁТЫ ---------- */
+function reportImageBridge() {
+    return (window.AndroidApp && typeof window.AndroidApp.saveReportImage === 'function')
+        ? window.AndroidApp : null;
+}
+
 function loadReports() {
     try { reportsData = JSON.parse(localStorage.getItem(getStorageKey('reports'))) || []; }
     catch (e) { reportsData = []; }
     if (!Array.isArray(reportsData)) reportsData = [];
     // Старую вторую копию отчётов больше не храним: она только занимала место.
     try { localStorage.removeItem('reports_backup'); } catch (e) {}
+
+    var bridge = reportImageBridge();
+    var needsMigration = false;
+    reportsData.forEach(function (item) {
+        if (!item || typeof item !== 'object') return;
+        if (item.file) {
+            if (!item.data) {
+                if (reportImageCache[item.file]) {
+                    item.data = reportImageCache[item.file];
+                } else if (bridge && typeof window.AndroidApp.loadReportImage === 'function') {
+                    var loaded = '';
+                    try { loaded = String(window.AndroidApp.loadReportImage(item.file) || ''); } catch (e) {}
+                    if (loaded) {
+                        reportImageCache[item.file] = loaded;
+                        item.data = loaded;
+                    }
+                }
+            } else if (typeof item.data === 'string' && item.data.indexOf('data:image/') === 0) {
+                reportImageCache[item.file] = item.data;
+            }
+        } else if (item.data && typeof item.data === 'string' && item.data.indexOf('data:image/') === 0) {
+            needsMigration = true;
+        }
+    });
+    // Старые фото лежат в localStorage (dataURL) — переносим их в файлы.
+    if (needsMigration) {
+        try { persistReports(); } catch (e) {}
+    }
 }
 
 function persistReports() {
-    localStorage.setItem(getStorageKey('reports'), JSON.stringify(reportsData));
+    var bridge = reportImageBridge();
+    var light = [];
+    reportsData.forEach(function (item) {
+        if (!item || typeof item !== 'object') return;
+        if (typeof item.data === 'string' && item.data.indexOf('data:image/') === 0) {
+            if (bridge && item.file) {
+                reportImageCache[item.file] = item.data;
+            } else if (bridge && !item.file) {
+                var saved = '';
+                try { saved = String(window.AndroidApp.saveReportImage(item.data, '') || ''); } catch (e) {}
+                if (saved) {
+                    item.file = saved;
+                    reportImageCache[saved] = item.data;
+                }
+            }
+        }
+        var copy = {};
+        for (var k in item) {
+            if (Object.prototype.hasOwnProperty.call(item, k) && k !== 'data') copy[k] = item[k];
+        }
+        // Если файл сохранить не удалось (или приложение открыто в браузере),
+        // оставляем картинку в localStorage, чтобы не потерять фото.
+        if (!copy.file && item.data) copy.data = item.data;
+        light.push(copy);
+    });
+    localStorage.setItem(getStorageKey('reports'), JSON.stringify(light));
 }
+
+function deleteReportFile(item) {
+    if (!item || !item.file) return;
+    var name = String(item.file);
+    delete reportImageCache[name];
+    if (window.AndroidApp && typeof window.AndroidApp.deleteReportImage === 'function') {
+        try { window.AndroidApp.deleteReportImage(name); } catch (e) {}
+    }
+}
+
+window.getReportImagesForBackup = function () {
+    var map = {};
+    if (!(window.AndroidApp && typeof window.AndroidApp.loadReportImage === 'function')) return map;
+    try {
+        for (var i = 0; i < localStorage.length; i++) {
+            var key = localStorage.key(i);
+            if (!key || key.slice(-8) !== '_reports') continue;
+            var arr = JSON.parse(localStorage.getItem(key) || '[]');
+            if (!Array.isArray(arr)) continue;
+            arr.forEach(function (item) {
+                if (!item || !item.file || map[item.file]) return;
+                var data = reportImageCache[item.file];
+                if (!data) {
+                    try { data = String(window.AndroidApp.loadReportImage(item.file) || ''); } catch (e) {}
+                }
+                if (data) map[item.file] = data;
+            });
+        }
+    } catch (e) {}
+    return map;
+};
 
 window.captureMedia = function (type) {
     const input = document.getElementById('rep-file-input');
@@ -8776,6 +8911,10 @@ window.deleteSelectedReports = async function () {
     const deleteCount = reportsSelected.size;
     if (!(await window.alvConfirm('Удалить выбранные фото: ' + deleteCount + '?', { title: 'Фотоотчёты', ok: 'Удалить' }))) return;
 
+    var removedReports = reportsData.filter(function (i) {
+        return reportsSelected.has(Number(i.id));
+    });
+    removedReports.forEach(deleteReportFile);
     reportsData = reportsData.filter(function (i) {
         return !reportsSelected.has(Number(i.id));
     });
@@ -8796,6 +8935,7 @@ window.clearAllReports = async function () {
 
     if (!(await window.alvConfirm('Удалить все фотоотчёты этого объекта?', { title: 'Фотоотчёты', ok: 'Удалить' }))) return;
 
+    reportsData.forEach(deleteReportFile);
     reportsData = [];
     persistReports();
     reportsSelectMode = false;
@@ -9076,6 +9216,8 @@ window.closeReportViewer = function () {
 
 window.deleteReportMedia = async function (id) {
     if (!(await window.alvConfirm('Удалить этот файл из отчёта?', { title: 'Фотоотчёт', ok: 'Удалить' }))) return;
+    var removedItem = reportsData.find(i => i.id === id);
+    if (removedItem) deleteReportFile(removedItem);
     reportsData = reportsData.filter(i => i.id !== id);
     persistReports();
     closeReportViewer();
@@ -9094,20 +9236,6 @@ window.downloadReportMedia = function (id) {
     document.body.removeChild(a);
 };
 
-function restoreReports() {
-    const backupStr = localStorage.getItem('reports_backup');
-    if (!backupStr) return;
-    try {
-        const backup = JSON.parse(backupStr);
-        if (backup.reports && Array.isArray(backup.reports)) {
-            reportsData = backup.reports;
-            renderReports();
-            logStatus('✅ Отчёты восстановлены из бэкапа');
-        }
-    } catch (e) {
-        window.alvAlert('Ошибка чтения бэкапа: ' + e.message);
-    }
-}
 
 /* ---------- PDF фотоотчётов ---------- */
 function createReportsPdfHtml() {

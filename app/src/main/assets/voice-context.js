@@ -2780,13 +2780,22 @@
         return key === 'alvenima_license_v1' || key === 'alvenima_install_id';
     }
 
-    function collectSnapshot() {
+    function collectSnapshot(includeReportFiles) {
         const data = {};
         for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i);
             if (!k || k.indexOf('cloud_') === 0) continue;
             if (isLicenseStorageKey(k)) continue;
             data[k] = localStorage.getItem(k);
+        }
+        // Фотоотчёты лежат файлами: при облачной копии кладём их в снимок.
+        if (includeReportFiles && typeof window.getReportImagesForBackup === 'function') {
+            try {
+                const files = window.getReportImagesForBackup();
+                if (files && Object.keys(files).length) {
+                    data.__report_files = JSON.stringify(files);
+                }
+            } catch (e) {}
         }
         return JSON.stringify({
             app: 'ALVENIMA',
@@ -2861,7 +2870,7 @@
 
         let json = '';
         try {
-            json = collectSnapshot();
+            json = collectSnapshot(true);
         } catch (e) {
             setStatus('Не удалось собрать данные: ' + e.message, true);
             return;
@@ -2946,6 +2955,16 @@
             return;
         }
 
+        // Фото из копии: сохраняем файлами и не пишем в localStorage.
+        let reportFiles = null;
+        if (data.__report_files) {
+            try {
+                const parsed = JSON.parse(data.__report_files);
+                if (parsed && typeof parsed === 'object') reportFiles = parsed;
+            } catch (e) {}
+            delete data.__report_files;
+        }
+
         if (!(await window.alvConfirm('Все текущие данные приложения будут заменены данными из копии. Продолжить?', { title: 'Восстановление', ok: 'Продолжить' }))) {
             setBusy(false);
             setStatus('Восстановление отменено');
@@ -2970,6 +2989,14 @@
                 const v = data[k];
                 if (v !== undefined && v !== null) localStorage.setItem(k, String(v));
             });
+
+            if (reportFiles && window.AndroidApp && typeof window.AndroidApp.saveReportImage === 'function') {
+                Object.keys(reportFiles).forEach(function (name) {
+                    try {
+                        window.AndroidApp.saveReportImage(String(reportFiles[name] || ''), String(name || ''));
+                    } catch (e) {}
+                });
+            }
         } catch (e) {
             setStatus('Не удалось записать восстановленные данные: ' + e.message, true);
             setBusy(false);
@@ -2979,6 +3006,11 @@
         setStatus('Восстановлено. Перезагружаю приложение...');
         setTimeout(function () { location.reload(); }, 700);
     }
+
+    // Восстановление из локального файла (кнопка «Восстановить из файла»).
+    window.restoreFromBackupText = function (text) {
+        return applyRestore(text);
+    };
 
     async function logoutCloud() {
         if (cloudBusy) return;
@@ -3114,7 +3146,7 @@
 
         autoTried = true;
         try {
-            const json = collectSnapshot();
+            const json = collectSnapshot(true);
             cloudBusy = true;
             window.AndroidApp.cloudBackup(json, true);
         } catch (e) {}

@@ -302,6 +302,8 @@
         <button id="cloud-open-btn" class="btn-add" onclick="openCloudBackup()" style="background: #0d2a33; border: 1px solid #00c2ff; color: #00c2ff; box-shadow: none; margin-bottom: 10px;">☁️ Облачная копия</button>
         <div class="divider" style="margin: 8px 0 10px;">ДАННЫЕ СОХРАНЯЮТСЯ В ПАМЯТИ ТЕЛЕФОНА</div>
         <button class="btn-add" onclick="exportData()" style="background: #333; border: 1px solid #555; box-shadow: none; margin-bottom: 10px;">📤 Создать бэкап</button>
+        <button class="btn-add" onclick="pickBackupFile()" style="background: #333; border: 1px solid #555; box-shadow: none; margin-bottom: 10px;">📥 Восстановить из файла</button>
+        <input type="file" id="backup-file-input" accept=".json,application/json" style="display: none;" onchange="handleBackupFile(event)">
 
         <div class="divider" style="margin-top: 25px;">ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ</div>
         <div class="form-card" style="margin-bottom: 20px;">

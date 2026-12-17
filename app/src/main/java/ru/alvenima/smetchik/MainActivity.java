@@ -96,9 +96,11 @@ public class MainActivity extends AppCompatActivity {
     private static final int FILECHOOSER_RESULTCODE = 102;
     private static final int REQUEST_BARCODE_SCAN = 104;
     private static final int REQUEST_BLUETOOTH_PERMISSION = 105;
+    private static final int REQUEST_CAMERA_PERMISSION = 106;
     private static final String TAG = "VoskDebug";
 
     private WebView webView;
+    private WebAppInterface webAppInterface;
 
     private Model model;
     private Recognizer recognizer;
@@ -119,6 +121,8 @@ public class MainActivity extends AppCompatActivity {
     private Uri pendingCameraUri;
     // Режим выбора фото: "camera" или "gallery" (обновляется из JS через мост)
     private String captureMode = "gallery";
+    // Режим, который нужно запустить после выдачи разрешения на камеру.
+    private String pendingCameraMode = null;
 
     // Облачные резервные копии
     private CloudBackupManager cloudBackupManager;
@@ -352,7 +356,8 @@ public class MainActivity extends AppCompatActivity {
             cachePrefs.edit().putLong("cache_cleared_for", lastUpdateTime).apply();
         }
 
-        webView.addJavascriptInterface(new WebAppInterface(), "AndroidApp");
+        webAppInterface = new WebAppInterface();
+        webView.addJavascriptInterface(webAppInterface, "AndroidApp");
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -405,18 +410,35 @@ public class MainActivity extends AppCompatActivity {
                 String[] acceptTypes = fileChooserParams.getAcceptTypes();
                 boolean wantsImage = false;
                 boolean wantsVideo = false;
+                boolean wantsJson = false;
                 if (acceptTypes != null) {
                     for (String t : acceptTypes) {
                         if (t != null && t.contains("image")) wantsImage = true;
                         if (t != null && t.contains("video")) wantsVideo = true;
+                        if (t != null && (t.contains("json") || t.contains("text/plain"))) wantsJson = true;
                     }
                 }
 
                 Intent intent;
-                if (wantsVideo) {
+                if (wantsJson) {
+                    // Выбор файла резервной копии (.json)
+                    intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain"});
+                } else if (wantsVideo) {
                     // Страница просит видео — камера в режиме видеосъёмки
                     intent = new Intent(MediaStore.ACTION_VIDEO_CAPTURE);
                 } else if ("camera".equals(captureMode)) {
+                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                            != PackageManager.PERMISSION_GRANTED) {
+                        if (pendingCameraMode == null) {
+                            pendingCameraMode = "camera";
+                            ActivityCompat.requestPermissions(MainActivity.this,
+                                    new String[]{Manifest.permission.CAMERA}, REQUEST_CAMERA_PERMISSION);
+                        }
+                        return true;
+                    }
                     // Пользователь выбрал камеру — снимок в наш временный файл
                     try {
                         File photoFile = createCameraFile();
@@ -795,6 +817,18 @@ public class MainActivity extends AppCompatActivity {
             // WebView не открывает выбор файла без касания,
             // поэтому камеру и галерею запускаем напрямую из Java.
             if (!"camera".equals(mode) && !"gallery".equals(mode)) return;
+
+            // Камера в манифесте объявлена, поэтому Android требует
+            // разрешение на неё в рантайме. Иначе ACTION_IMAGE_CAPTURE
+            // падает с SecurityException.
+            if ("camera".equals(mode)
+                    && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                    != PackageManager.PERMISSION_GRANTED) {
+                pendingCameraMode = mode;
+                runOnUiThread(() -> ActivityCompat.requestPermissions(MainActivity.this,
+                        new String[]{Manifest.permission.CAMERA}, REQUEST_CAMERA_PERMISSION));
+                return;
+            }
 
             if (mFilePathCallback != null) {
                 try { mFilePathCallback.onReceiveValue(null); } catch (Exception ignored) {}
@@ -1314,51 +1348,35 @@ public class MainActivity extends AppCompatActivity {
                 HttpURLConnection conn = null;
                 try {
                     String current = currentVersionName();
-                    URL api = new URL("https://api.github.com/repos/alisher665/alvenima-erp/releases/latest");
+                    URL api = new URL("https://alvenima.ru/download/version.json");
                     conn = (HttpURLConnection) api.openConnection();
                     conn.setInstanceFollowRedirects(true);
                     conn.setConnectTimeout(20000);
                     conn.setReadTimeout(30000);
-                    conn.setRequestProperty("Accept", "application/vnd.github+json");
+                    conn.setRequestProperty("Cache-Control", "no-cache");
                     conn.setRequestProperty("User-Agent", "ALVENIMA-Android");
                     int code = conn.getResponseCode();
-                    if (code != 200) throw new IOException("GitHub ответил " + code);
+                    if (code != 200) throw new IOException("Сервер ответил " + code);
                     String body = readHttpStream(conn.getInputStream());
                     JSONObject root = new JSONObject(body);
-                    String tag = root.optString("tag_name", "");
-                    String latest = tag.replaceFirst("^[vV]", "");
-                    String url = "";
-                    String fallback = "";
-                    String digest = "";
-                    String fallbackDigest = "";
-                    JSONArray assets = root.optJSONArray("assets");
-                    if (assets != null) {
-                        for (int i = 0; i < assets.length(); i++) {
-                            JSONObject a = assets.optJSONObject(i);
-                            if (a == null) continue;
-                            String name = a.optString("name", "");
-                            String u = a.optString("browser_download_url", "");
-                            if (u.isEmpty()) continue;
-                            String d = a.optString("digest", "");
-                            if (name.equalsIgnoreCase("alvenima.apk")) { url = u; digest = d; break; }
-                            if (fallback.isEmpty() && name.toLowerCase(Locale.US).endsWith(".apk")) {
-                                fallback = u;
-                                fallbackDigest = d;
-                            }
-                        }
+                    int serverCode = root.optInt("verCode", 0);
+                    String latest = root.optString("verName", "");
+                    String url = root.optString("url", "");
+                    String digest = root.optString("sha256", "").trim();
+                    if (serverCode <= 0 || latest.isEmpty() || url.isEmpty()) {
+                        throw new IOException("Некорректный version.json");
                     }
-                    if (url.isEmpty()) {
-                        url = fallback;
-                        digest = fallbackDigest;
+                    if (!url.startsWith("https://alvenima.ru/download/")) {
+                        throw new IOException("Недопустимый адрес обновления");
                     }
-                    if (latest.isEmpty() || url.isEmpty()) throw new IOException("В релизе не найден APK");
-                    String expected = digest == null ? "" : digest.trim();
-                    if (expected.toLowerCase(Locale.US).startsWith("sha256:")) expected = expected.substring(7).trim();
-                    updateExpectedSha256 = expected;
+                    if (!digest.matches("[0-9a-fA-F]{64}")) {
+                        throw new IOException("В version.json нет корректной контрольной суммы");
+                    }
+                    updateExpectedSha256 = digest.toLowerCase(Locale.US);
                     res.put("ok", true);
                     res.put("current", current);
                     res.put("latest", latest);
-                    res.put("available", isVersionNewer(latest, current));
+                    res.put("available", serverCode > currentVersionCode());
                     res.put("url", url);
                 } catch (Exception e) {
                     try {
@@ -1385,7 +1403,8 @@ public class MainActivity extends AppCompatActivity {
                     URL u = new URL(String.valueOf(url));
                     String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.US);
                     if (!"https".equalsIgnoreCase(u.getProtocol()) ||
-                            !(host.equals("github.com") || host.endsWith(".githubusercontent.com"))) {
+                            !(host.equals("alvenima.ru") || host.equals("www.alvenima.ru")
+                                    || host.equals("github.com") || host.endsWith(".githubusercontent.com"))) {
                         throw new IOException("Недопустимый адрес обновления");
                     }
                     if (part.exists()) part.delete();
@@ -1423,7 +1442,7 @@ public class MainActivity extends AppCompatActivity {
                     if (total > 0 && read != total) throw new IOException("Файл загрузился не полностью");
                     String expected = updateExpectedSha256;
                     if (expected == null || expected.isEmpty()) {
-                        throw new IOException("GitHub не сообщил контрольную сумму обновления");
+                        throw new IOException("Нет контрольной суммы обновления — проверьте обновление ещё раз");
                     }
                     String actual = sha256(part);
                     if (!expected.equalsIgnoreCase(actual)) {
@@ -1737,6 +1756,81 @@ public class MainActivity extends AppCompatActivity {
                 showToast("Ошибка при отправке видео: " + e.getMessage());
             }
         }
+
+        // Фотоотчёты: картинки храним файлами в приватной папке приложения,
+        // а в localStorage оставляем только имя файла.
+        @JavascriptInterface
+        public String saveReportImage(String dataUrl, String name) {
+            try {
+                if (dataUrl == null) return "";
+                int comma = dataUrl.indexOf(',');
+                if (comma < 0) return "";
+                String head = dataUrl.substring(0, comma);
+                if (!head.startsWith("data:image/")) return "";
+                byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+                String fileName = safeReportImageName(name);
+                if (fileName.isEmpty()) {
+                    fileName = "img_" + System.currentTimeMillis() + "_"
+                            + Integer.toHexString(new java.util.Random().nextInt(0x100000)) + ".jpg";
+                }
+                File dir = reportImagesDir();
+                File out = new File(dir, fileName);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(bytes);
+                }
+                return fileName;
+            } catch (Exception e) {
+                Log.e(TAG, "saveReportImage", e);
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public String loadReportImage(String name) {
+            try {
+                String fileName = safeReportImageName(name);
+                if (fileName.isEmpty()) return "";
+                File f = new File(reportImagesDir(), fileName);
+                if (!f.exists() || !f.isFile()) return "";
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+                }
+                return "data:image/jpeg;base64," + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
+            } catch (Exception e) {
+                Log.e(TAG, "loadReportImage", e);
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void deleteReportImage(String name) {
+            try {
+                String fileName = safeReportImageName(name);
+                if (fileName.isEmpty()) return;
+                File f = new File(reportImagesDir(), fileName);
+                if (f.exists() && f.isFile()) f.delete();
+            } catch (Exception e) {
+                Log.e(TAG, "deleteReportImage", e);
+            }
+        }
+
+        private File reportImagesDir() {
+            File dir = new File(getFilesDir(), "report_images");
+            if (!dir.exists()) dir.mkdirs();
+            return dir;
+        }
+
+        private String safeReportImageName(String name) {
+            if (name == null) return "";
+            String n = name.trim();
+            if (n.isEmpty() || n.length() > 80) return "";
+            if (n.startsWith(".") || n.contains("..")) return "";
+            if (!n.matches("[A-Za-z0-9._-]+")) return "";
+            return n;
+        }
     }
 
     private void showToast(final String message) {
@@ -1770,6 +1864,19 @@ public class MainActivity extends AppCompatActivity {
                 webView.evaluateJavascript(
                         "if (window.onBluetoothPermissionResult) window.onBluetoothPermissionResult(" + ok + ");", null);
             }
+        } else if (requestCode == REQUEST_CAMERA_PERMISSION) {
+            boolean ok = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            String mode = pendingCameraMode;
+            pendingCameraMode = null;
+            if (ok && mode != null) {
+                if (webAppInterface != null) webAppInterface.setCaptureMode(mode);
+            } else if (!ok) {
+                if (mFilePathCallback != null) {
+                    try { mFilePathCallback.onReceiveValue(null); } catch (Exception ignored) {}
+                    mFilePathCallback = null;
+                }
+                showToast("Без разрешения на камеру снимок не сделать");
+            }
         }
     }
 
@@ -1789,7 +1896,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean externalActivityActive = false;
     private volatile boolean updateDownloading = false;
     private File updateApkFile = null;
-    // SHA-256 APK из ответа GitHub; сверяем его с загруженным файлом.
+    // SHA-256 APK из version.json; сверяем его с загруженным файлом.
     private volatile String updateExpectedSha256 = "";
     private boolean pendingUpdateInstall = false;
     private LinearLayout siteOverlay = null;
@@ -1801,6 +1908,16 @@ public class MainActivity extends AppCompatActivity {
             return v == null ? "" : v;
         } catch (Exception e) {
             return "";
+        }
+    }
+
+    private int currentVersionCode() {
+        try {
+            PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= 28) return (int) p.getLongVersionCode();
+            return p.versionCode;
+        } catch (Exception e) {
+            return 0;
         }
     }
 
