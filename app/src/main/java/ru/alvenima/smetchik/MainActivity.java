@@ -274,46 +274,10 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        File installedModel = ComponentManager.get(this, null).voskModelDir();
-
-        if (installedModel != null) {
-            new Thread(() -> {
-                try {
-                    org.vosk.Model m = new org.vosk.Model(installedModel.getAbsolutePath());
-                    this.model = m;
-                    runOnUiThread(() -> {
-                        if (webView != null) webView.evaluateJavascript("onModelLoaded()", null);
-                    });
-                } catch (Exception e) {
-                    Log.e(TAG, "Не удалось загрузить скачанную модель", e);
-                    runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                            "Скачанная модель повреждена, используется встроенная",
-                            Toast.LENGTH_LONG).show());
-
-                    StorageService.unpack(MainActivity.this, "vosk-model-small-ru-0.22off", "model",
-                            (model) -> {
-                                this.model = model;
-                                runOnUiThread(() -> {
-                                    if (webView != null) webView.evaluateJavascript("onModelLoaded()", null);
-                                });
-                            },
-                            (exception) -> runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                                    "Ошибка загрузки модели: " + exception.getMessage(),
-                                    Toast.LENGTH_LONG).show()));
-                }
-            }).start();
-        } else {
-            StorageService.unpack(this, "vosk-model-small-ru-0.22off", "model",
-                    (model) -> {
-                        this.model = model;
-                        runOnUiThread(() -> {
-                            if (webView != null) webView.evaluateJavascript("onModelLoaded()", null);
-                        });
-                    },
-                    (exception) -> {
-                        runOnUiThread(() -> Toast.makeText(MainActivity.this, "Ошибка загрузки модели: " + exception.getMessage(), Toast.LENGTH_LONG).show());
-                    });
-        }
+        // Модель распознавания может быть скачана пользователем или лежать
+        // в assets как запасная (необязательно). Единая точка загрузки —
+        // loadVoskModel(): она сама проверит, есть ли встроенная копия.
+        loadVoskModel();
 
         webView = new WebView(this);
         // Отладочный канал WebView принудительно закрыт: chrome://inspect
@@ -322,6 +286,11 @@ public class MainActivity extends AppCompatActivity {
         WebSettings webSettings = webView.getSettings();
         webSettings.setJavaScriptEnabled(true);
         webSettings.setDomStorageEnabled(true);
+        // Системный размер шрифта (Honor, Xiaomi и т.п.) не должен растягивать
+        // интерфейс: страница всегда рисуется в масштабе 100%, как на эталоне.
+        // Иначе длинные суммы распирают карточки вместо того, чтобы шрифт
+        // уменьшался (fitDashboardAmounts).
+        webSettings.setTextZoom(100);
         // Читать файлы из памяти приложения через file:// нельзя. Страницы
         // из assets при этом продолжают работать — это отдельное исключение.
         webSettings.setAllowFileAccess(false);
@@ -2159,7 +2128,14 @@ public class MainActivity extends AppCompatActivity {
                     });
                 } catch (Exception e) {
                     Log.e(TAG, "Не удалось загрузить скачанную модель", e);
-                    loadVoskFromAssets();
+                    if (ComponentManager.get(MainActivity.this, null).isVoskInAssets()) {
+                        loadVoskFromAssets();
+                    } else {
+                        modelLoading = false;
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                                "Скачанная модель повреждена. Скачайте её заново в Настройках.",
+                                Toast.LENGTH_LONG).show());
+                    }
                 }
             }).start();
         } else {
@@ -2168,6 +2144,26 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void loadVoskFromAssets() {
+        // Встроенная модель не обязательна: её скачивают отдельно после
+        // установки. Если в assets её нет — не пытаемся распаковать и не
+        // показываем ошибку, а просто сообщаем, что модель не скачана.
+        if (!ComponentManager.get(this, null).isVoskInAssets()) {
+            modelLoading = false;
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                            "window.__pendingMicStart=false;" +
+                                    "var s=document.getElementById('status');" +
+                                    "if(s)s.innerText='Голосовая модель не скачана';",
+                            null);
+                }
+                Toast.makeText(MainActivity.this,
+                        "Голосовая модель не скачана. Настройки → Компоненты → Скачать.",
+                        Toast.LENGTH_LONG).show();
+            });
+            return;
+        }
+
         StorageService.unpack(this, "vosk-model-small-ru-0.22off", "model",
                 (m) -> {
                     this.model = m;

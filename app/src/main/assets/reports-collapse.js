@@ -8,6 +8,10 @@
 
     const DATE_RE = /(\b\d{1,2}\s+(?:январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-яё]*\s*(?:\d{4})?)|(\b\d{1,2}[.\/]\d{1,2}[.\/]\d{2,4}\b)/i;
 
+    // Какие дни были раскрыты — сохраняем между перерисовками (фильтры,
+    // добавление фото), чтобы не «схлопывать» всё заново.
+    const openDays = new Set();
+
     function injectStyles() {
         if (document.getElementById('reports-collapse-style')) return;
 
@@ -231,6 +235,9 @@
             const imageCount = countImages(nodes);
             const body = ensureBody(header, nodes);
 
+            const dateKey = (header.textContent || '').replace(/\s+/g, ' ').trim();
+            header.dataset.reportDateKey = dateKey;
+
             header.dataset.reportsCollapse = '1';
             header.classList.add('report-day-header');
             header.setAttribute('role', 'button');
@@ -246,12 +253,15 @@
             count.textContent = imageCount + ' фото';
             header.appendChild(count);
 
-            setOpen(header, body, false, false);
+            // Если день был раскрыт до перерисовки — оставляем его раскрытым.
+            setOpen(header, body, openDays.has(dateKey), false);
 
             header.addEventListener('click', function (event) {
                 if (event.target.closest('button, a, input, select')) return;
 
                 const open = !header.classList.contains('open');
+                if (open) openDays.add(header.dataset.reportDateKey || '');
+                else openDays.delete(header.dataset.reportDateKey || '');
                 setOpen(header, body, open, true);
             });
 
@@ -260,6 +270,8 @@
 
                 event.preventDefault();
                 const open = !header.classList.contains('open');
+                if (open) openDays.add(header.dataset.reportDateKey || '');
+                else openDays.delete(header.dataset.reportDateKey || '');
                 setOpen(header, body, open, true);
             });
         });
@@ -271,10 +283,18 @@
         if (scheduled) return;
         scheduled = true;
 
-        setTimeout(function () {
+        // Сворачиваем до отрисовки кадра: иначе после перерисовки галереи
+        // (фильтр «Все/Сегодня/...») все фото на мгновение видны.
+        var run = function () {
             scheduled = false;
             enhance();
-        }, 120);
+        };
+
+        if (typeof window.requestAnimationFrame === 'function') {
+            window.requestAnimationFrame(run);
+        } else {
+            setTimeout(run, 0);
+        }
     }
 
     injectStyles();

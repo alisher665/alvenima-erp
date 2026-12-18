@@ -252,7 +252,14 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
 .ops-save{width:100%;min-height:52px;padding:16px;border-radius:12px;border:none;background:#00c2ff;color:#001018;font-size:16px;font-weight:800;cursor:pointer;margin-top:8px;}
 .ops-type-list{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
 .ops-type-list button{padding:13px 10px;border-radius:11px;border:1px solid #333;background:#1b1b21;color:#fff;font-size:13px;font-weight:700;text-align:left;cursor:pointer;}
-.ops-shift{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#141414;border:1px solid #2e4a5a;border-radius:14px;padding:12px 14px;margin-bottom:10px;}
+.ops-shift{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;background:#141414;border:1px solid #2e4a5a;border-radius:14px;padding:12px 14px;margin-bottom:10px;}
+.ops-shift .shift-info{flex:1;min-width:0;}
+.ops-shift .shift-cashier{font-size:13px;font-weight:700;color:#e8eef2;line-height:1.25;margin-top:2px;overflow-wrap:anywhere;}
+.ops-shift .shift-sum{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-top:5px;}
+.ops-shift .shift-sum span{font-size:10px;color:#b8c3cb;text-transform:uppercase;letter-spacing:.4px;white-space:nowrap;}
+.ops-shift .shift-sum b{font-size:14px;font-weight:800;color:#fff;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.ops-shift .shift-sum b.neg{color:#ff6b6b;}
+.ops-shift .shift-checks{margin-top:6px;}
 .ops-shift .lbl{font-size:10px;color:#b8c3cb;text-transform:uppercase;letter-spacing:.5px;}
 .ops-shift .val{font-size:14px;font-weight:800;color:#fff;margin-top:3px;}
 .ops-shift .val.open{color:#00ff88;}
@@ -3227,11 +3234,12 @@ html[data-app-mode="bar"] .cash-actions { display:grid !important; }
         const checks = Number(shift.receipts) || 0;
         const cashierName = String(shift.cashier || '').trim();
         const shiftColor = (cash < 0 || card < 0) ? '#ff6b6b' : '#00ff88';
-        box.innerHTML = '<div><div class="lbl">Смена открыта' +
-            (cashierName ? ' — ' + esc(cashierName) : '') + '</div>' +
-            '<div class="val open" style="color:' + shiftColor + ';">Нал. ' + money(cash) +
-            ' · Карта ' + money(card) + '</div>' +
-            '<div class="lbl" style="margin-top:4px;">Чеков: ' + checks + '</div></div>' +
+        box.innerHTML = '<div class="shift-info">' +
+            '<div class="lbl">Смена открыта</div>' +
+            (cashierName ? '<div class="shift-cashier">' + esc(cashierName) + '</div>' : '') +
+            '<div class="shift-sum"><span>Наличные</span><b class="' + (cash < 0 ? 'neg' : '') + '">' + money(cash) + '</b></div>' +
+            '<div class="shift-sum"><span>Карта</span><b class="' + (card < 0 ? 'neg' : '') + '">' + money(card) + '</b></div>' +
+            '<div class="lbl shift-checks">Чеков: ' + checks + '</div></div>' +
             '<button type="button" id="shift-action">Закрыть смену</button>';
         box.querySelector('#shift-action').onclick = closeShift;
     }

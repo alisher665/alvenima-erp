@@ -213,8 +213,11 @@ let warehouseData   = [];
 let priceWorks      = [];
 let priceMaterials  = [];
 let reportsData     = [];
-// Кэш картинок фотоотчётов (dataURL) для текущего запуска.
+// Кэш картинок фотоотчётов (dataURL): держим только последние
+// REPORT_IMAGE_CACHE_LIMIT штук, чтобы не копить память за весь запуск.
 let reportImageCache = {};
+let reportImageCacheOrder = [];
+const REPORT_IMAGE_CACHE_LIMIT = 24;
 let reportsSelectMode = false;
 let reportsSelected = new Set();
 
@@ -1783,6 +1786,7 @@ function loadObjectData() {
     renderReminders();
     renderWarehouse();
     renderReports();
+    startReportsMigration();
     migrateMovements();
 }
 
@@ -8503,40 +8507,153 @@ function reportImageBridge() {
         ? window.AndroidApp : null;
 }
 
+/* Кеш картинок фотоотчётов: храним только последние N штук (LRU),
+   чтобы память не росла весь сеанс. */
+function reportCacheTouch(name) {
+    var i = reportImageCacheOrder.indexOf(name);
+    if (i !== -1) reportImageCacheOrder.splice(i, 1);
+    reportImageCacheOrder.push(name);
+}
+
+function cacheReportImage(name, data) {
+    if (!name || !data) return;
+    reportImageCache[name] = data;
+    reportCacheTouch(name);
+    while (reportImageCacheOrder.length > REPORT_IMAGE_CACHE_LIMIT) {
+        var old = reportImageCacheOrder.shift();
+        if (old && old !== name) delete reportImageCache[old];
+    }
+}
+
+function getCachedReportImage(name) {
+    if (!name) return '';
+    var data = reportImageCache[name];
+    if (data) reportCacheTouch(name);
+    return data || '';
+}
+
+function removeReportImageFromCache(name) {
+    delete reportImageCache[name];
+    var i = reportImageCacheOrder.indexOf(name);
+    if (i !== -1) reportImageCacheOrder.splice(i, 1);
+}
+
+/* Картинка фотоотчёта по требованию: из кеша или из файла через мост.
+   В объект item больше не кладём data — это лишняя копия в памяти. */
+function ensureReportImage(item) {
+    if (!item || typeof item !== 'object') return '';
+    if (item.file) {
+        var cached = getCachedReportImage(item.file);
+        if (cached) return cached;
+        if (window.AndroidApp && typeof window.AndroidApp.loadReportImage === 'function') {
+            var loaded = '';
+            try { loaded = String(window.AndroidApp.loadReportImage(item.file) || ''); } catch (e) {}
+            if (loaded) {
+                cacheReportImage(item.file, loaded);
+                return loaded;
+            }
+        }
+    }
+    if (typeof item.data === 'string' && item.data.indexOf('data:image/') === 0) {
+        return item.data;
+    }
+    return '';
+}
+
 function loadReports() {
     try { reportsData = JSON.parse(localStorage.getItem(getStorageKey('reports'))) || []; }
     catch (e) { reportsData = []; }
     if (!Array.isArray(reportsData)) reportsData = [];
-    // Старую вторую копию отчётов больше не храним: она только занимала место.
-    try { localStorage.removeItem('reports_backup'); } catch (e) {}
 
-    var bridge = reportImageBridge();
-    var needsMigration = false;
-    reportsData.forEach(function (item) {
-        if (!item || typeof item !== 'object') return;
-        if (item.file) {
-            if (!item.data) {
-                if (reportImageCache[item.file]) {
-                    item.data = reportImageCache[item.file];
-                } else if (bridge && typeof window.AndroidApp.loadReportImage === 'function') {
-                    var loaded = '';
-                    try { loaded = String(window.AndroidApp.loadReportImage(item.file) || ''); } catch (e) {}
-                    if (loaded) {
-                        reportImageCache[item.file] = loaded;
-                        item.data = loaded;
-                    }
-                }
-            } else if (typeof item.data === 'string' && item.data.indexOf('data:image/') === 0) {
-                reportImageCache[item.file] = item.data;
-            }
-        } else if (item.data && typeof item.data === 'string' && item.data.indexOf('data:image/') === 0) {
-            needsMigration = true;
-        }
+    // Картинки здесь не загружаем: только метаданные.
+    // Фото из файлов читаются лениво (ensureReportImage / observeReportImages),
+    // старые dataURL из localStorage отдаются как есть, пока идёт миграция.
+}
+
+/* Перенос старых фото из localStorage (dataURL) в файлы — порциями,
+   чтобы не подвешивать приложение на большом архиве. */
+var reportsMigrationRunning = false;
+
+function startReportsMigration() {
+    if (reportsMigrationRunning) return;
+    if (!reportImageBridge()) return;
+
+    var pending = reportsData.filter(function (item) {
+        return item && !item.file && typeof item.data === 'string' &&
+            item.data.indexOf('data:image/') === 0;
     });
-    // Старые фото лежат в localStorage (dataURL) — переносим их в файлы.
-    if (needsMigration) {
-        try { persistReports(); } catch (e) {}
+
+    if (!pending.length) {
+        // Вторую копию отчётов больше не храним — она только занимала место.
+        try { localStorage.removeItem('reports_backup'); } catch (e) {}
+        return;
     }
+
+    reportsMigrationRunning = true;
+    var i = 0;
+
+    function step() {
+        if (i >= pending.length) {
+            reportsMigrationRunning = false;
+            try { persistReports(); } catch (e) {}
+            try { localStorage.removeItem('reports_backup'); } catch (e) {}
+            return;
+        }
+
+        var item = pending[i++];
+        var saved = '';
+        try { saved = String(window.AndroidApp.saveReportImage(item.data, '') || ''); } catch (e) {}
+        if (saved) {
+            item.file = saved;
+            cacheReportImage(saved, item.data);
+            delete item.data;
+        }
+
+        // Каждые 4 фото сохраняем прогресс: если приложение закроют,
+        // уже перенесённое не потеряется.
+        if (i % 4 === 0) {
+            try { persistReports(); } catch (e) {}
+        }
+
+        setTimeout(step, 30);
+    }
+
+    setTimeout(step, 1000);
+}
+
+/* Ленивая загрузка миниатюр: картинка читается из файла только когда
+   карточка подходит к экрану. */
+function observeReportImages(root) {
+    if (!root) return;
+
+    var imgs = root.querySelectorAll('img[data-rep-id]:not([data-loaded="1"])');
+    if (!imgs.length) return;
+
+    function load(img) {
+        if (img.getAttribute('data-loaded') === '1') return;
+        img.setAttribute('data-loaded', '1');
+
+        var id = Number(img.getAttribute('data-rep-id'));
+        var item = reportsData.find(function (it) { return Number(it.id) === id; });
+        var src = ensureReportImage(item);
+        if (src) img.src = src;
+    }
+
+    if (typeof IntersectionObserver === 'undefined') {
+        Array.prototype.forEach.call(imgs, load);
+        return;
+    }
+
+    var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+                io.unobserve(entry.target);
+                load(entry.target);
+            }
+        });
+    }, { root: null, rootMargin: '300px 0px' });
+
+    Array.prototype.forEach.call(imgs, function (img) { io.observe(img); });
 }
 
 function persistReports() {
@@ -8546,13 +8663,13 @@ function persistReports() {
         if (!item || typeof item !== 'object') return;
         if (typeof item.data === 'string' && item.data.indexOf('data:image/') === 0) {
             if (bridge && item.file) {
-                reportImageCache[item.file] = item.data;
+                cacheReportImage(item.file, item.data);
             } else if (bridge && !item.file) {
                 var saved = '';
                 try { saved = String(window.AndroidApp.saveReportImage(item.data, '') || ''); } catch (e) {}
                 if (saved) {
                     item.file = saved;
-                    reportImageCache[saved] = item.data;
+                    cacheReportImage(saved, item.data);
                 }
             }
         }
@@ -8564,6 +8681,8 @@ function persistReports() {
         // оставляем картинку в localStorage, чтобы не потерять фото.
         if (!copy.file && item.data) copy.data = item.data;
         light.push(copy);
+        // Фото уже в файле — копию data в памяти не держим.
+        if (copy.file && item.file && item.data) delete item.data;
     });
     localStorage.setItem(getStorageKey('reports'), JSON.stringify(light));
 }
@@ -8571,7 +8690,7 @@ function persistReports() {
 function deleteReportFile(item) {
     if (!item || !item.file) return;
     var name = String(item.file);
-    delete reportImageCache[name];
+    removeReportImageFromCache(name);
     if (window.AndroidApp && typeof window.AndroidApp.deleteReportImage === 'function') {
         try { window.AndroidApp.deleteReportImage(name); } catch (e) {}
     }
@@ -8791,13 +8910,15 @@ function renderReportsPicker() {
             const selected = reportsPickerSelected.has(Number(item.id));
             return '<div onclick="togglePickerPhoto(' + item.id + ')" style="position:relative;border-radius:10px;overflow:hidden;aspect-ratio:1;' +
                 (selected ? 'outline:3px solid #00c2ff;outline-offset:-3px;' : '') + '">' +
-                '<img src="' + item.data + '" style="width:100%;height:100%;object-fit:cover;pointer-events:none;display:block;">' +
+                '<img data-rep-id="' + item.id + '" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="width:100%;height:100%;object-fit:cover;pointer-events:none;display:block;">' +
                 '<span style="position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:' +
                 (selected ? '#00c2ff' : 'rgba(0,0,0,0.55)') + ';border:1px solid #fff;color:#001018;font-size:14px;font-weight:bold;display:flex;align-items:center;justify-content:center;">' +
                 (selected ? '✓' : '') + '</span>' +
                 '</div>';
         }).join('');
     }
+
+    observeReportImages(grid);
 
     if (count) count.textContent = 'Выбрано: ' + reportsPickerSelected.size;
     if (sendBtn) {
@@ -9049,7 +9170,7 @@ function renderReports() {
 
             html += '<div onclick="' + click + '" style="position:relative;border-radius:10px;overflow:hidden;aspect-ratio:1;' +
                 (reportsSelectMode && selected ? 'outline:3px solid #00c2ff;outline-offset:-3px;' : '') + '">';
-            html += '<img src="' + item.data + '" style="width:100%;height:100%;object-fit:cover;pointer-events:none;display:block;' +
+            html += '<img data-rep-id="' + item.id + '" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="width:100%;height:100%;object-fit:cover;pointer-events:none;display:block;' +
                 (reportsSelectMode ? 'opacity:0.85;' : '') + '">';
 
             if (reportsSelectMode) {
@@ -9069,6 +9190,7 @@ function renderReports() {
     });
 
     gallery.innerHTML = html;
+    observeReportImages(gallery);
 }
 
 window.setReportsFilter = function (mode) {
@@ -9176,7 +9298,7 @@ function renderReportViewerContent() {
         (hasNext
             ? '<button onclick="showReportOffset(1)" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.55);border:1px solid #444;color:#fff;font-size:22px;line-height:1;cursor:pointer;z-index:3;">›</button>'
             : '') +
-        '<img src="' + item.data + '" style="max-width:100%;max-height:80vh;border-radius:10px;object-fit:contain;">' +
+        '<img src="' + ensureReportImage(item) + '" style="max-width:100%;max-height:80vh;border-radius:10px;object-fit:contain;">' +
         (item.caption
             ? '<div style="color:#ccc;font-size:14px;margin-top:12px;text-align:center;padding:0 15px;">' +
               escapeHtml(item.caption) + '</div>'
@@ -9229,7 +9351,7 @@ window.downloadReportMedia = function (id) {
     const item = reportsData.find(i => i.id === id);
     if (!item) return;
     const a = document.createElement('a');
-    a.href = item.data;
+    a.href = ensureReportImage(item);
     a.download = 'ALVENIMA_' + item.type + '_' + item.id + '.jpg';
     document.body.appendChild(a);
     a.click();
@@ -9241,6 +9363,8 @@ window.downloadReportMedia = function (id) {
 function createReportsPdfHtml() {
     const dateStr = new Date().toLocaleDateString('ru-RU');
     const photos = reportsData.filter(i => i.type === 'photo');
+    const photoData = {};
+    photos.forEach(function (p) { photoData[p.id] = ensureReportImage(p); });
     const tree = {};
     photos.forEach(p => { if (!tree[p.date]) tree[p.date] = []; tree[p.date].push(p); });
     const dates = Object.keys(tree).sort((a, b) => {
@@ -9251,7 +9375,7 @@ function createReportsPdfHtml() {
     function card(p, first) {
         return `<div class="pdf-photo-card"${first ? ' data-pdf-first="1"' : ''} style="page-break-inside:avoid;break-inside:avoid;border:1px solid #bbb;border-radius:4px;padding:6px;background:#fff;box-sizing:border-box;">
             <div style="height:170px;display:flex;align-items:center;justify-content:center;background:#f5f5f5;overflow:hidden;">
-                <img src="${p.data}" style="max-width:100%;max-height:170px;object-fit:contain;">
+                <img src="${photoData[p.id] || ''}" style="max-width:100%;max-height:170px;object-fit:contain;">
             </div>
             <div style="font-size:12px;color:#555;margin-top:5px;">🕒 ${p.time || ''}</div>
             <div style="font-size:13px;font-weight:bold;margin-top:3px;">${p.caption || 'Без подписи'}</div>
@@ -9321,6 +9445,8 @@ async function buildReportsPdf(ids) {
 
     const dateStr = new Date().toLocaleDateString('ru-RU');
     const photos = source.filter(function (i) { return i.type === 'photo'; });
+    const photoData = {};
+    photos.forEach(function (p) { photoData[p.id] = ensureReportImage(p); });
     const tree = {};
 
     photos.forEach(function (p) {
@@ -9336,7 +9462,7 @@ async function buildReportsPdf(ids) {
     function photoCard(p, first) {
         return `<div class="pdf-photo-card"${first ? ' data-pdf-first="1"' : ''} style="page-break-inside:avoid;break-inside:avoid;border:1px solid #bbb;border-radius:4px;padding:6px;background:#fff;box-sizing:border-box;">
             <div style="height:170px;display:flex;align-items:center;justify-content:center;background:#f5f5f5;overflow:hidden;">
-                <img src="${p.data}" style="max-width:100%;max-height:170px;object-fit:contain;">
+                <img src="${photoData[p.id] || ''}" style="max-width:100%;max-height:170px;object-fit:contain;">
             </div>
             <div style="font-size:12px;color:#555;margin-top:5px;">🕒 ${p.time || ''}</div>
             <div style="font-size:13px;font-weight:bold;margin-top:3px;">${p.caption || 'Без подписи'}</div>
@@ -10471,6 +10597,10 @@ document.addEventListener('DOMContentLoaded', () => {
     renderReminders();
     renderWarehouse();
     renderReports();
+
+    // Старые фото из localStorage переносим в файлы в фоне, порциями,
+    // чтобы не тормозить запуск.
+    setTimeout(function () { startReportsMigration(); }, 4000);
 });
 
 /* ---------- Логотип ---------- */
